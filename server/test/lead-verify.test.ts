@@ -257,4 +257,100 @@ describe('lead & campaign verify API routes', () => {
     expect(byList.status).toBe(200);
     expect(byList.body.data).toMatchObject({ checked: 1, invalid: 1, skipped: 1 });
   });
+
+  it('reports unverified and risky leads in campaign launch-check without auto-verifying them', async () => {
+    let verifierCalls = 0;
+    setLeadVerifier(async (_ctx, email) => {
+      verifierCalls++;
+      return {
+        verdict: email.startsWith('bad') ? 'invalid' : 'valid',
+        provider: 'quickemailverification',
+        reason: email.startsWith('bad') ? 'invalid' : 'valid',
+        role_based: false,
+        checked_at: NOW.toISOString(),
+      };
+    });
+
+    const sid = (await env.api('POST', '/api/sender-emails/imap-smtp', { name: 'Alex', email: 'alex@north.test', password: 'pw', provider: 'google', daily_limit: 30 })).body.data.id;
+    const c = (await env.api('POST', '/api/campaigns', { name: 'Launch Check Campaign' })).body.data;
+    await env.api('PUT', `/api/campaigns/${c.id}/sequence`, { steps: [{ email_subject: 'Hi', email_body: 'Hello there' }] });
+    await env.api('POST', `/api/campaigns/${c.id}/attach-sender-emails`, { sender_email_ids: [sid] });
+    const created = (await env.api('POST', '/api/leads/multiple', {
+      leads: [
+        { email: 'ok1@live.test', first_name: 'One' },
+        { email: 'ok2@live.test', first_name: 'Two' },
+        { email: 'bad@live.test', first_name: 'Bad' },
+      ],
+    })).body.data;
+    await env.api('POST', `/api/campaigns/${c.id}/leads/attach-leads`, { lead_ids: created.lead_ids });
+
+    // Before verification: launch-check flags 3 of 3 unverified and makes zero external verifier calls.
+    const before = (await env.api('GET', `/api/campaigns/${c.id}/launch-check`)).body.data;
+    expect(before.problems).toEqual([]);
+    expect(before.lead_verification).toEqual({ total: 3, verified: 0, unverified: 3, risky: 0 });
+    expect(before.warnings.some((w: string) => /3 of 3 leads are not verified/.test(w))).toBe(true);
+    expect(verifierCalls).toBe(0);
+
+    // Explicit user verification clears the warning and removes invalid leads from sendable counts.
+    await env.api('POST', `/api/campaigns/${c.id}/leads/verify`, { mode: 'unverified' });
+    expect(verifierCalls).toBe(3);
+
+    const after = (await env.api('GET', `/api/campaigns/${c.id}/launch-check`)).body.data;
+    expect(after.lead_verification).toEqual({ total: 2, verified: 2, unverified: 0, risky: 0 });
+    expect(after.warnings.some((w: string) => /not verified/.test(w))).toBe(false);
+  });
+
+  it('checks stored verification status without calling verifiers and supports on-demand verify-emails', async () => {
+    let verifierCalls = 0;
+    setLeadVerifier(async (_ctx, email) => {
+      verifierCalls++;
+      return {
+        verdict: email === 'good@live.test' ? 'valid' : 'invalid',
+        provider: 'quickemailverification',
+        reason: email === 'good@live.test' ? 'valid' : 'invalid',
+        role_based: false,
+        checked_at: NOW.toISOString(),
+      };
+    });
+
+    await env.api('POST', '/api/leads/multiple', { leads: [{ email: 'good@live.test' }] });
+
+    // Read-only lookup: zero verifier calls.
+    const lookup1 = (await env.api('POST', '/api/leads/verification-status', { emails: ['good@live.test', 'stranger@live.test'] })).body.data.results;
+    expect(verifierCalls).toBe(0);
+    expect(lookup1).toEqual([
+      { email: 'good@live.test', status: 'unverified', lead_id: expect.any(Number), in_leads: true },
+      { email: 'stranger@live.test', status: 'unverified', lead_id: null, in_leads: false },
+    ]);
+
+    // Explicit on-demand verification updates lead row and returns verdict.
+    const verified = (await env.api('POST', '/api/leads/verify-emails', { emails: ['good@live.test', 'stranger@live.test'] })).body.data.results;
+    expect(verifierCalls).toBe(2);
+    expect(verified[0]).toMatchObject({ email: 'good@live.test', status: 'verified', verdict: 'valid' });
+    expect(verified[1]).toMatchObject({ email: 'stranger@live.test', status: 'bounced', verdict: 'invalid' });
+
+    const lookup2 = (await env.api('POST', '/api/leads/verification-status', { emails: ['good@live.test'] })).body.data.results;
+    expect(lookup2[0].status).toBe('verified');
+  });
+
+  it('surfaces clear quota warnings when configured verification providers have exhausted their daily quota', async () => {
+    env.ctx.gtm!.settings.set('QUICKEMAILVERIFICATION_API_KEY', 'qev-key');
+    useCredits(env.ctx.db, 'quickemailverification', 100);
+
+    // Direct waterfall check (skipSmtp avoids real DNS/port-25 in tests)
+    const direct = await verifyEmailAddress(env.ctx, 'quota@live.test', { skipSmtp: true, force: true });
+    expect(direct.verdict).toBe('unknown');
+    expect(direct.issues?.some((w) => /QuickEmailVerification.*daily free quota reached/i.test(w))).toBe(true);
+
+    // Route plumbing propagates issues into top-level warnings for UI toasts
+    setLeadVerifier(async () => direct);
+    const created = (await env.api('POST', '/api/leads/multiple', { leads: [{ email: 'quota@live.test' }] })).body.data;
+    const single = await env.api('POST', `/api/leads/${created.lead_ids[0]}/verify`, { force: true });
+    expect(single.status).toBe(200);
+    expect(single.body.data.warnings.some((w: string) => /QuickEmailVerification.*daily free quota reached/i.test(w))).toBe(true);
+
+    const adhoc = await env.api('POST', '/api/leads/verify-emails', { emails: ['quota@live.test'] });
+    expect(adhoc.status).toBe(200);
+    expect(adhoc.body.data.warnings.some((w: string) => /QuickEmailVerification.*daily free quota reached/i.test(w))).toBe(true);
+  });
 });

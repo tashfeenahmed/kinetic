@@ -6,7 +6,7 @@ import type { Row } from '../db/db.ts';
 import { auth, badRequest, canWrite, defineRoutes, idList, idParam, notFound, pageQuery, paginate, parse, bool } from '../http.ts';
 import { suppress, unsubscribeLead } from '../engine/inbox.ts';
 import { cancelScheduled } from '../engine/sequencer.ts';
-import { verifyLeads } from '../engine/leadVerify.ts';
+import { verifyEmailAddress, verifyLeads } from '../engine/leadVerify.ts';
 import { domainOf } from '../lib/dns.ts';
 import { notWarmupMailbox, tagsFor } from './tags.ts';
 import { leadEmailStats, leadFilters, leadWhere } from './leadFilters.ts';
@@ -322,6 +322,61 @@ export function leadRoutes(app: FastifyInstance, ctx: Ctx) {
     const summary = await verifyLeads(ctx, a.workspaceId, ids, { mode: b.mode, skipPaid: b.skip_paid, force: b.force });
     return { data: summary };
   }, { body: verifyBulkBody });
+
+  const emailListBody = z.object({ emails: z.array(z.string().trim().min(1)).min(1).max(50) });
+  r.post('/api/leads/verification-status', 'Look up stored verification status for recipient email addresses (no external checks)', (req) => {
+    const a = auth(req);
+    const b = parse(emailListBody, req.body);
+    const unique = [...new Set(b.emails.map((e) => e.trim().toLowerCase()).filter(Boolean))];
+    const nowMs = ctx.now().getTime();
+    const CACHE_MS = 7 * 86_400_000;
+    const results = unique.map((email) => {
+      const lead = db.get('SELECT id, status FROM leads WHERE workspace_id = ? AND email = ?', [a.workspaceId, email]);
+      if (lead) {
+        return { email, status: String(lead.status), lead_id: lead.id as number, in_leads: true };
+      }
+      const cached = db.get('SELECT value, checked_at FROM health_dns_cache WHERE key = ?', [`verify:${email}`]);
+      if (cached && nowMs - Date.parse(cached.checked_at) < CACHE_MS) {
+        try {
+          const parsed = JSON.parse(cached.value) as { verdict?: string };
+          const status = parsed.verdict === 'valid' ? 'verified'
+            : parsed.verdict === 'invalid' ? 'bounced'
+            : parsed.verdict === 'risky' || parsed.verdict === 'catch_all' ? 'risky'
+            : 'unverified';
+          return { email, status, lead_id: null, in_leads: false };
+        } catch { /* fall through */ }
+      }
+      return { email, status: 'unverified', lead_id: null, in_leads: false };
+    });
+    return { data: { results } };
+  }, { body: emailListBody });
+
+  const verifyEmailsBody = z.object({ emails: z.array(z.string().trim().min(1)).min(1).max(20), skip_paid: bool.default(false), force: bool.default(false) });
+  r.post('/api/leads/verify-emails', 'Verify one or more recipient email addresses on demand', async (req) => {
+    const a = canWrite(req);
+    const b = parse(verifyEmailsBody, req.body);
+    const unique = [...new Set(b.emails.map((e) => e.trim().toLowerCase()).filter(Boolean))];
+    const results = [];
+    const warnings = new Set<string>();
+    for (const email of unique) {
+      const res = await verifyEmailAddress(ctx, email, { skipPaid: b.skip_paid, force: b.force });
+      for (const issue of res.issues ?? []) warnings.add(issue);
+      const status = res.verdict === 'valid' ? 'verified'
+        : res.verdict === 'invalid' ? 'bounced'
+        : res.verdict === 'risky' || res.verdict === 'catch_all' ? 'risky'
+        : 'unknown';
+      const lead = db.get('SELECT id, status FROM leads WHERE workspace_id = ? AND email = ?', [a.workspaceId, email]);
+      if (lead && lead.status !== 'unsubscribed') {
+        db.update('leads', lead.id, { status, updated_at: ctx.now().toISOString() });
+        if (res.verdict === 'invalid') {
+          db.run(`UPDATE campaign_leads SET status = 'bounced', next_due_at = NULL WHERE lead_id = ? AND status IN ('pending','in_sequence')`, [lead.id]);
+          cancelScheduled(ctx, { leadId: lead.id }, `verification failed: ${res.reason ?? 'invalid email'}`);
+        }
+      }
+      results.push({ email, status, verdict: res.verdict, provider: res.provider, reason: res.reason, role_based: res.role_based, lead_id: lead?.id ?? null });
+    }
+    return { data: { results, warnings: [...warnings] } };
+  }, { body: verifyEmailsBody });
 
   r.get('/api/leads/:id/replies', 'Replies from lead', (req) => {
     const a = auth(req);

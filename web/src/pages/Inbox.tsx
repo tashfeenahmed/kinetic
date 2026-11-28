@@ -298,9 +298,9 @@ function Tag({ children }: { children: ReactNode }) {
 
 function FilterSelect({ value, onChange, placeholder, children }: { value: string; onChange: (v: string) => void; placeholder: string; children: ReactNode }) {
   return (
-    <div className="relative">
+    <div className="relative flex items-center">
       <select value={value} onChange={(e) => onChange(e.target.value)}
-        className={cx('h-8 w-full appearance-none truncate rounded-[7px] bg-transparent pl-2 pr-7 text-[13px] outline-none hover:bg-zinc-50 focus:bg-zinc-50', value ? 'font-medium text-zinc-900' : 'text-zinc-500')}>
+        className={cx('h-8 w-full appearance-none truncate rounded-[7px] bg-transparent pl-2 pr-7 py-0 text-[13px] leading-8 outline-none hover:bg-zinc-50 focus:bg-zinc-50', value ? 'font-medium text-zinc-900' : 'text-zinc-500')}>
         <option value="">{placeholder}</option>
         {children}
       </select>

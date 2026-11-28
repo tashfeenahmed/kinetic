@@ -31,9 +31,13 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
     onError: (e) => toast(errorMessage(e), 'error'),
   });
   const verify = useMutation({
-    mutationFn: () => api.post(`/api/leads/${leadId}/verify`, { force: true }).then((r) => r.data as { verification?: { verdict: string; provider: string; reason?: string } | null }),
+    mutationFn: () => api.post(`/api/leads/${leadId}/verify`, { force: true }).then((r) => r.data as { verification?: { verdict: string; provider: string; reason?: string } | null; warnings?: string[] }),
     onSuccess: (d) => {
       refresh();
+      if (d.warnings?.length) {
+        toast(d.warnings[0]!, 'error');
+        return;
+      }
       const v = d.verification;
       if (!v) { toast('Lead skipped (unsubscribed)', 'info'); return; }
       toast(`${v.verdict.replace('_', '-')} via ${v.provider}${v.reason ? ` — ${v.reason}` : ''}`, v.verdict === 'invalid' ? 'error' : v.verdict === 'valid' ? 'success' : 'info');

@@ -136,13 +136,20 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
     }
   };
 
+  const [verifyingId, setVerifyingId] = useState<number | null>(null);
+
   const verify = useMutation({
     mutationFn: (leadIds?: number[]) =>
       api.post(`/api/campaigns/${campaign.id}/leads/verify`, leadIds?.length ? { lead_ids: leadIds, mode: 'all' } : { mode: 'unverified' })
-        .then((r) => r.data as { checked: number; verified: number; invalid: number; risky: number; unknown: number; skipped: number }),
+        .then((r) => r.data as { checked: number; verified: number; invalid: number; risky: number; unknown: number; skipped: number; warnings?: string[] }),
     onSuccess: (d) => {
       refresh();
-      if (!d.checked) { toast(`Nothing to verify (${d.skipped} already verified or suppressed)`, 'info'); return; }
+      if (d.warnings?.length) toast(d.warnings[0]!, 'error');
+      if (!d.checked) {
+        if (!d.warnings?.length) toast(`Nothing to verify (${d.skipped} already verified or suppressed)`, 'info');
+        return;
+      }
+      if (d.warnings?.length && d.verified === 0 && d.invalid === 0 && d.risky === 0) return;
       const parts = [
         d.verified && `${d.verified} verified`,
         d.invalid && `${d.invalid} invalid (stopped)`,
@@ -153,6 +160,26 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
     },
     onError: (e) => toast(errorMessage(e), 'error'),
   });
+
+  const verifyOne = async (leadId: number) => {
+    setVerifyingId(leadId);
+    try {
+      const d = await api.post(`/api/leads/${leadId}/verify`, { force: true })
+        .then((r) => r.data as { verification?: { email?: string; verdict: string; provider: string; reason?: string } | null; warnings?: string[] });
+      refresh();
+      if (d.warnings?.length) {
+        toast(d.warnings[0]!, 'error');
+        return;
+      }
+      const v = d.verification;
+      if (!v) { toast('Lead skipped (unsubscribed)', 'info'); return; }
+      toast(`${v.verdict.replace('_', '-')} via ${v.provider}${v.reason ? ` — ${v.reason}` : ''}`, v.verdict === 'invalid' ? 'error' : v.verdict === 'valid' ? 'success' : 'info');
+    } catch (e) {
+      toast(errorMessage(e), 'error');
+    } finally {
+      setVerifyingId(null);
+    }
+  };
 
   const allOnPage = rows.length > 0 && rows.every((r) => selected.has(r.id));
   const toggleAll = (v: boolean) => setSelected((s) => {
@@ -239,6 +266,19 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
                         <span>{r.email}</span>
                         {r.lead_status === 'verified' && <Badge tone="green">Verified</Badge>}
                         {r.lead_status === 'risky' && <Badge tone="yellow">Risky</Badge>}
+                        {(r.lead_status === 'unverified' || r.lead_status === 'unknown') && <Badge tone="gray">Not verified</Badge>}
+                        {(r.lead_status === 'unverified' || r.lead_status === 'unknown' || r.lead_status === 'risky') && (
+                          <button
+                            type="button"
+                            disabled={verifyingId !== null || verify.isPending}
+                            onClick={() => verifyOne(r.id)}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-brand-600 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50"
+                            title="Verify this email address in place"
+                          >
+                            <ShieldCheck className="size-3" />
+                            {verifyingId === r.id ? 'Verifying…' : 'Verify'}
+                          </button>
+                        )}
                       </div>
                     </Td>
                     <Td><CampaignLeadStatus status={r.status} /></Td>

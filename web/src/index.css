@@ -33,6 +33,22 @@ body {
   font-feature-settings: "cv11", "ss01";
 }
 
+/* Custom-chevron selects: hide every browser's native dropdown arrow and center text vertically */
+select.appearance-none {
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background-image: none !important;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+select.appearance-none::picker-icon {
+  display: none !important;
+}
+select.appearance-none::-ms-expand {
+  display: none;
+}
+
 /* Thin, quiet scrollbars inside panes */
 .scroll-thin {
   scrollbar-width: thin;

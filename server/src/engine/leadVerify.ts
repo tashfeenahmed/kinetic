@@ -20,7 +20,7 @@ import { cancelScheduled } from './sequencer.ts';
 import { classifyEmailDomain } from '../gtm/providers/free.ts';
 import { isPort25Blocked, smtpOptions, smtpVerify } from '../gtm/lib/smtp.ts';
 import { hunterVerify, millionVerifier, quickEmailVerify, reoonVerify, verifaliaVerify, zeroBounce } from '../gtm/providers/vendors.ts';
-import { budgetBlock, type CreditProvider } from '../gtm/providers/credits.ts';
+import { budgetBlock, PROVIDER_INFO, type CreditProvider } from '../gtm/providers/credits.ts';
 import type { SettingKey } from '../gtm/settings.ts';
 import type { Ctx as GtmCtx, Hit } from '../gtm/providers/types.ts';
 
@@ -30,6 +30,7 @@ export interface VerificationResult {
   verdict: VerifyVerdict;
   provider: string;
   reason?: string;
+  issues?: string[];
   role_based: boolean;
   cached?: boolean;
   checked_at: string;
@@ -44,6 +45,7 @@ export interface LeadVerifySummary {
   skipped: number;
   providers_used: string[];
   configured_verifiers: string[];
+  warnings: string[];
   results: {
     lead_id: number;
     email: string;
@@ -217,44 +219,83 @@ export async function verifyEmailAddress(ctx: Ctx, rawEmail: string, opts: Verif
   // 5. HTTPS verification waterfall: free recurring daily-quota APIs first (auto-rotating when
   //    one hits its daily/monthly cap), then paid APIs.
   const gc = gtmCtx(ctx);
+  const issues: string[] = [];
   if (gc && !opts.skipPaid) {
     const apiSteps: {
       id: string;
+      label: string;
       requires: SettingKey[];
       budgetKey?: CreditProvider;
       run: (i: { email: string }, c: GtmCtx) => Promise<Hit | null>;
     }[] = [
-      { id: 'quickemailverification', requires: ['QUICKEMAILVERIFICATION_API_KEY'], budgetKey: 'quickemailverification', run: quickEmailVerify },
-      { id: 'verifalia', requires: ['VERIFALIA_USERNAME', 'VERIFALIA_PASSWORD'], budgetKey: 'verifalia', run: verifaliaVerify },
-      { id: 'reoon', requires: ['REOON_API_KEY'], budgetKey: 'reoon', run: reoonVerify },
-      { id: 'hunter', requires: ['HUNTER_API_KEY'], budgetKey: 'hunter', run: hunterVerify },
-      { id: 'millionverifier', requires: ['MILLIONVERIFIER_API_KEY'], run: millionVerifier },
-      { id: 'zerobounce', requires: ['ZEROBOUNCE_API_KEY'], run: zeroBounce },
+      { id: 'quickemailverification', label: PROVIDER_INFO.quickemailverification.label, requires: ['QUICKEMAILVERIFICATION_API_KEY'], budgetKey: 'quickemailverification', run: quickEmailVerify },
+      { id: 'verifalia', label: PROVIDER_INFO.verifalia.label, requires: ['VERIFALIA_USERNAME', 'VERIFALIA_PASSWORD'], budgetKey: 'verifalia', run: verifaliaVerify },
+      { id: 'reoon', label: PROVIDER_INFO.reoon.label, requires: ['REOON_API_KEY'], budgetKey: 'reoon', run: reoonVerify },
+      { id: 'hunter', label: PROVIDER_INFO.hunter.label, requires: ['HUNTER_API_KEY'], budgetKey: 'hunter', run: hunterVerify },
+      { id: 'millionverifier', label: 'MillionVerifier', requires: ['MILLIONVERIFIER_API_KEY'], run: millionVerifier },
+      { id: 'zerobounce', label: 'ZeroBounce', requires: ['ZEROBOUNCE_API_KEY'], run: zeroBounce },
     ];
     for (const step of apiSteps) {
       if (!step.requires.every((k) => gc.settings.get(k))) continue;
-      if (step.budgetKey && budgetBlock(ctx.db, step.budgetKey)) continue;
+      if (step.budgetKey) {
+        const block = budgetBlock(ctx.db, step.budgetKey);
+        if (block) {
+          issues.push(`${step.label}: ${block}`);
+          continue;
+        }
+      }
       try {
         const hit = await step.run({ email }, gc);
         const verdict = normalizeVerdict(hit?.value == null ? undefined : String(hit.value));
         if (verdict !== 'unknown') {
           const reason = hit?.data?.sub_status || hit?.data?.reason || hit?.data?.result || hit?.data?.status || verdict;
-          return saveCache({ verdict, provider: step.id, reason: String(reason), role_based: roleBased, checked_at: checkedAt });
+          return saveCache({
+            verdict,
+            provider: step.id,
+            reason: String(reason),
+            ...(issues.length ? { issues } : {}),
+            role_based: roleBased,
+            checked_at: checkedAt,
+          });
         }
-      } catch (err) {
+      } catch (err: any) {
         ctx.log.warn({ err, provider: step.id, email }, 'email verification provider failed');
+        const postBlock = step.budgetKey ? budgetBlock(ctx.db, step.budgetKey) : null;
+        const msg = postBlock ?? String(err?.message ?? err).slice(0, 140);
+        issues.push(`${step.label}: ${msg}`);
       }
     }
   }
 
   // 6. Fallback when only DNS/MX could run.
   if (isFreemail) {
-    return { verdict: 'risky', provider: 'dns', reason: 'free mail provider; mailbox unconfirmed', role_based: roleBased, checked_at: checkedAt };
+    return {
+      verdict: 'risky',
+      provider: 'dns',
+      reason: issues.length ? `free mail provider; verification skipped (${issues[0]})` : 'free mail provider; mailbox unconfirmed',
+      ...(issues.length ? { issues } : {}),
+      role_based: roleBased,
+      checked_at: checkedAt,
+    };
   }
+  if (issues.length > 0) {
+    return {
+      verdict: 'unknown',
+      provider: 'dns',
+      reason: `Verification could not complete (${issues.join('; ')})`,
+      issues,
+      role_based: roleBased,
+      checked_at: checkedAt,
+    };
+  }
+  const noVerifiers = configuredVerifiers(ctx).length === 0;
   const fallbackReason = isPort25Blocked()
     ? 'domain has MX; outbound port 25 is blocked — add QuickEmailVerification, Verifalia, Reoon, Hunter or MillionVerifier in Integrations'
     : (smtpReason ? `domain has MX; mailbox unconfirmed (${smtpReason})` : 'domain has MX; mailbox unconfirmed');
-  return { verdict: 'unknown', provider: 'dns', reason: fallbackReason, role_based: roleBased, checked_at: checkedAt };
+  const fallbackIssues = noVerifiers && isPort25Blocked()
+    ? ['No email verifier configured — add QuickEmailVerification, Verifalia, or Reoon in Settings → Integrations']
+    : undefined;
+  return { verdict: 'unknown', provider: 'dns', reason: fallbackReason, ...(fallbackIssues ? { issues: fallbackIssues } : {}), role_based: roleBased, checked_at: checkedAt };
 }
 
 function verdictToLeadStatus(verdict: VerifyVerdict): 'verified' | 'bounced' | 'risky' | 'unknown' {
@@ -281,7 +322,7 @@ export async function verifyLeads(
   const uniqueIds = [...new Set(leadIds)].slice(0, 500);
   const summary: LeadVerifySummary = {
     checked: 0, verified: 0, invalid: 0, risky: 0, unknown: 0, skipped: 0,
-    providers_used: [], configured_verifiers: configuredVerifiers(ctx), results: [],
+    providers_used: [], configured_verifiers: configuredVerifiers(ctx), warnings: [], results: [],
   };
   if (!uniqueIds.length) return summary;
 
@@ -297,6 +338,7 @@ export async function verifyLeads(
   }
 
   const providers = new Set<string>();
+  const warnings = new Set<string>();
   const concurrency = Math.max(1, Math.min(opts.concurrency ?? 5, 10));
   let idx = 0;
 
@@ -330,6 +372,7 @@ export async function verifyLeads(
       });
 
       providers.add(res.provider);
+      for (const issue of res.issues ?? []) warnings.add(issue);
       summary.checked++;
       if (nextStatus === 'verified') summary.verified++;
       else if (nextStatus === 'bounced') summary.invalid++;
@@ -349,5 +392,6 @@ export async function verifyLeads(
 
   await Promise.all(Array.from({ length: Math.min(concurrency, toCheck.length) }, () => worker()));
   summary.providers_used = [...providers];
+  summary.warnings = [...warnings];
   return summary;
 }

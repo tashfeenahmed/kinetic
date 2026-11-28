@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bookmark, Plus, X } from 'lucide-react';
+import { Bookmark, ChevronDown, Plus, X } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
 import { Button, cx, Field, Input, Menu, Modal, Popover, Select, useUi } from '../../components/ui.tsx';
 import { REPLY_LABELS } from '../../components/status.tsx';
@@ -116,10 +116,13 @@ export function LeadFilterBar({ value, onChange, base, onApplyBase }: {
       <AddFilter look={look} onAdd={(patch) => onChange({ ...value, ...patch })} current={value} />
       {chips.length > 0 && <button onClick={() => onChange(value.sort ? { sort: value.sort } : {})} className="h-7 px-1.5 text-[12.5px] text-zinc-500 hover:text-zinc-900">Clear</button>}
       <div className="flex-1" />
-      <select value={value.sort ?? ''} onChange={(e) => onChange({ ...value, sort: e.target.value })}
-        className="h-7 rounded-[7px] bg-transparent px-1.5 text-[12.5px] text-zinc-600 outline-none hover:bg-zinc-50" aria-label="Sort">
-        {SORTS.map(([id, l]) => <option key={id} value={id}>{l}</option>)}
-      </select>
+      <div className="relative flex items-center">
+        <select value={value.sort ?? ''} onChange={(e) => onChange({ ...value, sort: e.target.value })}
+          className="h-7 appearance-none rounded-[7px] bg-transparent pl-2 pr-6 py-0 text-[12.5px] leading-7 text-zinc-600 outline-none hover:bg-zinc-50" aria-label="Sort">
+          {SORTS.map(([id, l]) => <option key={id} value={id}>{l}</option>)}
+        </select>
+        <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-400" />
+      </div>
     </div>
   );
 }

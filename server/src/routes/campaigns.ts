@@ -262,7 +262,23 @@ export function campaignRoutes(app: FastifyInstance, ctx: Ctx) {
   r.get('/api/campaigns/:id/launch-check', 'What still needs doing before launch', (req) => {
     const a = auth(req);
     const c = getCampaign(a.workspaceId, idParam(req));
-    return { data: { problems: launchProblems(ctx, c), warnings: [...validateBranching(ctx, c, loadSteps(ctx, c.id)).warnings, ...templateIssues(ctx, c).warnings] } };
+    const leadVerification = campaignLeadVerification(ctx, c);
+    return {
+      data: {
+        problems: launchProblems(ctx, c),
+        warnings: [
+          ...leadVerification.warnings,
+          ...validateBranching(ctx, c, loadSteps(ctx, c.id)).warnings,
+          ...templateIssues(ctx, c).warnings,
+        ],
+        lead_verification: {
+          total: leadVerification.total,
+          verified: leadVerification.verified,
+          unverified: leadVerification.unverified,
+          risky: leadVerification.risky,
+        },
+      },
+    };
   });
 
   r.patch('/api/campaigns/:id/pause', 'Pause campaign', (req) => {
@@ -652,6 +668,31 @@ export function campaignRoutes(app: FastifyInstance, ctx: Ctx) {
     const q = parse(pageQuery, req.query);
     return paginate(ctx, `SELECT * FROM replies WHERE campaign_id = ? AND folder != 'bounced' ORDER BY received_at DESC`, [c.id], q);
   });
+}
+
+/** Summarises verification state of sendable leads in a campaign for pre-launch warnings. */
+export function campaignLeadVerification(ctx: Ctx, c: Row) {
+  const counts = ctx.db.get<{ total: number; verified: number; unverified: number; risky: number }>(
+    `SELECT COUNT(*) AS total,
+       COALESCE(SUM(CASE WHEN l.status = 'verified' THEN 1 ELSE 0 END), 0) AS verified,
+       COALESCE(SUM(CASE WHEN l.status IN ('unverified', 'unknown') THEN 1 ELSE 0 END), 0) AS unverified,
+       COALESCE(SUM(CASE WHEN l.status = 'risky' THEN 1 ELSE 0 END), 0) AS risky
+     FROM campaign_leads cl
+     JOIN leads l ON l.id = cl.lead_id
+     WHERE cl.campaign_id = ?
+       AND cl.status IN ('pending', 'in_sequence')
+       AND l.status NOT IN ('bounced', 'unsubscribed')`,
+    [c.id],
+  )!;
+  const warnings: string[] = [];
+  if (counts.unverified > 0) {
+    const noun = counts.total === 1 ? 'lead is' : counts.unverified === 1 ? 'lead is' : 'leads are';
+    warnings.push(`${counts.unverified} of ${counts.total} ${noun} not verified. Sending to unverified addresses increases bounces and can hurt your sender reputation and deliverability.`);
+  }
+  if (counts.risky > 0) {
+    warnings.push(`${counts.risky} ${counts.risky === 1 ? 'lead is' : 'leads are'} marked risky (catch-all or role inbox) and may bounce more often.`);
+  }
+  return { ...counts, warnings };
 }
 
 /** Problems that block a launch, in the order a user should fix them. */

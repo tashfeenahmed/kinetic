@@ -158,9 +158,9 @@ function Composer({ onSend, onStop, busy, running, model, setModel, config, auto
         className="block w-full resize-none rounded-t-xl bg-transparent px-3.5 pt-3 text-[13.5px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
       />
       <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1">
-        <div className="relative">
+        <div className="relative flex items-center">
           <select value={model} onChange={(e) => setModel(e.target.value)} title="Model for this chat"
-            className="h-7 max-w-[220px] appearance-none truncate rounded-md border border-transparent bg-zinc-100 pl-2 pr-6 text-[12px] text-zinc-700 hover:bg-zinc-200/70 focus:outline-none">
+            className="h-7 max-w-[220px] appearance-none truncate rounded-md border border-transparent bg-zinc-100 pl-2 pr-6 py-0 text-[12px] leading-7 text-zinc-700 hover:bg-zinc-200/70 focus:outline-none">
             <option value="">{defaultLabel}</option>
             {config?.models.slice(0, 60).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
             {model && !config?.models.some((m) => m.id === model) && <option value={model}>{model}</option>}

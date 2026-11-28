@@ -136,11 +136,16 @@ export function LeadsPage() {
   });
 
   const verifySelected = useMutation({
-    mutationFn: () => api.post('/api/leads/verify', { lead_ids: ids, mode: 'unverified' }).then((r) => r.data as { checked: number; verified: number; invalid: number; risky: number; unknown: number; skipped: number; configured_verifiers: string[] }),
+    mutationFn: () => api.post('/api/leads/verify', { lead_ids: ids, mode: 'unverified' }).then((r) => r.data as { checked: number; verified: number; invalid: number; risky: number; unknown: number; skipped: number; configured_verifiers: string[]; warnings?: string[] }),
     onSuccess: (d) => {
       qc.invalidateQueries({ queryKey: ['leads'] });
       qc.invalidateQueries({ queryKey: ['lead'] });
-      if (!d.checked) { toast(`Nothing to verify (${d.skipped} already verified or suppressed)`, 'info'); return; }
+      if (d.warnings?.length) toast(d.warnings[0]!, 'error');
+      if (!d.checked) {
+        if (!d.warnings?.length) toast(`Nothing to verify (${d.skipped} already verified or suppressed)`, 'info');
+        return;
+      }
+      if (d.warnings?.length && d.verified === 0 && d.invalid === 0 && d.risky === 0) return;
       const parts = [
         d.verified && `${d.verified} verified`,
         d.invalid && `${d.invalid} invalid (marked bounced)`,

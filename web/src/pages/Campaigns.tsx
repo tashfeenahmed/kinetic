@@ -8,6 +8,7 @@ import { Page, PageHeader } from '../components/Layout.tsx';
 import { Button, Card, EmptyState, Field, IconButton, Input, Loading, Menu, Modal, Pagination, ProgressBar, Table, Td, Th, cx, useUi } from '../components/ui.tsx';
 import { CampaignStatus } from '../components/status.tsx';
 import type { Campaign } from './campaign/types.ts';
+import { LaunchVerificationModal, type LaunchCheckData, type LeadVerificationSummary } from './campaign/LaunchVerificationModal.tsx';
 
 const STATUSES = [
   { id: '', label: 'All' },
@@ -124,8 +125,30 @@ export function CampaignsPage() {
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
+  const [verifyPrompt, setVerifyPrompt] = useState<{ campaign: Campaign; mode: 'launch' | 'resume'; counts: LeadVerificationSummary } | null>(null);
   const actions = useCampaignActions();
+  const { toast } = useUi();
   const navigate = useNavigate();
+
+  const tryStart = async (c: Campaign) => {
+    const mode: 'launch' | 'resume' = c.status === 'draft' ? 'launch' : 'resume';
+    try {
+      const check = await api.get(`/api/campaigns/${c.id}/launch-check`).then((r) => r.data as LaunchCheckData);
+      if (mode === 'launch' && check.problems?.length) {
+        toast(check.problems.length > 1 ? `${check.problems[0]} (+${check.problems.length - 1} more)` : check.problems[0]!, 'error');
+        return;
+      }
+      const lv = check.lead_verification;
+      if (lv && (lv.unverified > 0 || lv.risky > 0)) {
+        setVerifyPrompt({ campaign: c, mode, counts: lv });
+        return;
+      }
+    } catch {
+      // Fall through to launch/resume which reports server errors directly.
+    }
+    if (mode === 'launch') await actions.launch(c);
+    else await actions.resume(c);
+  };
 
   const list = useQuery({
     queryKey: ['campaigns', { search, status, page }],
@@ -228,7 +251,7 @@ export function CampaignsPage() {
                           items={[
                             c.status === 'active'
                               ? { label: 'Pause', icon: <Pause className="size-4" />, onClick: () => actions.pause(c) }
-                              : { label: c.status === 'draft' ? 'Launch' : 'Resume', icon: <Play className="size-4" />, onClick: () => (c.status === 'draft' ? actions.launch(c) : actions.resume(c)) },
+                              : { label: c.status === 'draft' ? 'Launch' : 'Resume', icon: <Play className="size-4" />, onClick: () => tryStart(c) },
                             { label: 'Duplicate', icon: <Copy className="size-4" />, onClick: async () => { const d = await actions.duplicate(c); if (d) navigate(`/campaigns/${d.id}/sequence`); } },
                             { label: 'Archive', icon: <Archive className="size-4" />, onClick: () => actions.archive(c), disabled: c.status === 'archived' },
                             'divider',
@@ -247,6 +270,19 @@ export function CampaignsPage() {
       </Card>
 
       <NewCampaignModal open={creating} onClose={() => setCreating(false)} />
+      {verifyPrompt && (
+        <LaunchVerificationModal
+          campaign={verifyPrompt.campaign}
+          mode={verifyPrompt.mode}
+          counts={verifyPrompt.counts}
+          open
+          onClose={() => setVerifyPrompt(null)}
+          onProceed={async () => {
+            if (verifyPrompt.mode === 'launch') await actions.launch(verifyPrompt.campaign);
+            else await actions.resume(verifyPrompt.campaign);
+          }}
+        />
+      )}
     </Page>
   );
 }

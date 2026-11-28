@@ -69,8 +69,8 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
 
 export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <div className={cx('relative', className)}>
-      <select className={cx(fieldBase, 'h-9 appearance-none pr-8')} {...rest}>{children}</select>
+    <div className={cx('relative flex items-center', className)}>
+      <select className={cx(fieldBase, 'h-9 appearance-none py-0 pr-8 leading-[34px]')} {...rest}>{children}</select>
       <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
     </div>
   );
