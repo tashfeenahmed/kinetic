@@ -9,8 +9,9 @@ let env: TestEnv;
 let mail: FakeMail;
 let lookups: string[];
 
-// live.test: MX. bare.test: no MX but an A record. nomail.test: null MX. parked.test: no MX/A.
-// slow.test: DNS times out. Anything else: NXDOMAIN.
+// live.test: MX with resolvable host. dangling.test: MX whose target doesn't resolve.
+// bare.test: no MX, only an A record (parked/web-only). nomail.test: null MX.
+// parked.test: no MX/A. slow.test: DNS times out. Anything else: NXDOMAIN.
 beforeEach(async () => {
   mail = new FakeMail();
   env = await makeEnv({ mail, now: NOW });
@@ -19,12 +20,17 @@ beforeEach(async () => {
     async resolveMx(d) {
       lookups.push(d);
       if (d === 'live.test') return [{ exchange: 'mx.live.test', priority: 10 }];
+      if (d === 'dangling.test') return [{ exchange: 'mx.dangling.test', priority: 10 }];
       if (d === 'nomail.test') return [{ exchange: '', priority: 0 }];
       if (d === 'slow.test') throw err('ETIMEOUT');
       if (d === 'bare.test' || d === 'parked.test') throw err('ENODATA');
       throw err('ENOTFOUND');
     },
-    async resolve4(d) { if (d === 'bare.test') return ['192.0.2.7']; throw err('ENODATA'); },
+    async resolve4(d) {
+      if (d === 'mx.live.test' || d === 'bare.test') return ['192.0.2.7'];
+      if (d === 'mx.dangling.test') throw err('ENOTFOUND');
+      throw err('ENODATA');
+    },
     async resolve6() { throw err('ENODATA'); },
   });
 });
@@ -34,10 +40,11 @@ describe('recipient domain check', () => {
   it('classifies domains and caches definite answers only', async () => {
     const v = async (e: string) => (await checkRecipientDomain(env.ctx, e)).verdict;
     expect(await v('a@live.test')).toBe('ok');
-    expect(await v('a@bare.test')).toBe('ok');
+    expect(await checkRecipientDomain(env.ctx, 'a@bare.test')).toEqual({ verdict: 'dead', why: 'domain has no MX record' });
+    expect(await checkRecipientDomain(env.ctx, 'a@dangling.test')).toEqual({ verdict: 'dead', why: 'mail server does not exist' });
     expect(await checkRecipientDomain(env.ctx, 'a@gone.test')).toEqual({ verdict: 'dead', why: 'domain does not exist' });
     expect(await checkRecipientDomain(env.ctx, 'a@nomail.test')).toEqual({ verdict: 'dead', why: 'domain does not accept email' });
-    expect(await checkRecipientDomain(env.ctx, 'a@parked.test')).toEqual({ verdict: 'dead', why: 'domain has no mail server' });
+    expect(await checkRecipientDomain(env.ctx, 'a@parked.test')).toEqual({ verdict: 'dead', why: 'domain has no MX record' });
     expect(await v('a@slow.test')).toBe('unknown');
     const before = lookups.length;
     await v('b@GONE.test');

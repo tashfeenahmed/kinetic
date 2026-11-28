@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
-import { ArrowRightLeft, Clock, GitBranch, Pause, Play, Plus, Search, Send, Table2, Trash2, Users, Ban } from 'lucide-react';
+import { ArrowRightLeft, Clock, GitBranch, Pause, Play, Plus, Search, Send, ShieldCheck, Table2, Trash2, Users, Ban } from 'lucide-react';
 import { useOpenInTable } from '../../components/openInTable.ts';
 import { api, errorMessage, type Paginated } from '../../lib/api.ts';
 import { fmtDateTime, fmtNumber, fullName } from '../../lib/format.ts';
@@ -136,6 +136,24 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
     }
   };
 
+  const verify = useMutation({
+    mutationFn: (leadIds?: number[]) =>
+      api.post(`/api/campaigns/${campaign.id}/leads/verify`, leadIds?.length ? { lead_ids: leadIds, mode: 'all' } : { mode: 'unverified' })
+        .then((r) => r.data as { checked: number; verified: number; invalid: number; risky: number; unknown: number; skipped: number }),
+    onSuccess: (d) => {
+      refresh();
+      if (!d.checked) { toast(`Nothing to verify (${d.skipped} already verified or suppressed)`, 'info'); return; }
+      const parts = [
+        d.verified && `${d.verified} verified`,
+        d.invalid && `${d.invalid} invalid (stopped)`,
+        d.risky && `${d.risky} risky`,
+        d.unknown && `${d.unknown} unconfirmed`,
+      ].filter(Boolean).join(', ');
+      toast(`Checked ${d.checked}: ${parts}`, d.invalid ? 'info' : 'success');
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+
   const allOnPage = rows.length > 0 && rows.every((r) => selected.has(r.id));
   const toggleAll = (v: boolean) => setSelected((s) => {
     const n = new Set(s);
@@ -153,6 +171,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
           <span className="text-[15px] font-medium text-slate-900">Filters and Search</span>
           <div className="flex gap-2">
             <Button onClick={() => setShowFilters((v) => !v)}>Toggle Filters</Button>
+            <Button icon={<ShieldCheck className="size-4" />} loading={verify.isPending} onClick={() => verify.mutate(undefined)} title="Verify unverified leads in this campaign and stop invalid addresses before sending">Verify leads</Button>
             <Button icon={<Table2 className="size-4" />} loading={openInTable.isPending} onClick={() => openInTable.mutate({ campaign_id: campaign.id })} title="Open this campaign's leads as a table — enrich, research, watch outreach status">Open in table</Button>
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add leads</Button>
           </div>
@@ -174,6 +193,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-4 py-2.5 text-sm">
           <span className="font-medium text-brand-700">{selected.size} selected</span>
           <div className="flex-1" />
+          <Button size="sm" icon={<ShieldCheck className="size-3.5" />} loading={verify.isPending} onClick={() => verify.mutate(ids)}>Verify</Button>
           <Button size="sm" icon={<Ban className="size-3.5" />} onClick={() => act('stop', ids)}>Stop future emails</Button>
           <Button size="sm" icon={<Play className="size-3.5" />} onClick={() => act('resume', ids)}>Resume</Button>
           <Button size="sm" icon={<ArrowRightLeft className="size-3.5" />} onClick={() => setMoving(ids)}>Move</Button>
@@ -215,7 +235,11 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
                     <Td className="pl-0"><Checkbox checked={selected.has(r.id)} onChange={(v) => setSelected((s) => { const n = new Set(s); v ? n.add(r.id) : n.delete(r.id); return n; })} label={`Select ${r.email}`} /></Td>
                     <Td>
                       <div className="font-medium text-slate-900">{fullName(r) === r.email ? r.email.split('@')[0] : fullName(r)}</div>
-                      <div className="text-[13px] text-slate-500">{r.email}</div>
+                      <div className="flex items-center gap-1.5 text-[13px] text-slate-500">
+                        <span>{r.email}</span>
+                        {r.lead_status === 'verified' && <Badge tone="green">Verified</Badge>}
+                        {r.lead_status === 'risky' && <Badge tone="yellow">Risky</Badge>}
+                      </div>
                     </Td>
                     <Td><CampaignLeadStatus status={r.status} /></Td>
                     <Td>

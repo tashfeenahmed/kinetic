@@ -56,6 +56,15 @@ async function lists() {
   return domainLists;
 }
 
+/** Classify a domain against the open disposable and free-mail lists (cached 24h, no DNS). */
+export async function classifyEmailDomain(domain: string): Promise<'disposable' | 'freemail' | 'business'> {
+  const d = domain.trim().toLowerCase();
+  const { disposable, freemail } = await lists();
+  if (disposable.has(d)) return 'disposable';
+  if (freemail.has(d)) return 'freemail';
+  return 'business';
+}
+
 /** Free sanity check: syntax, MX and known disposable/free-mail domains. */
 export async function mxVerify(input: EnrichInput): Promise<Hit | null> {
   const email = String(input.email ?? '').trim().toLowerCase();

@@ -5,6 +5,7 @@ import type { Ctx } from '../context.ts';
 import type { Row } from '../db/db.ts';
 import { auth, badRequest, bool, canWrite, defineRoutes, HttpError, idList, idParam, notFound, pageQuery, paginate, parse } from '../http.ts';
 import { cancelScheduled, campaignSchedule, loadSteps } from '../engine/sequencer.ts';
+import { verifyLeads } from '../engine/leadVerify.ts';
 import { rampTarget, warmupTimezone } from '../engine/warmup.ts';
 import { composeCampaignEmail } from '../engine/compose.ts';
 import { LIKE_ESCAPE, contains } from '../lib/like.ts';
@@ -551,6 +552,23 @@ export function campaignRoutes(app: FastifyInstance, ctx: Ctx) {
     });
     return { data: { moved } };
   }, { body: moveBody });
+
+  const verifyCampaignBody = z.object({
+    lead_ids: idList.optional(),
+    mode: z.enum(['unverified', 'all']).default('unverified'),
+    skip_paid: bool.default(false),
+    force: bool.default(false),
+  });
+  cl.post('/api/campaigns/:id/leads/verify', 'Verify email addresses of leads in this campaign (invalid leads are marked bounced and stopped)', async (req) => {
+    const a = canWrite(req);
+    const c = getCampaign(a.workspaceId, idParam(req));
+    const b = parse(verifyCampaignBody, req.body ?? {});
+    const ids = b.lead_ids?.length
+      ? db.all(`SELECT lead_id FROM campaign_leads WHERE campaign_id = ? AND lead_id IN (${b.lead_ids.map(() => '?').join(',')})`, [c.id, ...b.lead_ids]).map((x) => x.lead_id as number)
+      : db.all(`SELECT lead_id FROM campaign_leads WHERE campaign_id = ? AND status IN ('pending','in_sequence') ORDER BY id LIMIT 500`, [c.id]).map((x) => x.lead_id as number);
+    const summary = await verifyLeads(ctx, a.workspaceId, ids, { mode: b.mode, skipPaid: b.skip_paid, force: b.force });
+    return { data: summary };
+  }, { body: verifyCampaignBody });
 
   // ---- sender emails in campaign ----
   cl.get('/api/campaigns/:id/sender-emails', 'Campaign email accounts', (req) => {

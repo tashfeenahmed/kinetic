@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import net from 'node:net';
-import { smtpVerify, pickHelo, classifyRejection, smtpOptions, _resetSmtpState, type SmtpOptions } from '../src/gtm/lib/smtp.ts';
+import { smtpVerify, pickHelo, classifyRejection, smtpOptions, isPort25Blocked, _resetSmtpState, type SmtpOptions } from '../src/gtm/lib/smtp.ts';
 
 /** A scripted fake MX on 127.0.0.1. `rcpt` decides the reply per recipient; everything is logged. */
 interface Fake { port: number; log: string[]; sessions: number; maxConcurrent: number; close(): Promise<void> }
@@ -128,6 +128,7 @@ describe('smtpVerify against a fake MX', () => {
     await fake.close(); fake = undefined;
     const r = await smtpVerify('x@acme.test', { port, mxLookup: async () => ({ provider: 'Other', mx: ['127.0.0.1'] }), timeoutMs: 2000 });
     expect(r).toMatchObject({ verdict: 'unknown', reason: 'connect_failed' });
+    expect(isPort25Blocked()).toBe(false); // non-25 test port does not trip port-25 breaker
   });
 
   it('bad syntax and missing MX', async () => {

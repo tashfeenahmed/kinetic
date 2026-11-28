@@ -70,10 +70,29 @@ const DEFAULT_HELO = 'mail.kineticsand.local';
 const STICKY_MS = 24 * 3_600_000;
 const MAX_PER_MX = 2;
 const GAP_MS = 400;
+const PORT25_BLOCK_MS = 30 * 60_000;
 
 const catchAllCache = new Map<string, { at: number; catchAll: boolean }>();
 const sticky = new Map<string, { helo: string; at: number }>();
 let rr = 0;
+
+/**
+ * Outbound port-25 circuit breaker: cloud hosts (AWS, GCP, Hetzner, DO) commonly block
+ * outbound port 25. Once two distinct MX systems time out / fail to connect on port 25
+ * without any successful connection, skip port-25 probes for 30 min so the verification
+ * waterfall falls straight through to API verifiers instead of stalling on every email.
+ */
+const port25FailedMx = new Set<string>();
+let port25BlockedUntil = 0;
+
+export function isPort25Blocked(now = Date.now()): boolean {
+  if (port25BlockedUntil && now < port25BlockedUntil) return true;
+  if (port25BlockedUntil && now >= port25BlockedUntil) {
+    port25BlockedUntil = 0;
+    port25FailedMx.clear();
+  }
+  return false;
+}
 
 /** Round-robin over the configured names, sticky per receiving mail system for STICKY_MS. */
 export function pickHelo(list: string | undefined, mxHost: string): string {
@@ -122,6 +141,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Reset caches and counters (tests). */
 export function _resetSmtpState() {
   catchAllCache.clear(); sticky.clear(); slots.clear(); rr = 0;
+  port25FailedMx.clear(); port25BlockedUntil = 0;
 }
 
 /* ------------------------------------------------------------- classifier */
@@ -157,10 +177,14 @@ export async function smtpVerify(email: string, opts: SmtpOptions = {}): Promise
   }
   const helo = pickHelo(opts.helo, host);
   const from = (opts.from ?? '').replaceAll('{helo_domain}', helo).trim();
+  const base = { mx: host, mailProvider: mx.provider, helo };
+  const port = opts.port ?? 25;
+  if (port === 25 && isPort25Blocked()) {
+    return { ...base, verdict: 'unknown', reason: 'connect_failed', reply: 'outbound port 25 appears blocked on this host (skipped)' };
+  }
   const cached = catchAllCache.get(domain);
   const knownCatchAll = cached && Date.now() - cached.at < 86_400_000 ? cached.catchAll : undefined;
   const rcpts = knownCatchAll === undefined ? [addr, `${randomBytes(6).toString('hex')}-nouser@${domain}`] : [addr];
-  const base = { mx: host, mailProvider: mx.provider, helo };
 
   const addrs = await addresses(host, opts.family ?? 'auto');
   if (!addrs.length) return { ...base, verdict: 'unknown', reason: 'connect_failed', reply: `cannot resolve ${host}` };
@@ -168,11 +192,13 @@ export async function smtpVerify(email: string, opts: SmtpOptions = {}): Promise
   // Try each address family; move on after a connection failure or a blocklist rejection.
   let probe: Probe | undefined;
   const tried = new Set<number>();
+  let anyConnected = false;
   for (const a of addrs) {
     if (tried.has(a.family)) continue;
     tried.add(a.family);
     probe = await limited(host, () => session(a.address, opts, helo, from, rcpts));
     probe.family = a.family as 4 | 6;
+    if (!probe.error?.startsWith('connect')) anyConnected = true;
     const retryGreylist = (opts.greylistRetryMs ?? 30_000) > 0 && probe.replies[0] && probe.replies[0].code >= 400 && probe.replies[0].code < 500;
     if (retryGreylist && !isBlocked(probe)) {
       await sleep(opts.greylistRetryMs ?? 30_000);
@@ -180,6 +206,15 @@ export async function smtpVerify(email: string, opts: SmtpOptions = {}): Promise
       probe = { ...again, family: a.family as 4 | 6, retried: true };
     }
     if (!probe.error?.startsWith('connect') && !isBlocked(probe)) break;
+  }
+  if (port === 25) {
+    if (anyConnected) {
+      port25FailedMx.clear();
+      port25BlockedUntil = 0;
+    } else if (probe?.error?.startsWith('connect')) {
+      port25FailedMx.add(mxKey(host));
+      if (port25FailedMx.size >= 2) port25BlockedUntil = Date.now() + PORT25_BLOCK_MS;
+    }
   }
   return interpret(probe!, domain, base);
 }

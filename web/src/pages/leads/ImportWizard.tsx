@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Papa from 'papaparse';
-import { CheckCircle2, FileUp, Upload } from 'lucide-react';
+import { CheckCircle2, FileUp, ShieldCheck, Upload } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
 import { fmtNumber } from '../../lib/format.ts';
 import { Alert, Badge, Button, cx, Field, Input, Modal, Select, Table, Td, Th, useUi } from '../../components/ui.tsx';
@@ -48,6 +48,7 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
   const [campaign, setCampaign] = useState(campaignId ? String(campaignId) : '');
   const [behavior, setBehavior] = useState<'patch' | 'put' | 'skip'>('patch');
   const [result, setResult] = useState<any>(null);
+  const [verifyResult, setVerifyResult] = useState<{ checked: number; verified: number; invalid: number; risky: number; unknown: number; skipped: number; configured_verifiers: string[] } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [parseError, setParseError] = useState('');
 
@@ -56,7 +57,7 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
   const campaigns = useQuery({ queryKey: ['campaigns', 'all'], queryFn: () => api.get('/api/campaigns', { per_page: 200 }).then((r) => r.data as { id: number; name: string; status: string }[]), enabled: open && !campaignId });
 
   const reset = () => {
-    setStep('upload'); setFileName(''); setCsvText(''); setHeaders([]); setRows([]); setTargets({}); setResult(null); setParseError('');
+    setStep('upload'); setFileName(''); setCsvText(''); setHeaders([]); setRows([]); setTargets({}); setResult(null); setVerifyResult(null); setParseError('');
     setListMode('new'); setListId(''); setNewList(''); setCampaign(campaignId ? String(campaignId) : ''); setBehavior('patch');
   };
   const close = () => { onClose(); setTimeout(reset, 200); };
@@ -125,6 +126,17 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
       qc.invalidateQueries({ queryKey: ['leads'] });
       qc.invalidateQueries({ queryKey: ['lead-lists'] });
       qc.invalidateQueries({ queryKey: ['custom-variables'] });
+      qc.invalidateQueries({ queryKey: ['campaign'] });
+      qc.invalidateQueries({ queryKey: ['campaign-leads'] });
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+
+  const verifyImported = useMutation({
+    mutationFn: (leadIds: number[]) => api.post('/api/leads/verify', { lead_ids: leadIds, mode: 'unverified' }).then((r) => r.data),
+    onSuccess: (d) => {
+      setVerifyResult(d);
+      qc.invalidateQueries({ queryKey: ['leads'] });
       qc.invalidateQueries({ queryKey: ['campaign'] });
       qc.invalidateQueries({ queryKey: ['campaign-leads'] });
     },
@@ -281,6 +293,14 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
           ))}
         </div>
         {r.attached_to_campaign > 0 && <div className="mt-4"><Alert tone="green">{fmtNumber(r.attached_to_campaign)} leads added to the campaign.</Alert></div>}
+        {verifyResult && (
+          <div className="mt-4">
+            <Alert tone={verifyResult.invalid > 0 ? 'yellow' : 'green'} title={`Verified ${fmtNumber(verifyResult.checked)} leads`}>
+              {fmtNumber(verifyResult.verified)} verified · {fmtNumber(verifyResult.invalid)} invalid (marked bounced) · {fmtNumber(verifyResult.risky)} risky · {fmtNumber(verifyResult.unknown)} unconfirmed
+              {verifyResult.unknown > 0 && verifyResult.configured_verifiers.length === 0 && ' — add MillionVerifier, ZeroBounce or Hunter in Integrations for mailbox-level verification.'}
+            </Alert>
+          </div>
+        )}
         {r.invalid?.length > 0 && (
           <div className="mt-5">
             <div className="mb-2 text-sm font-medium text-slate-700">Rows that were not imported</div>
@@ -294,7 +314,16 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
         )}
       </div>
     );
-    footer = <Button variant="primary" onClick={close}>Done</Button>;
+    footer = (
+      <>
+        {r.lead_ids?.length > 0 && !verifyResult && (
+          <Button icon={<ShieldCheck className="size-4" />} loading={verifyImported.isPending} onClick={() => verifyImported.mutate(r.lead_ids)}>
+            Verify {fmtNumber(Math.min(r.lead_ids.length, 500))} imported leads
+          </Button>
+        )}
+        <Button variant="primary" onClick={close}>Done</Button>
+      </>
+    );
   }
 
   return (

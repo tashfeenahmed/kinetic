@@ -6,6 +6,7 @@ import type { Row } from '../db/db.ts';
 import { auth, badRequest, canWrite, defineRoutes, idList, idParam, notFound, pageQuery, paginate, parse, bool } from '../http.ts';
 import { suppress, unsubscribeLead } from '../engine/inbox.ts';
 import { cancelScheduled } from '../engine/sequencer.ts';
+import { verifyLeads } from '../engine/leadVerify.ts';
 import { domainOf } from '../lib/dns.ts';
 import { notWarmupMailbox, tagsFor } from './tags.ts';
 import { leadEmailStats, leadFilters, leadWhere } from './leadFilters.ts';
@@ -292,6 +293,35 @@ export function leadRoutes(app: FastifyInstance, ctx: Ctx) {
     cancelScheduled(ctx, { leadId: lead.id }, 'blacklisted');
     return { data: { success: true } };
   });
+
+  const verifyOneBody = z.object({ skip_paid: bool.default(false), force: bool.default(true) }).optional();
+  r.post('/api/leads/:id/verify', 'Verify a single lead email address', async (req) => {
+    const a = canWrite(req);
+    const lead = getLead(a.workspaceId, idParam(req));
+    const b = parse(verifyOneBody, req.body ?? {});
+    const summary = await verifyLeads(ctx, a.workspaceId, [lead.id], { mode: 'all', skipPaid: b?.skip_paid, force: b?.force ?? true });
+    return { data: { lead: leadJson(ctx, getLead(a.workspaceId, lead.id)), verification: summary.results[0] ?? null, ...summary } };
+  }, { body: verifyOneBody });
+
+  const verifyBulkBody = z.object({
+    lead_ids: idList.optional(),
+    lead_list_id: z.coerce.number().int().optional(),
+    mode: z.enum(['unverified', 'all']).default('unverified'),
+    skip_paid: bool.default(false),
+    force: bool.default(false),
+  });
+  r.post('/api/leads/verify', 'Verify email addresses for selected leads or a lead list', async (req) => {
+    const a = canWrite(req);
+    const b = parse(verifyBulkBody, req.body);
+    let ids: number[] = b.lead_ids ?? [];
+    if (!ids.length && b.lead_list_id) {
+      if (!db.get('SELECT 1 FROM lead_lists WHERE id = ? AND workspace_id = ?', [b.lead_list_id, a.workspaceId])) throw notFound('lead list');
+      ids = db.all('SELECT id FROM leads WHERE workspace_id = ? AND lead_list_id = ? ORDER BY id LIMIT 500', [a.workspaceId, b.lead_list_id]).map((x) => x.id as number);
+    }
+    if (!ids.length) throw badRequest('Provide lead_ids or lead_list_id.');
+    const summary = await verifyLeads(ctx, a.workspaceId, ids, { mode: b.mode, skipPaid: b.skip_paid, force: b.force });
+    return { data: summary };
+  }, { body: verifyBulkBody });
 
   r.get('/api/leads/:id/replies', 'Replies from lead', (req) => {
     const a = auth(req);

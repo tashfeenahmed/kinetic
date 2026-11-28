@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, ListPlus, Pencil, Plus, Search, Table2, Tag as TagIcon, Trash2, Upload, Users, X } from 'lucide-react';
+import { Download, ListPlus, Pencil, Plus, Search, ShieldCheck, Table2, Tag as TagIcon, Trash2, Upload, Users, X } from 'lucide-react';
 import { useOpenInTable } from '../components/openInTable.ts';
 import { api, errorMessage, withQuery, type Paginated } from '../lib/api.ts';
 import { avatarColor, fmtDate, fmtNumber, fmtRelative, fullName, initials } from '../lib/format.ts';
@@ -135,6 +135,23 @@ export function LeadsPage() {
     onError: (e) => toast(errorMessage(e), 'error'),
   });
 
+  const verifySelected = useMutation({
+    mutationFn: () => api.post('/api/leads/verify', { lead_ids: ids, mode: 'unverified' }).then((r) => r.data as { checked: number; verified: number; invalid: number; risky: number; unknown: number; skipped: number; configured_verifiers: string[] }),
+    onSuccess: (d) => {
+      qc.invalidateQueries({ queryKey: ['leads'] });
+      qc.invalidateQueries({ queryKey: ['lead'] });
+      if (!d.checked) { toast(`Nothing to verify (${d.skipped} already verified or suppressed)`, 'info'); return; }
+      const parts = [
+        d.verified && `${d.verified} verified`,
+        d.invalid && `${d.invalid} invalid (marked bounced)`,
+        d.risky && `${d.risky} risky`,
+        d.unknown && `${d.unknown} unconfirmed`,
+      ].filter(Boolean).join(', ');
+      toast(`Checked ${d.checked}: ${parts}`, d.invalid ? 'info' : 'success');
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+
   const deleteSelected = async () => {
     if (!(await confirm({ title: `Delete ${ids.length} lead${ids.length === 1 ? '' : 's'}?`, message: 'They will be removed from all campaigns. This cannot be undone.', confirmLabel: 'Delete', danger: true }))) return;
     bulk.mutate(async () => { await api.del('/api/leads/bulk', { lead_ids: ids }); setSelected(new Set()); toast(`${ids.length} leads deleted`); });
@@ -195,6 +212,7 @@ export function LeadsPage() {
               </button>
             )}
             <Button size="sm" variant="primary" onClick={() => setModal('campaign')}>Add to campaign</Button>
+            <Button size="sm" icon={<ShieldCheck className="size-3.5" />} loading={verifySelected.isPending} onClick={() => verifySelected.mutate()}>Verify emails</Button>
             <Menu
               align="left"
               trigger={(t) => <Button size="sm" icon={<TagIcon className="size-3.5" />} onClick={t}>Tags</Button>}

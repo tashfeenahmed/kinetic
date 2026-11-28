@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, Mail, MailOpen, MessageSquare, MoreHorizontal, Pencil, Plus, Send, Trash2, UserX, X } from 'lucide-react';
+import { Ban, Mail, MailOpen, MessageSquare, MoreHorizontal, Pencil, Plus, Send, ShieldCheck, Trash2, UserX, X } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
 import { avatarColor, fmtDateTime, fmtNumber, fullName, initials } from '../../lib/format.ts';
 import { Badge, Button, cx, Drawer, EmptyState, Loading, Menu, useUi } from '../../components/ui.tsx';
@@ -30,6 +30,16 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
     onSuccess: refresh,
     onError: (e) => toast(errorMessage(e), 'error'),
   });
+  const verify = useMutation({
+    mutationFn: () => api.post(`/api/leads/${leadId}/verify`, { force: true }).then((r) => r.data as { verification?: { verdict: string; provider: string; reason?: string } | null }),
+    onSuccess: (d) => {
+      refresh();
+      const v = d.verification;
+      if (!v) { toast('Lead skipped (unsubscribed)', 'info'); return; }
+      toast(`${v.verdict.replace('_', '-')} via ${v.provider}${v.reason ? ` — ${v.reason}` : ''}`, v.verdict === 'invalid' ? 'error' : v.verdict === 'valid' ? 'success' : 'info');
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
 
   const l = lead.data;
   const timeline: TimelineItem[] = [
@@ -48,6 +58,7 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
         subtitle={l?.email}
         actions={l && (
           <>
+            <Button size="sm" icon={<ShieldCheck className="size-3.5" />} loading={verify.isPending} disabled={l.status === 'unsubscribed'} onClick={() => verify.mutate()}>Verify</Button>
             <Button size="sm" icon={<Pencil className="size-3.5" />} onClick={() => setEditing(true)}>Edit</Button>
             <Menu
               trigger={(t) => <Button size="sm" onClick={t} aria-label="More actions"><MoreHorizontal className="size-4" /></Button>}
@@ -104,7 +115,14 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
             <section>
               <h3 className="mb-2 text-sm font-semibold text-slate-900">Details</h3>
               <dl className="grid grid-cols-[120px_1fr] gap-x-4 gap-y-2 text-sm">
-                {[['First name', l.first_name], ['Last name', l.last_name], ['Company', l.company], ['Title', l.title], ['Added', fmtDateTime(l.created_at)], ['Email source', [l.source, l.source_detail?.page].filter(Boolean).join(' · ')]].map(([k, v]) => (
+                {[['First name', l.first_name], ['Last name', l.last_name], ['Company', l.company], ['Title', l.title], ['Added', fmtDateTime(l.created_at)], ['Email source', [l.source, l.source_detail?.page].filter(Boolean).join(' · ')],
+                  ...(l.source_detail?.verification ? [['Verification', [
+                    l.source_detail.verification.verdict?.replace('_', '-'),
+                    l.source_detail.verification.provider,
+                    l.source_detail.verification.reason,
+                    l.source_detail.verification.role_based ? 'role address' : '',
+                  ].filter(Boolean).join(' · ')]] : []),
+                ].map(([k, v]) => (
                   <div key={k} className="contents"><dt className="text-slate-500">{k}</dt><dd className="text-slate-800">{v || <span className="text-slate-400">—</span>}</dd></div>
                 ))}
                 {l.custom_variables.map((v) => (
