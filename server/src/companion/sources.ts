@@ -88,7 +88,7 @@ async function runGithub(input: ServerRunInput): Promise<ServerRunOutput> {
     getJson<any>(`${GH}${path}`, { headers: { ...headers, ...extra }, query }).catch((e) => {
       if (e instanceof HttpError && (e.status === 403 || e.status === 429)) throw new Error('GitHub rate limit reached (60/hour without a token) — add a free GITHUB_TOKEN on the Integrations page');
       if (e instanceof HttpError && e.status === 404) {
-        if (path.startsWith('/users/')) throw new Error(`No GitHub profile for ${decodeURIComponent(path.slice('/users/'.length))}`);
+        if (path.startsWith('/users/')) return null;
         throw new Error(`No GitHub repository ${repo.owner}/${repo.repo}`);
       }
       throw e;

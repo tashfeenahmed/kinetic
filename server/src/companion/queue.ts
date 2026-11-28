@@ -282,7 +282,8 @@ export async function runServerTasks(ctx: Ctx, now: Date, max = 5): Promise<numb
       const records = out.records.slice(0, Math.max(0, limit - t.results_count));
       if (records.length) await ingestJobRecords(ctx, t, records, now);
       const count = t.results_count + records.length;
-      const more = out.nextCursor != null && count < limit && records.length > 0;
+      const cursorMoved = out.nextCursor != null && JSON.stringify(out.nextCursor) !== JSON.stringify(t.cursor);
+      const more = out.nextCursor != null && count < limit && (records.length > 0 || cursorMoved);
       ctx.db.run(`UPDATE companion_tasks SET status = ?, cursor = ?, results_count = ?, attempts = CASE WHEN ? THEN 0 ELSE attempts END,
         error = NULL, not_before = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`,
         [more ? 'pending' : 'done', JSON.stringify(out.nextCursor ?? null), count, more ? 1 : 0, now.toISOString(), id]);

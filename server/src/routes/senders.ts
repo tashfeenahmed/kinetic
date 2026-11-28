@@ -12,7 +12,7 @@ import { guessProvider, PRESETS } from '../mail/providers.ts';
 import { authorizeUrl, exchangeCode, idTokenClaims, type OAuthProvider } from '../mail/oauth.ts';
 import { getOAuthApp } from '../settings.ts';
 import { newMessageId } from '../engine/compose.ts';
-import { warmupStats } from '../engine/warmup.ts';
+import { rampTarget, warmupStats, warmupTimezone } from '../engine/warmup.ts';
 import { syncSender } from '../engine/inbox.ts';
 import { pauseSender } from '../engine/sequencer.ts';
 import { refreshSenderHealth } from '../engine/health.ts';
@@ -34,12 +34,15 @@ export function senderJson(ctx: Ctx, s: Row) {
      FROM replies WHERE sender_email_id = ? AND automated = 0 AND folder != 'bounced'`, [s.id])!;
   const today = new Date(ctx.now().getTime() - 86_400_000).toISOString();
   const sentToday = db.get<{ n: number }>(`SELECT COUNT(*) n FROM sent_emails WHERE sender_email_id = ? AND sent_at >= ? AND kind = 'campaign'`, [s.id, today])!.n;
+  const warmupToday = s.warmup_enabled ? rampTarget(s, ctx.now(), warmupTimezone(ctx)) : 0;
   const out: Row = { ...s };
   for (const c of SECRET_COLUMNS) delete out[c];
   return {
     ...out,
     type: 'Inbox',
     warmup_enabled: !!s.warmup_enabled,
+    warmup_today: warmupToday,
+    campaign_capacity: Math.max(0, s.daily_limit - warmupToday),
     imap_secure: !!s.imap_secure,
     smtp_secure: !!s.smtp_secure,
     egress_route: s.egress_route_id ? db.get('SELECT id, name FROM egress_routes WHERE id = ?', [s.egress_route_id]) ?? null : null,

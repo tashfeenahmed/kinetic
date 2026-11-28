@@ -133,10 +133,18 @@ describe('GitHub (server-side)', () => {
     expect(calls.map((call) => call.url.pathname)).not.toContain('/users/dependabot%5Bbot%5D');
   });
 
-  it('identifies a missing profile rather than reporting a missing repository', async () => {
-    mockFetch((u) => (u.pathname.endsWith('/stargazers') ? github.stargazers : new Response('{}', { status: 404 })));
-    await expect(runServerTask({ phantom: 'github.stargazers', params: { repo: 'acme/widgets' }, target: {}, cursor: null, budget: 1, settings: settings() }))
-      .rejects.toThrow(/GitHub.*profile.*fakedev/i);
+  it('keeps the page moving if a single profile returns 404 while still failing on a missing repo', async () => {
+    mockFetch((u) => {
+      if (u.pathname.endsWith('/stargazers')) return github.stargazers;
+      if (u.pathname.endsWith('/fakedev')) return new Response('{}', { status: 404 });
+      return github.users[u.pathname.split('/').pop()!];
+    });
+    const r = await runServerTask({ phantom: 'github.stargazers', params: { repo: 'acme/widgets' }, target: {}, cursor: null, budget: 10, settings: settings() });
+    expect(r.records.map((item) => item.login)).toEqual(['fakedev', 'mock-coder']);
+
+    mockFetch(() => new Response('{}', { status: 404 }));
+    await expect(runServerTask({ phantom: 'github.stargazers', params: { repo: 'acme/missing' }, target: {}, cursor: null, budget: 1, settings: settings() }))
+      .rejects.toThrow(/No GitHub repository acme\/missing/);
   });
 
   it('rejects a bad repo', async () => {

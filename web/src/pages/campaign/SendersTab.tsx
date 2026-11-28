@@ -15,7 +15,7 @@ interface AttachedSender {
   /** daily_limit minus warmup_today: what this mailbox can send for campaigns today. */
   campaign_capacity: number;
 }
-interface Sender { id: number; name: string; email: string; status: string; daily_limit: number; provider: string; tags: { id: number; name: string }[] }
+interface Sender { id: number; name: string; email: string; status: string; daily_limit: number; warmup_today: number; campaign_capacity: number; provider: string; tags: { id: number; name: string }[] }
 
 function AddSendersModal({ campaign, attached, onClose }: { campaign: Campaign; attached: Set<number>; onClose: () => void }) {
   const qc = useQueryClient();
@@ -33,7 +33,7 @@ function AddSendersModal({ campaign, attached, onClose }: { campaign: Campaign; 
     .filter((s) => !search || `${s.email} ${s.name}`.toLowerCase().includes(search.toLowerCase()))
     .filter((s) => !tag || s.tags.some((t) => String(t.id) === tag));
   const all = rows.length > 0 && rows.every((r) => picked.has(r.id));
-  const capacity = (senders.data ?? []).filter((s) => picked.has(s.id)).reduce((n, s) => n + s.daily_limit, 0);
+  const capacity = (senders.data ?? []).filter((s) => picked.has(s.id)).reduce((n, s) => n + s.campaign_capacity, 0);
 
   const add = useMutation({
     mutationFn: () => api.post(`/api/campaigns/${campaign.id}/attach-sender-emails`, { sender_email_ids: [...picked] }),
@@ -77,7 +77,9 @@ function AddSendersModal({ campaign, attached, onClose }: { campaign: Campaign; 
                 <Checkbox checked={picked.has(s.id)} onChange={(v) => setPicked((p) => { const n = new Set(p); v ? n.add(s.id) : n.delete(s.id); return n; })} />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium text-slate-800">{s.email}</div>
-                  <div className="truncate text-xs text-slate-500">{s.name} · {providerLabel(s.provider)} · {s.daily_limit}/day</div>
+                  <div className="truncate text-xs text-slate-500">
+                    {s.name} · {providerLabel(s.provider)} · {s.warmup_today > 0 ? `${s.campaign_capacity}/day for campaigns (${s.warmup_today} warmup)` : `${s.daily_limit}/day`}
+                  </div>
                 </div>
                 {s.status !== 'Connected' && <SenderStatus status={s.status} />}
               </label>
@@ -108,8 +110,8 @@ export function SendersTab({ campaign }: { campaign: Campaign }) {
   const rows = q.data ?? [];
   const connected = rows.filter((r) => r.status === 'Connected');
   const limits = connected.reduce((n, r) => n + r.daily_limit, 0);
-  const warmup = connected.reduce((n, r) => n + r.warmup_today, 0);
   const capacity = connected.reduce((n, r) => n + r.campaign_capacity, 0);
+  const warmup = limits - capacity;
   const breakdown = warmup > 0
     ? `mailbox limits ${fmtNumber(limits)} minus ${fmtNumber(warmup)} warmup, campaign limit ${fmtNumber(campaign.max_emails_per_day)}`
     : `mailbox limits ${fmtNumber(limits)}, campaign limit ${fmtNumber(campaign.max_emails_per_day)}`;

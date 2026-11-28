@@ -72,6 +72,32 @@ describe('watcher mode', () => {
     expect(task()).toMatchObject({ status: 'done', attempts: 2, results_count: 201, error: null });
   });
 
+  it('continues past a bot-only GitHub slice instead of stopping early', async () => {
+    env = await makeEnv({
+      now: new Date('2026-10-12T10:00:00Z'),
+      fetch: (async (url: any) => {
+        const path = new URL(String(url)).pathname;
+        if (path.endsWith('/contributors')) {
+          return Response.json([
+            { login: 'dependabot[bot]', type: 'Bot', contributions: 50 },
+            { login: 'realdev', type: 'User', contributions: 10 },
+          ]);
+        }
+        return Response.json({ login: 'realdev', type: 'User', email: 'real@dev.example' });
+      }) as typeof fetch,
+    });
+    const job = (await env.api('POST', '/api/automations/jobs', {
+      phantom: 'github.contributors', params: { repo: 'acme/widgets', limit: 1 },
+    })).body.data;
+    const task = () => env.ctx.db.get('SELECT status, results_count, cursor FROM companion_tasks WHERE job_id = ?', [job.id])!;
+
+    await companionTick(env.ctx);
+    expect(task()).toMatchObject({ status: 'pending', results_count: 0, cursor: '1' });
+    await companionTick(env.ctx);
+    expect(task()).toMatchObject({ status: 'done', results_count: 1 });
+    expect((await env.api('GET', `/api/gtm/tables/${job.table_id}`)).body.rows).toHaveLength(1);
+  });
+
   it('re-runs a server-side Reddit scrape on schedule and adds only new posts, with alerts', async () => {
     let listing = [post('aaa1', 'First'), post('bbb2', 'Second')];
     const calls: { url: string; init: any }[] = [];

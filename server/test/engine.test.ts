@@ -137,6 +137,13 @@ describe('campaign lifecycle', () => {
     const byId = new Map((r.body.data as any[]).map((s) => [s.id, s]));
     expect(byId.get(senders[0].id)).toMatchObject({ daily_limit: 50, warmup_today: 20, campaign_capacity: 30 });
     expect(byId.get(senders[1].id)).toMatchObject({ daily_limit: 50, warmup_today: 0, campaign_capacity: 50 });
+
+    // /api/sender-emails carries the same fields, and campaign_capacity floors at 0 when warmup exceeds daily_limit.
+    env.ctx.db.run('UPDATE sender_emails SET daily_limit = 10 WHERE id = ?', [senders[0].id]);
+    const all = await env.api('GET', '/api/sender-emails');
+    const allById = new Map((all.body.data as any[]).map((s) => [s.id, s]));
+    expect(allById.get(senders[0].id)).toMatchObject({ daily_limit: 10, warmup_today: 20, campaign_capacity: 0 });
+    expect(allById.get(senders[1].id)).toMatchObject({ daily_limit: 50, warmup_today: 0, campaign_capacity: 50 });
   });
 
   it('caps sends per receiving domain', async () => {
