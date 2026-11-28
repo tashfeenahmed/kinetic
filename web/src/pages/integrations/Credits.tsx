@@ -6,12 +6,16 @@ import { Badge, Button, Card, Input, Loading, ProgressBar, cx, useUi } from '../
 import { BrandIcon } from '../../components/BrandIcon.tsx';
 
 export interface CreditRow {
-  id: 'apollo' | 'hunter' | 'prospeo' | 'pdl'; label: string; note: string; connected: boolean;
+  id: 'apollo' | 'hunter' | 'prospeo' | 'pdl' | 'quickemailverification' | 'verifalia' | 'reoon'; label: string; note: string; connected: boolean;
   month: string; used: number; calls: number; last_at: string | null; budget: number; free_monthly: number;
+  daily_used?: number | null; free_daily?: number | null;
   blocked: string | null; plan_blocked: string[]; plan_reason: string | null; live: { remaining: number | null; used?: number | null; available?: number | null; resets?: string | null; plan?: string | null } | null;
 }
 
-const DOMAINS: Record<CreditRow['id'], string> = { apollo: 'apollo.io', hunter: 'hunter.io', prospeo: 'prospeo.io', pdl: 'peopledatalabs.com' };
+const DOMAINS: Record<CreditRow['id'], string> = {
+  apollo: 'apollo.io', hunter: 'hunter.io', prospeo: 'prospeo.io', pdl: 'peopledatalabs.com',
+  quickemailverification: 'quickemailverification.com', verifalia: 'verifalia.com', reoon: 'reoon.com',
+};
 
 export function useCredits() {
   return useQuery({ queryKey: ['gtm-credits'], queryFn: () => api.get('/api/gtm/credits').then((r) => r.data as CreditRow[]), refetchInterval: 60_000 });
@@ -52,7 +56,7 @@ export function CreditsPanel() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-[14px] font-medium text-slate-900">
                       {c.label}
-                      {!c.connected ? <Badge tone="gray">No key</Badge> : c.blocked ? <Badge tone="yellow">Budget used — skipped</Badge> : <Badge tone="green">In use</Badge>}
+                      {!c.connected ? <Badge tone="gray">No key</Badge> : c.blocked ? <Badge tone="yellow">{c.blocked.startsWith('daily') ? 'Daily quota reached — rotating' : 'Budget used — skipped'}</Badge> : <Badge tone="green">In use</Badge>}
                       {c.live?.plan && <span className="text-[12px] font-normal text-slate-400">{c.live.plan} plan</span>}
                     </div>
                     <div className="truncate text-[12.5px] text-slate-500">{c.note}</div>
@@ -70,6 +74,7 @@ export function CreditsPanel() {
                   </div>
                   <ProgressBar value={pct} tone={pct >= 100 ? 'red' : pct >= 80 ? 'yellow' : 'blue'} />
                   <div className="mt-1 text-[12px] text-slate-500">
+                    {c.free_daily != null && c.connected && <>{c.daily_used ?? 0} / {c.free_daily} today · </>}
                     {c.live?.remaining != null ? <>{c.live.remaining} left on {c.label}{c.live.resets ? ` · resets ${c.live.resets}` : ''}</> : c.connected ? 'Counted by Kinetic' : '—'}
                     {c.last_at && <span className="text-slate-400"> · last used {fmtRelative(c.last_at)}</span>}
                   </div>

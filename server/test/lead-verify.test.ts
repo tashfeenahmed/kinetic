@@ -3,6 +3,7 @@ import { FakeMail, makeEnv, openAllDay, type TestEnv } from './helpers.ts';
 import { setRecipientResolver } from '../src/engine/recipientDomain.ts';
 import { detectDomainTypo, isRoleAddress, setLeadVerifier, verifyEmailAddress } from '../src/engine/leadVerify.ts';
 import { setHttpFetch } from '../src/gtm/lib/http.ts';
+import { budgetBlock, setBudgets, useCredits, usedToday } from '../src/gtm/providers/credits.ts';
 import { plan } from '../src/engine/sequencer.ts';
 import { _resetSmtpState } from '../src/gtm/lib/smtp.ts';
 
@@ -87,6 +88,88 @@ describe('lead email verification helpers', () => {
 
     const r4 = await verifyEmailAddress(env.ctx, 'info@live.test', { skipSmtp: true });
     expect(r4).toMatchObject({ verdict: 'catch_all', provider: 'millionverifier', role_based: true });
+  });
+
+  it('rotates automatically across QuickEmailVerification, Verifalia, and Reoon when daily quotas hit', async () => {
+    const called: string[] = [];
+    let qevExhausted = false;
+    let verifaliaExhausted = false;
+    let verifaliaPolls = 0;
+
+    env.ctx.gtm!.settings.set('QUICKEMAILVERIFICATION_API_KEY', 'qev-key');
+    env.ctx.gtm!.settings.set('VERIFALIA_USERNAME', 'v-user');
+    env.ctx.gtm!.settings.set('VERIFALIA_PASSWORD', 'v-pass');
+    env.ctx.gtm!.settings.set('REOON_API_KEY', 'reoon-key');
+
+    setHttpFetch(async (url, init) => {
+      const u = new URL(String(url));
+      called.push(u.host + u.pathname);
+      if (u.host === 'api.quickemailverification.com') {
+        if (qevExhausted) return Response.json({ success: false, message: 'Daily credit limit reached' }, { status: 429 });
+        return Response.json({ result: 'valid', accept_all: u.searchParams.get('email') === 'ca@live.test', disposable: false, success: true });
+      }
+      if (u.host === 'api.verifalia.com') {
+        expect(init?.headers && (init.headers as any).authorization).toMatch(/^Basic /);
+        if (verifaliaExhausted) return Response.json({ message: 'Out of daily free credits' }, { status: 402 });
+        if (u.pathname === '/v2.6/email-validations') {
+          return Response.json({ overview: { id: 'job-1', status: 'InProgress' } }, { status: 202 });
+        }
+        verifaliaPolls++;
+        return Response.json({ overview: { id: 'job-1', status: 'Completed' }, entries: { data: [{ classification: 'Deliverable', status: 'Success' }] } });
+      }
+      if (u.host === 'emailverifier.reoon.com') {
+        if (u.pathname.includes('check-account-balance')) {
+          return Response.json({ status: 'success', remaining_daily_credits: 18, remaining_instant_credits: 100 });
+        }
+        const email = u.searchParams.get('email');
+        if (email === 'unk@live.test') return Response.json({ status: 'unknown' });
+        return Response.json({ status: 'safe', is_safe_to_send: true, is_catch_all: false, is_disposable: false });
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    // 1. Uses QuickEmailVerification first (catch-all detected via accept_all).
+    const r1 = await verifyEmailAddress(env.ctx, 'ca@live.test', { skipSmtp: true });
+    expect(r1).toMatchObject({ verdict: 'catch_all', provider: 'quickemailverification' });
+    expect(usedToday(env.ctx.db, 'quickemailverification').credits).toBe(1);
+
+    // 2. QuickEmailVerification returns 429 -> marks daily exhausted and auto-rotates to Verifalia (with 202 poll).
+    qevExhausted = true;
+    const r2 = await verifyEmailAddress(env.ctx, 'v2@live.test', { skipSmtp: true });
+    expect(r2).toMatchObject({ verdict: 'valid', provider: 'verifalia' });
+    expect(verifaliaPolls).toBe(1);
+    expect(budgetBlock(env.ctx.db, 'quickemailverification')).toMatch(/daily quota reached/);
+
+    // 3. Verifalia returns 402 -> marks daily exhausted and auto-rotates to Reoon (QEV is skipped without calling).
+    verifaliaExhausted = true;
+    const beforeCalls = called.length;
+    const r3 = await verifyEmailAddress(env.ctx, 'r3@live.test', { skipSmtp: true });
+    expect(r3).toMatchObject({ verdict: 'valid', provider: 'reoon' });
+    expect(called.slice(beforeCalls)).not.toContain('api.quickemailverification.com/v1/verify');
+    expect(budgetBlock(env.ctx.db, 'verifalia')).toMatch(/daily quota reached/);
+
+    // 4. Reoon unknown result does not consume daily credits.
+    const reoonBefore = usedToday(env.ctx.db, 'reoon').credits;
+    const r4 = await verifyEmailAddress(env.ctx, 'unk@live.test', { skipSmtp: true });
+    expect(r4.verdict).toBe('unknown');
+    expect(usedToday(env.ctx.db, 'reoon').credits).toBe(reoonBefore);
+
+    // 5. Credits overview exposes daily usage and Reoon live balance.
+    const credits = (await env.api('GET', '/api/gtm/credits')).body.data;
+    expect(credits.find((c: any) => c.id === 'quickemailverification')).toMatchObject({ connected: true, daily_used: 1, free_daily: 100 });
+    expect(credits.find((c: any) => c.id === 'reoon')).toMatchObject({ connected: true, free_daily: 20, live: { remaining: 118 } });
+  });
+
+  it('resets daily free quotas at UTC midnight and lifts the daily cap when monthly budget is raised for paid plans', () => {
+    const day1 = new Date('2026-11-28T18:00:00Z');
+    const day2 = new Date('2026-11-29T00:05:00Z');
+    useCredits(env.ctx.db, 'verifalia', 25, day1);
+    expect(budgetBlock(env.ctx.db, 'verifalia', day1)).toMatch(/daily free quota reached \(25\/25/);
+    // Midnight UTC resets the daily quota automatically.
+    expect(budgetBlock(env.ctx.db, 'verifalia', day2)).toBeNull();
+    // Raising the monthly budget above the free tier (750) lifts the local free-daily cap.
+    setBudgets(env.ctx.db, { verifalia: 5000 });
+    expect(budgetBlock(env.ctx.db, 'verifalia', day1)).toBeNull();
   });
 });
 

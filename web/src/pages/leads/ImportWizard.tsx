@@ -297,7 +297,7 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
           <div className="mt-4">
             <Alert tone={verifyResult.invalid > 0 ? 'yellow' : 'green'} title={`Verified ${fmtNumber(verifyResult.checked)} leads`}>
               {fmtNumber(verifyResult.verified)} verified · {fmtNumber(verifyResult.invalid)} invalid (marked bounced) · {fmtNumber(verifyResult.risky)} risky · {fmtNumber(verifyResult.unknown)} unconfirmed
-              {verifyResult.unknown > 0 && verifyResult.configured_verifiers.length === 0 && ' — add MillionVerifier, ZeroBounce or Hunter in Integrations for mailbox-level verification.'}
+              {verifyResult.unknown > 0 && verifyResult.configured_verifiers.length === 0 && ' — add QuickEmailVerification, Verifalia, Reoon, Hunter or MillionVerifier in Integrations for mailbox-level verification.'}
             </Alert>
           </div>
         )}

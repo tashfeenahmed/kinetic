@@ -12,31 +12,64 @@ import { getSetting, setSetting } from '../../settings.ts';
 import type { Settings, SettingKey } from '../settings.ts';
 import { getJson } from '../lib/http.ts';
 
-export type CreditProvider = 'apollo' | 'hunter' | 'prospeo' | 'pdl';
-export const CREDIT_PROVIDERS: CreditProvider[] = ['apollo', 'hunter', 'prospeo', 'pdl'];
+export type CreditProvider = 'apollo' | 'hunter' | 'prospeo' | 'pdl' | 'quickemailverification' | 'verifalia' | 'reoon';
+export const CREDIT_PROVIDERS: CreditProvider[] = ['apollo', 'hunter', 'prospeo', 'pdl', 'quickemailverification', 'verifalia', 'reoon'];
 
-export const PROVIDER_INFO: Record<CreditProvider, { label: string; key: SettingKey; freeMonthly: number; note: string }> = {
+export const PROVIDER_INFO: Record<CreditProvider, { label: string; key: SettingKey; extraKeys?: SettingKey[]; freeMonthly: number; freeDaily?: number; note: string }> = {
   apollo: { label: 'Apollo', key: 'APOLLO_API_KEY', freeMonthly: 100, note: 'Paid plans: people search free, 1 credit per email revealed. The free plan only allows company lookups' },
   hunter: { label: 'Hunter', key: 'HUNTER_API_KEY', freeMonthly: 50, note: 'Free plan: 50 credits/month (email finder 1, verifier 0.5, domain search 1 per 10 emails)' },
   prospeo: { label: 'Prospeo', key: 'PROSPEO_API_KEY', freeMonthly: 75, note: 'Free plan: 75 credits/month (1 per email found, 1 per search page)' },
   pdl: { label: 'People Data Labs', key: 'PDL_API_KEY', freeMonthly: 100, note: 'Free plan: 100 records/month; emails and phones hidden' },
+  quickemailverification: { label: 'QuickEmailVerification', key: 'QUICKEMAILVERIFICATION_API_KEY', freeMonthly: 3000, freeDaily: 100, note: 'Free plan: 100 verifications/day (~3,000/month), resets daily UTC' },
+  verifalia: { label: 'Verifalia', key: 'VERIFALIA_USERNAME', extraKeys: ['VERIFALIA_PASSWORD'], freeMonthly: 750, freeDaily: 25, note: 'Free plan: 25 verifications/day (~750/month), resets midnight UTC' },
+  reoon: { label: 'Reoon', key: 'REOON_API_KEY', freeMonthly: 600, freeDaily: 20, note: 'Free plan: 20 verifications/day (~600/month) + 100 signup credits; unknowns refunded' },
 };
 
 /** Waterfall step ids that spend a vendor's credits. */
-export const STEP_PROVIDER: Record<string, CreditProvider> = { apollo: 'apollo', hunter: 'hunter', prospeo: 'prospeo', pdl: 'pdl' };
+export const STEP_PROVIDER: Record<string, CreditProvider> = {
+  apollo: 'apollo', hunter: 'hunter', prospeo: 'prospeo', pdl: 'pdl',
+  quickemailverification: 'quickemailverification', verifalia: 'verifalia', reoon: 'reoon',
+};
 
 const month = (d = new Date()) => d.toISOString().slice(0, 7);
+const dayKey = (d = new Date()) => `d:${d.toISOString().slice(0, 10)}`;
 
 /** Record credits spent (only call when the vendor actually charged, i.e. returned data). */
-export function useCredits(db: Db | undefined, provider: CreditProvider, credits: number) {
+export function useCredits(db: Db | undefined, provider: CreditProvider, credits: number, now = new Date()) {
   if (!db || !(credits > 0)) return;
+  const at = now.toISOString();
   db.run(`INSERT INTO provider_usage (provider, month, calls, credits, last_at) VALUES (?, ?, 1, ?, ?)
     ON CONFLICT(provider, month) DO UPDATE SET calls = calls + 1, credits = credits + excluded.credits, last_at = excluded.last_at`,
-  [provider, month(), credits, new Date().toISOString()]);
+  [provider, month(now), credits, at]);
+  if (PROVIDER_INFO[provider].freeDaily) {
+    db.run(`INSERT INTO provider_usage (provider, month, calls, credits, last_at) VALUES (?, ?, 1, ?, ?)
+      ON CONFLICT(provider, month) DO UPDATE SET calls = calls + 1, credits = credits + excluded.credits, last_at = excluded.last_at`,
+    [provider, dayKey(now), credits, at]);
+  }
 }
 
-export function usedThisMonth(db: Db, provider: CreditProvider): { calls: number; credits: number; last_at: string | null } {
-  return db.get('SELECT calls, credits, last_at FROM provider_usage WHERE provider = ? AND month = ?', [provider, month()]) ?? { calls: 0, credits: 0, last_at: null };
+export function usedThisMonth(db: Db, provider: CreditProvider, now = new Date()): { calls: number; credits: number; last_at: string | null } {
+  return db.get('SELECT calls, credits, last_at FROM provider_usage WHERE provider = ? AND month = ?', [provider, month(now)]) ?? { calls: 0, credits: 0, last_at: null };
+}
+
+export function usedToday(db: Db, provider: CreditProvider, now = new Date()): { calls: number; credits: number; last_at: string | null } {
+  return db.get('SELECT calls, credits, last_at FROM provider_usage WHERE provider = ? AND month = ?', [provider, dayKey(now)]) ?? { calls: 0, credits: 0, last_at: null };
+}
+
+/** Mark a daily-quota provider as exhausted for the remainder of today (UTC) after a 402/429 quota error. */
+export function noteDailyExhausted(db: Db | undefined, provider: CreditProvider, now = new Date()) {
+  if (!db) return;
+  const key = `quota_exhausted:${provider}:${now.toISOString().slice(0, 10)}`;
+  db.run(
+    `INSERT INTO health_dns_cache (key, value, listed_since, checked_at) VALUES (?, '1', NULL, ?)
+     ON CONFLICT(key) DO UPDATE SET value = '1', checked_at = excluded.checked_at`,
+    [key, now.toISOString()],
+  );
+}
+
+export function isDailyExhausted(db: Db, provider: CreditProvider, now = new Date()): boolean {
+  const key = `quota_exhausted:${provider}:${now.toISOString().slice(0, 10)}`;
+  return !!db.get('SELECT 1 FROM health_dns_cache WHERE key = ?', [key]);
 }
 
 export function budgets(db: Db): Record<CreditProvider, number> {
@@ -52,11 +85,20 @@ export function setBudgets(db: Db, patch: Partial<Record<CreditProvider, number>
   return next;
 }
 
-/** Why a vendor must be skipped right now (budget used up), or null. */
-export function budgetBlock(db: Db, provider: CreditProvider): string | null {
+/** Why a vendor must be skipped right now (monthly budget or daily free quota used up), or null. */
+export function budgetBlock(db: Db, provider: CreditProvider, now = new Date()): string | null {
+  const info = PROVIDER_INFO[provider];
   const budget = budgets(db)[provider];
-  const used = usedThisMonth(db, provider).credits;
-  return used >= budget ? `monthly budget reached (${fmt(used)}/${budget})` : null;
+  const used = usedThisMonth(db, provider, now).credits;
+  if (used >= budget) return `monthly budget reached (${fmt(used)}/${budget})`;
+  if (isDailyExhausted(db, provider, now)) return 'daily quota reached (resets 00:00 UTC)';
+  // Enforce the free daily cap locally only when the user kept the free monthly budget;
+  // raising the monthly budget above the free tier assumes a paid plan without the daily cap.
+  if (info.freeDaily && budget <= info.freeMonthly) {
+    const today = usedToday(db, provider, now).credits;
+    if (today >= info.freeDaily) return `daily free quota reached (${fmt(today)}/${info.freeDaily}, resets 00:00 UTC)`;
+  }
+  return null;
 }
 
 // ---- plan blocks: a vendor refuses an endpoint on the account's plan (e.g. Apollo free) ----
@@ -124,6 +166,13 @@ async function live(settings: Settings, p: CreditProvider): Promise<Live | null>
       const d = await getJson('https://api.prospeo.io/account-information', { headers: { 'X-KEY': key }, timeoutMs: 10_000 });
       const r = d?.response ?? d;
       v = { remaining: r?.remaining_credits ?? null, used: r?.used_credits ?? null, resets: r?.next_quota_renewal_date ?? null, plan: r?.current_plan ?? null };
+    } else if (p === 'reoon') {
+      const d = await getJson('https://emailverifier.reoon.com/api/v1/check-account-balance/', { query: { key }, timeoutMs: 10_000 });
+      if (d?.status === 'success') {
+        const daily = Number(d.remaining_daily_credits ?? 0);
+        const instant = Number(d.remaining_instant_credits ?? 0);
+        v = { remaining: daily + instant, resets: 'daily UTC', plan: daily ? `${daily} daily + ${instant} instant` : null };
+      }
     }
   } catch { v = null; }
   liveCache.set(p, { at: Date.now(), v });
@@ -137,11 +186,14 @@ export async function creditsOverview(settings: Settings) {
   return Promise.all(CREDIT_PROVIDERS.map(async (p) => {
     const info = PROVIDER_INFO[p];
     const used = usedThisMonth(db, p);
-    const connected = settings.has(info.key);
+    const today = info.freeDaily ? usedToday(db, p) : null;
+    const connected = settings.has(info.key) && (info.extraKeys ?? []).every((k) => settings.has(k));
     return {
       id: p, label: info.label, note: info.note, connected,
       month: month(), used: Math.round(used.credits * 10) / 10, calls: used.calls, last_at: used.last_at,
       budget: b[p], free_monthly: info.freeMonthly,
+      daily_used: today ? Math.round(today.credits * 10) / 10 : null,
+      free_daily: info.freeDaily ?? null,
       blocked: connected ? budgetBlock(db, p) : null,
       ...(() => { const b = connected ? planBlockedSteps(settings, p) : { steps: [], reason: null }; return { plan_blocked: b.steps, plan_reason: b.reason }; })(),
       live: connected ? await live(settings, p) : null,

@@ -59,9 +59,12 @@ export const ENRICH_KINDS: EnrichKind[] = [
     needs: [['email']],
     steps: [
       step({ id: 'smtp', label: 'SMTP mailbox check (free)', requires: [], cost: 'free', run: smtpVerifyStep }),
+      step({ id: 'quickemailverification', label: 'QuickEmailVerification', requires: ['QUICKEMAILVERIFICATION_API_KEY'], cost: '100 free/day', run: v.quickEmailVerify }),
+      step({ id: 'verifalia', label: 'Verifalia', requires: ['VERIFALIA_USERNAME', 'VERIFALIA_PASSWORD'], cost: '25 free/day', run: v.verifaliaVerify }),
+      step({ id: 'reoon', label: 'Reoon', requires: ['REOON_API_KEY'], cost: '20 free/day', run: v.reoonVerify }),
+      step({ id: 'hunter', label: 'Hunter verifier', requires: ['HUNTER_API_KEY'], cost: '0.5 credit', run: v.hunterVerify }),
       step({ id: 'millionverifier', label: 'MillionVerifier', requires: ['MILLIONVERIFIER_API_KEY'], cost: '~$0.0004', run: v.millionVerifier }),
       step({ id: 'zerobounce', label: 'ZeroBounce', requires: ['ZEROBOUNCE_API_KEY'], cost: '~$0.008', run: v.zeroBounce }),
-      step({ id: 'hunter', label: 'Hunter verifier', requires: ['HUNTER_API_KEY'], cost: '0.5 credit', run: v.hunterVerify }),
       step({ id: 'mx', label: 'Syntax + MX check (free)', requires: [], cost: 'free', run: (i) => free.mxVerify(i) }),
     ],
   },

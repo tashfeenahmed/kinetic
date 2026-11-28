@@ -19,8 +19,9 @@ import { checkRecipientDomain } from './recipientDomain.ts';
 import { cancelScheduled } from './sequencer.ts';
 import { classifyEmailDomain } from '../gtm/providers/free.ts';
 import { isPort25Blocked, smtpOptions, smtpVerify } from '../gtm/lib/smtp.ts';
-import { hunterVerify, millionVerifier, zeroBounce } from '../gtm/providers/vendors.ts';
-import { budgetBlock } from '../gtm/providers/credits.ts';
+import { hunterVerify, millionVerifier, quickEmailVerify, reoonVerify, verifaliaVerify, zeroBounce } from '../gtm/providers/vendors.ts';
+import { budgetBlock, type CreditProvider } from '../gtm/providers/credits.ts';
+import type { SettingKey } from '../gtm/settings.ts';
 import type { Ctx as GtmCtx, Hit } from '../gtm/providers/types.ts';
 
 export type VerifyVerdict = 'valid' | 'invalid' | 'catch_all' | 'risky' | 'unknown';
@@ -106,9 +107,12 @@ export function configuredVerifiers(ctx: Ctx): string[] {
   const s = ctx.gtm?.settings;
   if (!s) return [];
   const out: string[] = [];
+  if (s.get('QUICKEMAILVERIFICATION_API_KEY')) out.push('quickemailverification');
+  if (s.get('VERIFALIA_USERNAME') && s.get('VERIFALIA_PASSWORD')) out.push('verifalia');
+  if (s.get('REOON_API_KEY')) out.push('reoon');
+  if (s.get('HUNTER_API_KEY')) out.push('hunter');
   if (s.get('MILLIONVERIFIER_API_KEY')) out.push('millionverifier');
   if (s.get('ZEROBOUNCE_API_KEY')) out.push('zerobounce');
-  if (s.get('HUNTER_API_KEY')) out.push('hunter');
   return out;
 }
 
@@ -210,22 +214,31 @@ export async function verifyEmailAddress(ctx: Ctx, rawEmail: string, opts: Verif
     smtpReason = smtp?.reply || smtp?.reason;
   }
 
-  // 5. Paid verification waterfall (cheapest first, respecting credit budgets).
+  // 5. HTTPS verification waterfall: free recurring daily-quota APIs first (auto-rotating when
+  //    one hits its daily/monthly cap), then paid APIs.
   const gc = gtmCtx(ctx);
   if (gc && !opts.skipPaid) {
-    const paidSteps: { id: string; key: 'MILLIONVERIFIER_API_KEY' | 'ZEROBOUNCE_API_KEY' | 'HUNTER_API_KEY'; budgetKey?: 'hunter'; run: (i: { email: string }, c: GtmCtx) => Promise<Hit | null> }[] = [
-      { id: 'millionverifier', key: 'MILLIONVERIFIER_API_KEY', run: millionVerifier },
-      { id: 'zerobounce', key: 'ZEROBOUNCE_API_KEY', run: zeroBounce },
-      { id: 'hunter', key: 'HUNTER_API_KEY', budgetKey: 'hunter', run: hunterVerify },
+    const apiSteps: {
+      id: string;
+      requires: SettingKey[];
+      budgetKey?: CreditProvider;
+      run: (i: { email: string }, c: GtmCtx) => Promise<Hit | null>;
+    }[] = [
+      { id: 'quickemailverification', requires: ['QUICKEMAILVERIFICATION_API_KEY'], budgetKey: 'quickemailverification', run: quickEmailVerify },
+      { id: 'verifalia', requires: ['VERIFALIA_USERNAME', 'VERIFALIA_PASSWORD'], budgetKey: 'verifalia', run: verifaliaVerify },
+      { id: 'reoon', requires: ['REOON_API_KEY'], budgetKey: 'reoon', run: reoonVerify },
+      { id: 'hunter', requires: ['HUNTER_API_KEY'], budgetKey: 'hunter', run: hunterVerify },
+      { id: 'millionverifier', requires: ['MILLIONVERIFIER_API_KEY'], run: millionVerifier },
+      { id: 'zerobounce', requires: ['ZEROBOUNCE_API_KEY'], run: zeroBounce },
     ];
-    for (const step of paidSteps) {
-      if (!gc.settings.get(step.key)) continue;
+    for (const step of apiSteps) {
+      if (!step.requires.every((k) => gc.settings.get(k))) continue;
       if (step.budgetKey && budgetBlock(ctx.db, step.budgetKey)) continue;
       try {
         const hit = await step.run({ email }, gc);
         const verdict = normalizeVerdict(hit?.value == null ? undefined : String(hit.value));
         if (verdict !== 'unknown') {
-          const reason = hit?.data?.sub_status || hit?.data?.result || hit?.data?.status || verdict;
+          const reason = hit?.data?.sub_status || hit?.data?.reason || hit?.data?.result || hit?.data?.status || verdict;
           return saveCache({ verdict, provider: step.id, reason: String(reason), role_based: roleBased, checked_at: checkedAt });
         }
       } catch (err) {
@@ -239,7 +252,7 @@ export async function verifyEmailAddress(ctx: Ctx, rawEmail: string, opts: Verif
     return { verdict: 'risky', provider: 'dns', reason: 'free mail provider; mailbox unconfirmed', role_based: roleBased, checked_at: checkedAt };
   }
   const fallbackReason = isPort25Blocked()
-    ? 'domain has MX; outbound port 25 is blocked — add MillionVerifier, ZeroBounce or Hunter in Integrations for mailbox checks'
+    ? 'domain has MX; outbound port 25 is blocked — add QuickEmailVerification, Verifalia, Reoon, Hunter or MillionVerifier in Integrations'
     : (smtpReason ? `domain has MX; mailbox unconfirmed (${smtpReason})` : 'domain has MX; mailbox unconfirmed');
   return { verdict: 'unknown', provider: 'dns', reason: fallbackReason, role_based: roleBased, checked_at: checkedAt };
 }

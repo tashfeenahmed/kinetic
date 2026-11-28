@@ -26,7 +26,7 @@ Every lead records its `source` (e.g. `Table "Funded tech" · found by ai_read �
 - Status: `PATCH /api/leads/{id}/update-status` `{ "status": "verified" }` or bulk
   `PATCH /api/leads/bulk-update-status` `{ "lead_ids": [..], "status": "bounced" }`
   (verified|unverified|unknown|unsubscribed|risky|inactive|bounced).
-- Verify emails (syntax/typo, DNS/MX, disposable, free SMTP when port 25 is open, then MillionVerifier / ZeroBounce / Hunter if configured; invalid leads are marked `bounced` and removed from pending campaign slots):
+- Verify emails (syntax/typo, DNS/MX, disposable, free SMTP when port 25 is open, then free recurring HTTPS verifiers QuickEmailVerification → Verifalia → Reoon → Hunter with automatic daily/monthly quota rotation, then MillionVerifier / ZeroBounce; invalid leads are marked `bounced` and removed from pending campaign slots):
   - One lead: `POST /api/leads/{id}/verify` `{ "skip_paid": false, "force": true }`
   - Selected leads or a list: `POST /api/leads/verify` `{ "lead_ids": [..], "lead_list_id": 3, "mode": "unverified" }` (`mode`: `unverified` or `all`)
   - Leads in a campaign: `POST /api/campaigns/{id}/leads/verify` `{ "lead_ids": [..], "mode": "unverified" }` (omit `lead_ids` to verify all pending/in-sequence leads in the campaign)

@@ -187,7 +187,7 @@ Every key is optional and stored encrypted. Kinetic works with **no paid keys at
 |---|---|
 | **AI** | OpenRouter (300+ models), any OpenAI-compatible endpoint (Ollama, LM Studio) |
 | **Search & scraping** | SearXNG (self-hosted, free), Serper, Brave, Tavily, Exa, Jina Reader, scraping proxy |
-| **Email finding & verification** | Built-in pattern + SMTP finder, Hunter, Prospeo, Findymail, Icypeas, LeadMagic, MillionVerifier, ZeroBounce |
+| **Email finding & verification** | Built-in pattern + SMTP finder, QuickEmailVerification (100 free/day), Verifalia (25 free/day), Reoon (20 free/day), Hunter, Prospeo, Findymail, Icypeas, LeadMagic, MillionVerifier, ZeroBounce |
 | **Company & people data** | Apollo, People Data Labs, Google Maps, GitHub, UK Companies House (incl. streaming), SEC EDGAR, Cert Spotter |
 | **Infrastructure** | Cloudflare DNS, Google & Microsoft OAuth apps, IPinfo |
 | **CRM & alerts** | HubSpot, Salesforce, Slack |

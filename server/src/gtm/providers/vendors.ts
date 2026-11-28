@@ -6,7 +6,7 @@
 import { getJson, HttpError } from '../lib/http.ts';
 import { toDomain } from '../lib/sandbox.ts';
 import { nameParts, type Ctx, type EnrichInput, type Hit } from './types.ts';
-import { useCredits, type CreditProvider } from './credits.ts';
+import { noteDailyExhausted, useCredits, type CreditProvider } from './credits.ts';
 
 /** Meter credits a vendor charged (only when it returned data). */
 const spend = (ctx: Ctx, p: CreditProvider, n = 1) => useCredits(ctx.settings.db, p, n);
@@ -204,6 +204,99 @@ export async function leadmagicPhone(input: EnrichInput, ctx: Ctx): Promise<Hit 
 }
 
 // ---------- Email verification ----------
+const isQuotaError = (e: unknown) =>
+  e instanceof HttpError && (e.status === 402 || e.status === 429 || (e.status === 403 && /credit|quota|limit|exhaust/i.test(e.message)));
+
+/** QuickEmailVerification: 100 free/day (~3,000/mo), HTTPS, no card. */
+export async function quickEmailVerify(input: EnrichInput, ctx: Ctx): Promise<Hit | null> {
+  const key = ctx.settings.get('QUICKEMAILVERIFICATION_API_KEY');
+  if (!key) return null;
+  let d: any;
+  try {
+    d = await getJson('https://api.quickemailverification.com/v1/verify', {
+      query: { email: input.email, apikey: key },
+      timeoutMs: 25_000,
+    });
+  } catch (e) {
+    if (isQuotaError(e)) { noteDailyExhausted(ctx.settings.db, 'quickemailverification'); return null; }
+    throw e;
+  }
+  if (d?.success === false && /credit|limit|quota|remaining|exhaust/i.test(String(d?.message ?? ''))) {
+    noteDailyExhausted(ctx.settings.db, 'quickemailverification');
+    return null;
+  }
+  if (!d?.result) return null;
+  spend(ctx, 'quickemailverification');
+  const verdict = d.disposable ? 'invalid' : d.accept_all && d.result !== 'invalid' ? 'catch_all' : normaliseStatus(d.result);
+  return { value: verdict, data: d };
+}
+
+/** Verifalia v2.6: 25 free/day (~750/mo, resets midnight UTC), HTTPS Basic Auth, no card. */
+export async function verifaliaVerify(input: EnrichInput, ctx: Ctx): Promise<Hit | null> {
+  const user = ctx.settings.get('VERIFALIA_USERNAME');
+  const pass = ctx.settings.get('VERIFALIA_PASSWORD');
+  if (!user || !pass) return null;
+  const auth = `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
+  let d: any;
+  try {
+    d = await getJson('https://api.verifalia.com/v2.6/email-validations', {
+      method: 'POST',
+      headers: { authorization: auth },
+      query: { waitTime: 30_000 },
+      json: { entries: [{ inputData: input.email }], quality: 'Standard' },
+      timeoutMs: 35_000,
+    });
+    const id = d?.overview?.id ?? d?.id;
+    const jobStatus = d?.overview?.status ?? d?.status;
+    if (id && jobStatus === 'InProgress') {
+      d = await getJson(`https://api.verifalia.com/v2.6/email-validations/${encodeURIComponent(id)}`, {
+        headers: { authorization: auth },
+        query: { waitTime: 15_000 },
+        timeoutMs: 20_000,
+      });
+    }
+  } catch (e) {
+    if (isQuotaError(e)) { noteDailyExhausted(ctx.settings.db, 'verifalia'); return null; }
+    throw e;
+  }
+  const entry = Array.isArray(d?.entries) ? d.entries[0] : d?.entries?.data?.[0];
+  if (!entry?.classification) return null;
+  spend(ctx, 'verifalia');
+  const cls = String(entry.classification).toLowerCase();
+  const sub = String(entry.status ?? '');
+  const verdict = cls === 'risky' && /catch.?all/i.test(sub) ? 'catch_all' : normaliseStatus(cls);
+  return { value: verdict, data: entry };
+}
+
+/** Reoon Email Verifier (power mode): 20 free/day (~600/mo) + 100 signup, unknowns refunded. */
+export async function reoonVerify(input: EnrichInput, ctx: Ctx): Promise<Hit | null> {
+  const key = ctx.settings.get('REOON_API_KEY');
+  if (!key) return null;
+  let d: any;
+  try {
+    d = await getJson('https://emailverifier.reoon.com/api/v1/verify', {
+      query: { email: input.email, key, mode: 'power' },
+      timeoutMs: 30_000,
+    });
+  } catch (e) {
+    if (isQuotaError(e)) { noteDailyExhausted(ctx.settings.db, 'reoon'); return null; }
+    throw e;
+  }
+  const rawStatus = String(d?.status ?? '').toLowerCase();
+  if (!rawStatus || (rawStatus === 'error' && /credit|limit|quota|exhaust/i.test(String(d?.reason ?? d?.message ?? '')))) {
+    if (rawStatus === 'error') noteDailyExhausted(ctx.settings.db, 'reoon');
+    return null;
+  }
+  // Reoon automatically refunds credits for unknown results.
+  if (rawStatus !== 'unknown') spend(ctx, 'reoon');
+  let verdict: string;
+  if (rawStatus === 'role_account') verdict = d.is_safe_to_send ? 'valid' : 'risky';
+  else if (d.is_disposable) verdict = 'invalid';
+  else if (d.is_catch_all && rawStatus !== 'invalid') verdict = 'catch_all';
+  else verdict = normaliseStatus(rawStatus);
+  return { value: verdict, data: d };
+}
+
 export async function millionVerifier(input: EnrichInput, ctx: Ctx): Promise<Hit | null> {
   const d = await getJson('https://api.millionverifier.com/api/v3/', { query: { api: ctx.settings.get('MILLIONVERIFIER_API_KEY'), email: input.email, timeout: 20 } });
   return d?.result ? { value: normaliseStatus(d.result), data: d } : null;
@@ -217,10 +310,10 @@ export async function zeroBounce(input: EnrichInput, ctx: Ctx): Promise<Hit | nu
 /** Map vendor verdicts onto valid | catch_all | invalid | risky | unknown. */
 export function normaliseStatus(s: string): string {
   const v = s.toLowerCase();
-  if (['valid', 'ok', 'deliverable'].includes(v)) return 'valid';
+  if (['valid', 'ok', 'deliverable', 'safe'].includes(v)) return 'valid';
   if (['catch_all', 'catch-all', 'accept_all', 'acceptall'].includes(v)) return 'catch_all';
-  if (['invalid', 'undeliverable', 'error', 'spamtrap', 'abuse', 'do_not_mail'].includes(v)) return 'invalid';
-  if (['disposable', 'webmail', 'risky'].includes(v)) return 'risky';
+  if (['invalid', 'undeliverable', 'error', 'spamtrap', 'abuse', 'do_not_mail', 'disabled', 'inbox_full', 'disposable'].includes(v)) return 'invalid';
+  if (['webmail', 'risky', 'role_account'].includes(v)) return 'risky';
   return 'unknown';
 }
 
