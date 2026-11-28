@@ -207,6 +207,9 @@ export async function leadmagicPhone(input: EnrichInput, ctx: Ctx): Promise<Hit 
 const isQuotaError = (e: unknown) =>
   e instanceof HttpError && (e.status === 402 || e.status === 429 || (e.status === 403 && /credit|quota|limit|exhaust/i.test(e.message)));
 
+const isTrue = (v: unknown) => v === true || String(v).toLowerCase() === 'true';
+const isFalse = (v: unknown) => v === false || String(v).toLowerCase() === 'false';
+
 /** QuickEmailVerification: 100 free/day (~3,000/mo), HTTPS, no card. */
 export async function quickEmailVerify(input: EnrichInput, ctx: Ctx): Promise<Hit | null> {
   const key = ctx.settings.get('QUICKEMAILVERIFICATION_API_KEY');
@@ -221,13 +224,14 @@ export async function quickEmailVerify(input: EnrichInput, ctx: Ctx): Promise<Hi
     if (isQuotaError(e)) { noteDailyExhausted(ctx.settings.db, 'quickemailverification'); return null; }
     throw e;
   }
-  if (d?.success === false && /credit|limit|quota|remaining|exhaust/i.test(String(d?.message ?? ''))) {
+  if (isFalse(d?.success) && /credit|limit|quota|remaining|exhaust/i.test(String(d?.message ?? ''))) {
     noteDailyExhausted(ctx.settings.db, 'quickemailverification');
     return null;
   }
   if (!d?.result) return null;
   spend(ctx, 'quickemailverification');
-  const verdict = d.disposable ? 'invalid' : d.accept_all && d.result !== 'invalid' ? 'catch_all' : normaliseStatus(d.result);
+  // QuickEmailVerification returns string booleans ("true"/"false") on some endpoints.
+  const verdict = isTrue(d.disposable) ? 'invalid' : isTrue(d.accept_all) && d.result !== 'invalid' ? 'catch_all' : normaliseStatus(d.result);
   return { value: verdict, data: d };
 }
 

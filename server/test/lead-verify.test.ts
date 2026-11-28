@@ -105,8 +105,15 @@ describe('lead email verification helpers', () => {
       const u = new URL(String(url));
       called.push(u.host + u.pathname);
       if (u.host === 'api.quickemailverification.com') {
-        if (qevExhausted) return Response.json({ success: false, message: 'Daily credit limit reached' }, { status: 429 });
-        return Response.json({ result: 'valid', accept_all: u.searchParams.get('email') === 'ca@live.test', disposable: false, success: true });
+        if (qevExhausted) return Response.json({ success: 'false', message: 'Daily credit limit reached' }, { status: 429 });
+        const email = u.searchParams.get('email');
+        // QuickEmailVerification returns string booleans ("true"/"false") in live responses.
+        return Response.json({
+          result: 'valid',
+          accept_all: email === 'ca@live.test' ? 'true' : 'false',
+          disposable: 'false',
+          success: 'true',
+        });
       }
       if (u.host === 'api.verifalia.com') {
         expect(init?.headers && (init.headers as any).authorization).toMatch(/^Basic /);
@@ -128,10 +135,12 @@ describe('lead email verification helpers', () => {
       return new Response('not found', { status: 404 });
     });
 
-    // 1. Uses QuickEmailVerification first (catch-all detected via accept_all).
+    // 1. Uses QuickEmailVerification first (string booleans "false"/"true" handled properly).
+    const r0 = await verifyEmailAddress(env.ctx, 'ok@live.test', { skipSmtp: true });
+    expect(r0).toMatchObject({ verdict: 'valid', provider: 'quickemailverification' });
     const r1 = await verifyEmailAddress(env.ctx, 'ca@live.test', { skipSmtp: true });
     expect(r1).toMatchObject({ verdict: 'catch_all', provider: 'quickemailverification' });
-    expect(usedToday(env.ctx.db, 'quickemailverification').credits).toBe(1);
+    expect(usedToday(env.ctx.db, 'quickemailverification').credits).toBe(2);
 
     // 2. QuickEmailVerification returns 429 -> marks daily exhausted and auto-rotates to Verifalia (with 202 poll).
     qevExhausted = true;
@@ -156,7 +165,7 @@ describe('lead email verification helpers', () => {
 
     // 5. Credits overview exposes daily usage and Reoon live balance.
     const credits = (await env.api('GET', '/api/gtm/credits')).body.data;
-    expect(credits.find((c: any) => c.id === 'quickemailverification')).toMatchObject({ connected: true, daily_used: 1, free_daily: 100 });
+    expect(credits.find((c: any) => c.id === 'quickemailverification')).toMatchObject({ connected: true, daily_used: 2, free_daily: 100 });
     expect(credits.find((c: any) => c.id === 'reoon')).toMatchObject({ connected: true, free_daily: 20, live: { remaining: 118 } });
   });
 
