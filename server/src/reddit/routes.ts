@@ -5,9 +5,11 @@ import type { Ctx } from '../context.ts';
 import type { Row } from '../db/db.ts';
 import { auth, bool, canWrite, defineRoutes, HttpError, idParam, notFound, pageQuery, paginate, parse } from '../http.ts';
 import { aiReady } from '../agent/llm.ts';
-import { cancelScan, checkAccounts, onlineDevices, queueFill, startScan } from './scan.ts';
+import { cancelScan, checkAccounts, onlineDevices, queueFill, queueThreadRead, startScan } from './scan.ts';
 import { discover, draftOne, maybeMute, pickAccount } from './pipeline.ts';
-import { cleanSubreddit, DEFAULT_KEYWORDS, DEFAULT_OFFERS, DEFAULT_STYLE, loadProject, projectJson, REJECT_REASONS, threadOf } from './store.ts';
+import { cleanSubreddit, DEFAULT_KEYWORDS, DEFAULT_OFFERS, DEFAULT_STYLE, loadProject, logEvent, projectJson, redditSettings, REJECT_REASONS, threadOf } from './store.ts';
+import { agentModel } from '../agent/llm.ts';
+import { listModels } from '../gtm/engine/agent.ts';
 
 const conflict = (message: string) => new HttpError(409, { error: 'conflict', message });
 
@@ -195,6 +197,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     const a = canWrite(req);
     const p = getProject(a.workspaceId, idParam(req));
     if (db.get(`SELECT id FROM reddit_scans WHERE workspace_id = ? AND status = 'running'`, [a.workspaceId])) throw conflict('A scan is already running.');
+    db.update('reddit_projects', p.id, { empty_attempts: 0 });
     // A brand-new project plans where to look first.
     if (!p.discovered_at && ctx.gtm && aiReady(ctx.gtm.settings)) await discover(ctx, p, now()).catch(() => {});
     const id = startScan(ctx, a.workspaceId, now(), [p.id]);
@@ -291,6 +294,17 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     return { data: oppJson(getOpp(a.workspaceId, o.id)) };
   });
 
+  r.post('/api/reddit/opportunities/:id/draft-anyway', 'Ask for a reply to a post the model judged a poor fit (also teaches it that posts like this are wanted)', (req) => {
+    const a = canWrite(req);
+    const o = getOpp(a.workspaceId, idParam(req));
+    const post = db.get('SELECT * FROM reddit_posts WHERE id = ?', [o.post_id])!;
+    const iso = now().toISOString();
+    db.update('reddit_opportunities', o.id, { forced: 1, status: post.thread ? 'drafting' : 'reading', skip_reason: null, reject_reason: null, reject_note: null, error: null, decided_at: null, updated_at: iso });
+    if (!post.thread) queueThreadRead(ctx, post, now());
+    logEvent(ctx, a.workspaceId, o.project_id, 'draft', `You asked for a reply to "${String(post.title).slice(0, 80)}". Writing it.`);
+    return { data: oppJson(getOpp(a.workspaceId, o.id)) };
+  });
+
   const redraftBody = z.object({ hint: z.string().max(1000).default('') });
   r.post('/api/reddit/opportunities/:id/redraft', 'Write the reply again, optionally with an instruction ("shorter", "ask about their stack first")', async (req) => {
     const a = canWrite(req);
@@ -329,6 +343,53 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     const online = !!dev?.last_seen_at && now().getTime() - Date.parse(dev.last_seen_at) < 3 * 60_000;
     return { data: { ...oppJson(getOpp(a.workspaceId, o.id)), browser: `Chrome (u/${account.username})`, browser_online: online } };
   });
+
+  // ---- activity ----
+  /** What a Reddit task is doing, in words. */
+  const doing = (t: Row) => {
+    const params = JSON.parse(t.params || '{}');
+    const target = JSON.parse(t.target || '{}');
+    switch (t.kind) {
+      case 'reddit.search_posts': return `Searching Reddit for "${params.query}"`;
+      case 'reddit.scan_subreddit': return `Reading new posts in r/${params.subreddit}`;
+      case 'reddit.read_thread': {
+        const post = db.get('SELECT title FROM reddit_posts WHERE id = ?', [params.postRowId]);
+        return `Reading the thread "${String(post?.title ?? target.url ?? '').slice(0, 70)}"`;
+      }
+      case 'reddit.whoami': return 'Checking which Reddit account is logged in';
+      case 'reddit.fill_reply': return 'Filling a reply for you to post';
+      default: return t.kind;
+    }
+  };
+  r.get('/api/reddit/projects/:id/activity', 'What the browsers are doing right now for Reddit, and recent activity of a project', (req) => {
+    const a = auth(req);
+    const p = getProject(a.workspaceId, idParam(req));
+    const leased = db.all(`SELECT t.*, d.name AS device_name, d.identities FROM companion_tasks t JOIN companion_devices d ON d.id = t.device_id
+      WHERE t.workspace_id = ? AND t.status = 'leased' AND t.kind LIKE 'reddit.%' ORDER BY t.id`, [a.workspaceId]);
+    const now_ = leased.map((t) => {
+      const who = (() => { try { return JSON.parse(t.identities || '{}').reddit; } catch { return null; } })();
+      return { browser: who ? `Chrome (u/${who})` : t.device_name, doing: doing(t), since: t.updated_at };
+    });
+    const queued = db.get<{ n: number }>(`SELECT COUNT(*) n FROM companion_tasks WHERE workspace_id = ? AND status = 'pending' AND kind IN ('reddit.scan_subreddit','reddit.search_posts','reddit.read_thread')`, [a.workspaceId])!.n;
+    const events = db.all(`SELECT kind, message, at FROM reddit_events WHERE workspace_id = ? AND (project_id = ? OR project_id IS NULL) ORDER BY id DESC LIMIT 40`, [a.workspaceId, p.id]);
+    return { data: { now: now_, queued, events } };
+  });
+
+  // ---- settings ----
+  const settingsJson = (ws: number) => ({ ...redditSettings(ctx, ws), default_model: ctx.gtm ? agentModel(ctx.gtm.settings) : null });
+  r.get('/api/reddit/settings', 'Reddit settings: the model that judges posts and writes replies, and how many times a scan tries again when it finds nothing; plus the models to choose from', async (req) => {
+    const a = auth(req);
+    return { data: { ...settingsJson(a.workspaceId), models: await listModels() } };
+  });
+  const settingsBody = z.object({ model: z.string().max(200).nullable().optional(), max_attempts: z.coerce.number().int().min(1).max(10).optional() });
+  r.put('/api/reddit/settings', 'Set the Reddit model (null = the workspace default) and how many tries a scan makes when it finds nothing to review (1-10)', (req) => {
+    const a = canWrite(req);
+    const b = parse(settingsBody, req.body);
+    const cur = redditSettings(ctx, a.workspaceId);
+    db.run(`INSERT INTO reddit_settings (workspace_id, model, max_attempts) VALUES (?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET model = excluded.model, max_attempts = excluded.max_attempts`,
+      [a.workspaceId, b.model === undefined ? cur.model : (b.model || null), b.max_attempts ?? cur.max_attempts]);
+    return { data: settingsJson(a.workspaceId) };
+  }, { body: settingsBody });
 
   // ---- accounts ----
   r.post('/api/reddit/accounts/check', 'Ask every online paired browser which Reddit account it is logged in to (runs in its background tab)', (req) => {

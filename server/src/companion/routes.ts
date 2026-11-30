@@ -22,6 +22,7 @@ import { loadLead } from './campaigns.ts';
 import { linkedinCampaignRoutes } from './campaignRoutes.ts';
 import { dirEntries, zip } from './zip.ts';
 import { EXTENSION_SITES, type Site } from './protocol.ts';
+import { logEvent } from '../reddit/store.ts';
 
 export const EXTENSION_DIST = join(ROOT, 'extension', 'dist');
 const ONLINE_MS = 3 * 60_000;
@@ -171,6 +172,7 @@ export function companionRoutes(app: FastifyInstance, ctx: Ctx) {
     db.update('companion_devices', d.id, { site_pauses: JSON.stringify(pauses), attention: keepAttention ? att : null, last_error: null });
     // Tasks held back by the pause can run again now.
     db.run(`UPDATE companion_tasks SET not_before = NULL WHERE workspace_id = ? AND site = ? AND status = 'pending' AND error LIKE 'Paused:%'`, [d.workspace_id, b.site]);
+    if (b.site === 'reddit') logEvent(ctx, d.workspace_id, null, 'attention', 'The Reddit check is done. Carrying on.');
     return { ok: true };
   }, { body: solvedBody });
 

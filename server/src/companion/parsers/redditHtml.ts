@@ -201,5 +201,6 @@ export function parseSearchHtml(html: string): RedditPost[] {
       locked: false,
     });
   });
-  return out.filter((p) => p.permalink && p.subreddit);
+  // Posts on personal profiles (u_name) are not community conversations.
+  return out.filter((p) => p.permalink && p.subreddit && !/^u_/i.test(p.subreddit));
 }

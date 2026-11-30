@@ -9,12 +9,17 @@ import type { Ctx } from '../providers/types.ts';
 import { knowledgeContext } from '../../knowledge/store.ts';
 
 export const DEFAULT_MODEL = 'anthropic/claude-haiku-5.5';
+/** Recommended models, shown first (the full list comes live from OpenRouter). Refreshed 30 Nov 2026. */
 export const MODELS = [
   { id: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5 ($0.10 / $0.50 per M)' },
-  { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash ($0.75 / $3.75 per M)' },
-  { id: 'google/gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite ($0.30 / $2.50 per M)' },
-  { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5' },
-  { id: 'openrouter/free', label: 'OpenRouter free router — FREE (20/min; 50/day, 1,000/day after $10 credit)' },
+  { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5 ($2 / $10 per M)' },
+  { id: 'anthropic/claude-fable-5.2', label: 'Claude Fable 5.2 ($8 / $40 per M)' },
+  { id: 'openai/gpt-6.2-sol', label: 'GPT-6.2 Sol ($2 / $10 per M)' },
+  { id: 'google/gemini-4-hydrogen', label: 'Gemini 4 Hydrogen ($1.50 / $7.50 per M)' },
+  { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash ($0.83 / $4.12 per M)' },
+  { id: 'deepseek/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash ($0.05 / $0.57 per M)' },
+  { id: 'z-ai/glm-5.3-flash', label: 'GLM 5.3 Flash ($0.04 / $0.08 per M)' },
+  { id: 'openrouter/free', label: 'OpenRouter free router: FREE (20/min; 50/day, 1,000/day after $10 credit)' },
 ];
 
 let modelCache: { at: number; list: { id: string; label: string; free: boolean }[] } | null = null;

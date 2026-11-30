@@ -19,7 +19,11 @@ CREATE TABLE reddit_projects (
   active INTEGER NOT NULL DEFAULT 1,
   -- JSON array of phrases Kinetic searches all of Reddit for (planned by the model, refreshed weekly).
   search_queries TEXT NOT NULL DEFAULT '[]',
+  -- Searches already run with nothing to show, so a retry asks for different ones.
+  tried_queries TEXT NOT NULL DEFAULT '[]',
   discovered_at TEXT,
+  -- Scans in a row that ended with nothing to review (reset when something turns up).
+  empty_attempts INTEGER NOT NULL DEFAULT 0,
   last_scan_at TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -110,6 +114,8 @@ CREATE TABLE reddit_opportunities (
   fill_task_id INTEGER,
   error TEXT,
   drafted_at TEXT,
+  -- A person asked for a draft although the model judged it a poor fit.
+  forced INTEGER NOT NULL DEFAULT 0,
   decided_at TEXT,
   posted_at TEXT,
   created_at TEXT NOT NULL,
@@ -126,6 +132,8 @@ CREATE TABLE reddit_scans (
   subreddits TEXT NOT NULL DEFAULT '[]',
   -- Projects this scan covers (only their last_scan_at moves).
   project_ids TEXT NOT NULL DEFAULT '[]',
+  -- Set once a scan that found nothing has been retried (or given up on).
+  retried INTEGER NOT NULL DEFAULT 0,
   posts_seen INTEGER NOT NULL DEFAULT 0,
   posts_new INTEGER NOT NULL DEFAULT 0,
   error TEXT,
@@ -142,3 +150,23 @@ ALTER TABLE companion_tasks ADD COLUMN pinned_device_id INTEGER REFERENCES compa
 ALTER TABLE companion_devices ADD COLUMN identities TEXT NOT NULL DEFAULT '{}';
 -- A site asked the person at this browser to do something (captcha, security check): {"site","message","url","since"}.
 ALTER TABLE companion_devices ADD COLUMN attention TEXT;
+
+-- Reddit section settings shared by every project of a workspace.
+CREATE TABLE reddit_settings (
+  workspace_id INTEGER PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+  -- OpenRouter model id for judging and drafting; NULL = the workspace's default model.
+  model TEXT,
+  -- When a scan finds nothing to review, try again (new searches, more subreddits) up to this many times.
+  max_attempts INTEGER NOT NULL DEFAULT 3
+);
+
+-- What the Reddit section did, for the activity feed.
+CREATE TABLE reddit_events (
+  id INTEGER PRIMARY KEY,
+  workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  project_id INTEGER REFERENCES reddit_projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  message TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE INDEX reddit_events_ws ON reddit_events (workspace_id, id DESC);

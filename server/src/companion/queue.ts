@@ -14,6 +14,7 @@ import { loadTask, ingestJobRecords, refreshRun, loadJob, type TaskRow } from '.
 import { onCampaignTaskComplete, onConnections, onInbox, loadCampaign } from './campaigns.ts';
 import { runServerTask } from './sources.ts';
 import { ingestRedditRecords, isRedditSectionTask, onRedditTaskComplete } from '../reddit/scan.ts';
+import { logEvent } from '../reddit/store.ts';
 import { sendUrl } from './whatsapp.ts';
 import { parse } from './parsers/index.ts';
 import { PARSER_IDS, SITE_HOME, type CompleteBody, type PollResponse, type Rec, type ResultsBatch, type ResultsResponse, type SafetyBody, type Site, type TaskPayload, type ParserId } from './protocol.ts';
@@ -277,6 +278,12 @@ export function safetyStop(ctx: Ctx, t: TaskRow | null, device: Device, body: Sa
     }
   }
   ctx.log.warn({ device: device.id, site, kind: body.kind, url: body.url }, 'companion safety stop');
+  if (site === 'reddit') {
+    const who = (() => { try { return JSON.parse(ctx.db.get('SELECT identities FROM companion_devices WHERE id = ?', [device.id])?.identities || '{}').reddit; } catch { return null; } })();
+    logEvent(ctx, device.workspace_id, null, 'attention', body.kind === 'challenge'
+      ? `Reddit asked Chrome${who ? ` (u/${who})` : ''} for a human check. Waiting for you.`
+      : `Reddit paused in Chrome${who ? ` (u/${who})` : ''}: ${body.message ?? body.kind}`);
+  }
   return { paused_until: until };
 }
 

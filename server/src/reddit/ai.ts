@@ -34,9 +34,9 @@ function briefText(b: ProjectBrief): string {
 /** One generous output ceiling: models that think first spend part of it before answering. Length is set in the prompt. */
 const MAX_OUTPUT_TOKENS = 100_000;
 
-async function forcedCall(settings: Settings, system: string, user: string, tool: ReturnType<typeof fnTool>): Promise<any> {
+async function forcedCall(settings: Settings, system: string, user: string, tool: ReturnType<typeof fnTool>, model?: string | null): Promise<any> {
   const r = await chat(settings, {
-    model: agentModel(settings),
+    model: model || agentModel(settings),
     messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
     tools: [tool],
     tool_choice: { type: 'function', function: { name: tool.function.name } },
@@ -65,12 +65,12 @@ const TRIAGE_TOOL = fnTool('submit', 'Score every post.', {
 }, ['items']);
 
 /** Scores a batch of posts on title and preview. */
-export async function triagePosts(settings: Settings, brief: ProjectBrief, posts: TriageInput[]): Promise<TriageResult[]> {
+export async function triagePosts(settings: Settings, brief: ProjectBrief, posts: TriageInput[], model?: string | null): Promise<TriageResult[]> {
   if (!posts.length) return [];
   const list = posts.map((p) => `[${p.i}] r/${p.subreddit} · ${p.ageHours}h old · ${p.comments} comments\nTitle: ${p.title}\n${p.body ? `Text: ${p.body.slice(0, 600)}` : ''}`).join('\n\n');
   const args = await forcedCall(settings,
     'You find Reddit posts where someone has a real, current need that a small services team could help with. High scores (70+) go to people asking for help, advice, a recommendation or someone to hire for work that matches the offer. Low scores go to news, opinions, people showing off their own project, other freelancers or agencies advertising, memes, and needs that do not match the offer. Use the team\'s past accepts and rejects to calibrate.',
-    `${briefText(brief)}\n\nPOSTS:\n${list}\n\nCall submit with a score for every post.`, TRIAGE_TOOL);
+    `${briefText(brief)}\n\nPOSTS:\n${list}\n\nCall submit with a score for every post.`, TRIAGE_TOOL, model);
   const items: any[] = Array.isArray(args?.items) ? args.items : [];
   return items
     .filter((x) => Number.isInteger(x?.i))
@@ -104,6 +104,9 @@ export interface DraftInput {
   hint?: string;
   /** Too many recent replies mentioned us: this one must not (the 9:1 balance). */
   noMention?: boolean;
+  /** A person asked for a reply even though it looked like a poor fit. */
+  forced?: boolean;
+  model?: string | null;
 }
 
 export interface DraftResult { relevant: boolean; score: number; reason: string; replyTo: string; whyThisPerson: string; draft: string; angle: string; mentionsUs: boolean }
@@ -130,12 +133,13 @@ export async function draftReply(settings: Settings, d: DraftInput): Promise<Dra
     recent ? `Our recent replies elsewhere. Do NOT reuse these points, openings or closing lines; make this one specific to this thread:\n${recent}` : '',
     bad ? `Drafts the team rejected as not good (avoid these patterns):\n${bad}` : '',
     d.noMention ? 'Do NOT mention what we do, our services or that we build this. Recent replies already did; this one is purely helpful.' : '',
+    d.forced ? 'The reviewer wants a reply here even if it looks like a weak fit: set relevant=true and write the most useful reply you can.' : '',
     d.hint ? `The reviewer asks for this change: ${d.hint}` : '',
     'Pick who to answer: the original poster, unless a commenter has the clearest unmet need or asked a direct follow-up. Then call submit.',
   ].filter(Boolean).join('\n\n');
   const args = await forcedCall(settings,
     'You help a small team join Reddit conversations where they can genuinely help. You read the whole thread, decide whether a reply is welcome and useful, choose the one person to answer, and write the reply the way a helpful practitioner would, never like an ad. Replies are posted by a person, by hand.',
-    user, DRAFT_TOOL);
+    user, DRAFT_TOOL, d.model);
   const replyTo = /^t1_[a-z0-9]+$/i.test(String(args.reply_to ?? '')) && t.comments.some((c) => c.commentId === args.reply_to) ? String(args.reply_to) : 'post';
   return {
     relevant: !!args.relevant && !t.post.locked,
@@ -185,7 +189,7 @@ const DISCOVER_TOOL = fnTool('submit', 'Plan where and how to find people who ne
 }, ['queries', 'subreddits']);
 
 /** Plans discovery: the searches to run across Reddit and the subreddits to start watching. */
-export async function planDiscovery(settings: Settings, brief: ProjectBrief, current: { watching: string[]; removed: string[]; productive: string[] }): Promise<{ queries: string[]; subreddits: string[] }> {
+export async function planDiscovery(settings: Settings, brief: ProjectBrief, current: { watching: string[]; removed: string[]; productive: string[]; tried?: string[] }, model?: string | null): Promise<{ queries: string[]; subreddits: string[] }> {
   const args = await forcedCall(settings,
     'You know Reddit well. You plan where a small services team should look for people who need what they offer, and what those people type when they ask.',
     [
@@ -193,8 +197,9 @@ export async function planDiscovery(settings: Settings, brief: ProjectBrief, cur
       current.productive.length ? `Subreddits that produced good posts so far: ${current.productive.join(', ')}` : '',
       current.watching.length ? `Already watching: ${current.watching.join(', ')}` : '',
       current.removed.length ? `The team removed these, never suggest them: ${current.removed.join(', ')}` : '',
+      current.tried?.length ? `These searches found nothing worth a reply. Use different wording, the way people actually phrase the problem (the pain, tool names, "how do I", "anyone know"), and suggest other communities: ${current.tried.join(' | ')}` : '',
       'Call submit.',
-    ].filter(Boolean).join('\n\n'), DISCOVER_TOOL);
+    ].filter(Boolean).join('\n\n'), DISCOVER_TOOL, model);
   const clean = (s: unknown) => String(s ?? '').trim();
   const queries = [...new Set((Array.isArray(args?.queries) ? args.queries : []).map(clean).filter((q: string) => q.length >= 3 && q.length <= 80))].slice(0, 10) as string[];
   const subreddits = [...new Set((Array.isArray(args?.subreddits) ? args.subreddits : []).map((x: unknown) => clean(x).replace(/^\/?r\//i, '').replace(/[^A-Za-z0-9_]/g, '')).filter((x: string) => x.length >= 2 && x.length <= 30))].slice(0, 15) as string[];

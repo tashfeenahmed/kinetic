@@ -2,12 +2,14 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, Copy, ExternalLink, Loader2, MessagesSquare, MousePointerClick, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, Users, X,
+  Activity, AlertTriangle, Check, Download, Settings as SettingsIcon, CheckCircle2, ChevronDown, ChevronUp, Copy, ExternalLink, Loader2, MessagesSquare, MousePointerClick, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, Users, X,
 } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
 import { Page, PageHeader } from '../../components/Layout.tsx';
-import { CompanionGuide } from '../automations/CompanionGuide.tsx';
-import { Alert, Badge, Button, EmptyState, Field, Input, Loading, Modal, Pagination, Select, Tabs, Textarea, Toggle, cx, useUi } from '../../components/ui.tsx';
+import { CompanionGuide, SHOTS, Shot } from '../automations/CompanionGuide.tsx';
+import type { CompanionStatus } from '../automations/shared.tsx';
+import { Alert, Badge, Button, CopyText, EmptyState, Field, Input, Loading, Modal, Pagination, Popover, Select, Tabs, Textarea, Toggle, cx, useUi } from '../../components/ui.tsx';
+import { useRef } from 'react';
 
 // ---- types (mirror server/src/reddit/routes.ts) ----
 
@@ -64,7 +66,7 @@ export function RedditPage() {
   const params = useParams();
   const [creating, setCreating] = useState(false);
   const [guide, setGuide] = useState<null | 'setup' | 'account'>(null);
-  const onAccounts = loc.pathname.startsWith('/reddit/accounts');
+  const onAccounts = loc.pathname.startsWith('/reddit/accounts') || loc.pathname.startsWith('/reddit/settings');
   const d = ov.data;
   const project = d?.projects.find((p) => p.id === Number(params.projectId)) ?? null;
   const tab = (PROJECT_TABS as readonly string[]).includes(params.tab ?? '') ? params.tab! : 'review';
@@ -89,18 +91,18 @@ export function RedditPage() {
           {/* Small screens: the sidebar becomes a picker. */}
           <div className="mb-4 flex items-center gap-2 md:hidden">
             <Select aria-label="Project" className="flex-1" value={onAccounts ? 'accounts' : String(project?.id ?? '')}
-              onChange={(e) => nav(e.target.value === 'accounts' ? '/reddit/accounts' : `/reddit/p/${e.target.value}`)}>
+              onChange={(e) => nav(e.target.value === 'accounts' ? '/reddit/settings' : `/reddit/p/${e.target.value}`)}>
               {d.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              <option value="accounts">Reddit accounts</option>
+              <option value="accounts">Settings</option>
             </Select>
             <Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New</Button>
           </div>
           {needsYou.map((x) => <NeedsYou key={x.id} device={x} />)}
-          {onAccounts ? <AccountsPage d={d} onAdd={() => setGuide('account')} onSetup={() => setGuide('setup')} />
+          {onAccounts ? <SettingsPage d={d} onAdd={() => setGuide('account')} onSetup={() => setGuide('setup')} />
             : project ? <ProjectView d={d} project={project} tab={tab} onTab={(t) => nav(`/reddit/p/${project.id}/${t}`)} onSetup={() => setGuide('setup')} />
             : (
               <>
-                <PageHeader title="Reddit" badge={<CompanionBadge d={d} />} subtitle="Find people asking for what you do. Reply by hand." />
+                <PageHeader title="Reddit" badge={<CompanionBadge d={d} onSetup={() => setGuide('setup')} />} subtitle="Find people asking for what you do. Reply by hand." />
                 <Panel>
                   <EmptyState icon={<MessagesSquare className="size-5" />} title="Find conversations worth joining"
                     description="Tell Kinetic what you offer. It finds the subreddits where people ask for it, spots the posts from the last week, and drafts a natural reply for you to post."
@@ -136,9 +138,9 @@ function ProjectsSidebar({ d, activeId, onAccounts, onNew }: { d: Overview; acti
         ))}
       </nav>
       <div className="px-2 pb-1.5 pt-5 text-[11px] font-semibold uppercase tracking-[.06em] text-slate-400">Shared</div>
-      <Link to="/reddit/accounts" className={item(onAccounts)}>
-        <Users className="size-4 shrink-0" strokeWidth={1.75} />
-        <span className="flex-1 truncate">Reddit accounts</span>
+      <Link to="/reddit/settings" className={item(onAccounts)}>
+        <SettingsIcon className="size-4 shrink-0" strokeWidth={1.75} />
+        <span className="flex-1 truncate">Settings</span>
         {attention ? <AlertTriangle className="size-3.5 text-amber-600" /> : <span className="text-[11.5px] text-slate-400">{d.accounts.length}</span>}
       </Link>
       <div className="mt-auto px-2 pt-4"><CompanionBadge d={d} compact /></div>
@@ -166,19 +168,71 @@ function NeedsYou({ device }: { device: DeviceRow }) {
   );
 }
 
-/** Next to the title: is a browser with the Companion connected, and as which Reddit account. */
-function CompanionBadge({ d, compact }: { d: Overview; compact?: boolean }) {
-  if (!d.browsers.paired) return compact ? null : null;
+/** Next to the title: is the Companion connected (and as whom). Click for browsers, versions and updating. */
+function CompanionBadge({ d, compact, onSetup }: { d: Overview; compact?: boolean; onSetup?: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const status = useQuery({ queryKey: ['automations', 'companion-status'], queryFn: () => api.get<{ data: CompanionStatus }>('/api/companion/status').then((r) => r.data), staleTime: 30_000 });
+  const latest = status.data?.extension.version ?? null;
+  const devices = status.data?.devices ?? [];
+  // Only browsers in use matter: old pairings that are offline shouldn't nag.
+  const outdated = !!latest && devices.some((x) => x.online && x.version && x.version !== latest);
+  const qc = useQueryClient();
+  const { toast, confirm } = useUi();
+  const unpair = async (id: number, name: string) => {
+    if (!(await confirm({ title: `Remove ${name}?`, message: 'This browser stops working for Kinetic. You can pair it again any time.', confirmLabel: 'Remove', danger: true }))) return;
+    await api.del(`/api/companion/devices/${id}`).then(() => { qc.invalidateQueries({ queryKey: ['automations'] }); qc.invalidateQueries({ queryKey: ['reddit'] }); }).catch((e) => toast(errorMessage(e), 'error'));
+  };
   const online = d.browsers.online;
-  if (!online.length) {
-    return <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-[13px] font-medium text-slate-500"><span className="size-2 rounded-full bg-slate-400" />Companion offline</span>;
-  }
   const users = online.map((b) => b.reddit_user).filter(Boolean) as string[];
+  const label = !d.browsers.paired ? 'Companion not set up' : !online.length ? (compact ? 'Offline' : 'Companion offline') : (compact ? 'Connected' : 'Companion connected');
+  const tone = !d.browsers.paired || !online.length ? 'bg-slate-100 text-slate-600' : outdated ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700';
   return (
-    <span className={cx('inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 font-medium text-emerald-700', compact ? 'text-[12px]' : 'text-[13px]')} title={online.map((b) => b.name).join(', ')}>
-      <CheckCircle2 className={compact ? 'size-3.5' : 'size-4'} />Companion connected
-      {!compact && users.length > 0 && <span className="font-normal text-emerald-700/80">as {users.map((u) => `u/${u}`).join(', ')}</span>}
-    </span>
+    <>
+      <button ref={ref} type="button" onClick={() => setOpen((o) => !o)} title="Companion status and updates"
+        className={cx('inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium hover:brightness-95', tone, compact ? 'text-[12px]' : 'text-[13px]')}>
+        {online.length ? <CheckCircle2 className={compact ? 'size-3.5' : 'size-4'} /> : <span className="size-2 rounded-full bg-slate-400" />}
+        {label}
+        {!compact && online.length > 0 && users.length > 0 && <span className="font-normal opacity-80">as {users.map((u) => `u/${u}`).join(', ')}</span>}
+        {outdated && <span className="rounded-full bg-amber-200/70 px-1.5 text-[11px]">update</span>}
+        <ChevronDown className="size-3.5 opacity-60" />
+      </button>
+      <Popover anchor={ref.current} open={open} onClose={() => setOpen(false)} align="left" className="max-h-[80vh] w-[420px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl bg-white p-4 shadow-xl ring-1 ring-black/5 scroll-thin">
+        <div className="space-y-3 text-[13px] text-slate-700">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-slate-900">Kinetic Companion</span>
+            {latest && <span className="text-slate-500">Latest: v{latest}</span>}
+          </div>
+          {devices.length ? (
+            <div className="space-y-1.5">
+              {devices.map((x) => {
+                const row = d.devices.find((y) => y.id === x.id);
+                return (
+                  <div key={x.id} className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2">
+                    <span className={cx('size-2 rounded-full', x.online ? 'bg-emerald-500' : 'bg-slate-300')} />
+                    <span className="flex-1 truncate font-medium text-slate-800">{row?.name ?? x.name}</span>
+                    <span className={cx(x.online && x.version && latest && x.version !== latest ? 'font-medium text-amber-700' : 'text-slate-500')}>{x.version ? `v${x.version}` : ''}{x.online && x.version && latest && x.version !== latest ? ', update' : ''}</span>
+                    {!x.online && <button onClick={() => void unpair(x.id, row?.name ?? x.name)} className="text-[12px] text-slate-400 hover:text-red-600">Remove</button>}
+                  </div>
+                );
+              })}
+            </div>
+          ) : <p className="text-slate-500">No browser is set up yet.</p>}
+          <div className="rounded-lg bg-slate-50 p-3">
+            <div className="font-medium text-slate-900">Update the extension</div>
+            <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-slate-600">
+              <li>Download the latest version and unzip it over the old <b>kinetic-companion</b> folder.</li>
+              <li>Open <CopyText value="chrome://extensions" /> and click the reload arrow on Kinetic Companion.</li>
+            </ol>
+            <div className="mt-2"><Shot {...SHOTS.reload} alt="The reload arrow on the Kinetic Companion card" /></div>
+            {status.data?.extension.available && (
+              <a href={status.data.extension.download_url} download className="mt-2 inline-block"><Button size="sm" variant="primary" icon={<Download className="size-3.5" />}>Download v{latest}</Button></a>
+            )}
+          </div>
+          {onSetup && <Button size="sm" onClick={() => { setOpen(false); onSetup(); }}>Set up another browser</Button>}
+        </div>
+      </Popover>
+    </>
   );
 }
 
@@ -194,11 +248,12 @@ function ProjectView({ d, project, tab, onTab, onSetup }: { d: Overview; project
   const running = d.scan?.status === 'running' ? d.scan : null;
   return (
     <>
-      <PageHeader title={project.name} badge={<CompanionBadge d={d} />} subtitle={<span className="line-clamp-1">{project.offers}</span>}
+      <PageHeader title={project.name} badge={<CompanionBadge d={d} onSetup={onSetup} />} subtitle={<span className="line-clamp-1">{project.offers}</span>}
         actions={running
           ? <Button icon={<Square className="size-3.5" />} onClick={() => stop.mutate(running.id)}>Stop scan</Button>
           : <Button variant="primary" icon={<RefreshCw className="size-4" />} loading={scan.isPending} onClick={() => scan.mutate()}>Scan now</Button>} />
       <StatusStrip d={d} project={project} onSetup={onSetup} />
+      <ActivityPanel project={project} running={!!running} />
       <Tabs className="mb-5 mt-6" value={tab} onChange={onTab} items={[
         { id: 'review', label: 'Review', count: project.counts.new ?? 0 },
         { id: 'accepted', label: 'To post', count: project.counts.accepted ?? 0 },
@@ -207,13 +262,55 @@ function ProjectView({ d, project, tab, onTab, onSetup }: { d: Overview; project
         { id: 'subreddits', label: 'Subreddits', count: project.subreddits.length },
         { id: 'setup', label: 'Offer & style' },
       ]} />
-      {tab === 'review' && <Queue project={project} d={d} statuses="new" empty="Nothing to review right now. New drafts appear here after each scan." />}
+      {tab === 'review' && <Queue project={project} d={d} statuses="new" empty="Nothing to review right now. New drafts appear here after each scan." onSeePassed={() => onTab('history')} />}
       {tab === 'accepted' && <Queue project={project} d={d} statuses="accepted" empty="Accepted replies wait here until you post them." />}
       {tab === 'posted' && <Posted project={project} />}
       {tab === 'history' && <History project={project} />}
       {tab === 'subreddits' && <Subreddits project={project} />}
       {tab === 'setup' && <Setup project={project} d={d} />}
     </>
+  );
+}
+
+interface ActivityData { now: { browser: string; doing: string; since: string }[]; queued: number; events: { kind: string; message: string; at: string }[] }
+
+/** Live: what the browsers are doing for Reddit right now, and what Kinetic found and decided. */
+function ActivityPanel({ project, running }: { project: Project; running: boolean }) {
+  const [all, setAll] = useState(false);
+  const q = useQuery({
+    queryKey: ['reddit-activity', project.id],
+    queryFn: () => api.get(`/api/reddit/projects/${project.id}/activity`).then((r) => r.data as ActivityData),
+    refetchInterval: (qq) => (running || qq.state.data?.now.length || qq.state.data?.queued ? 3000 : 15000),
+  });
+  const data = q.data;
+  if (!data) return null;
+  const events = all ? data.events : data.events.slice(0, 6);
+  const tone: Record<string, string> = { error: 'text-red-600', attention: 'text-amber-700', draft: 'text-emerald-700', retry: 'text-slate-800' };
+  return (
+    <div className="mt-3 rounded-2xl bg-slate-50 p-4">
+      <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-slate-900"><Activity className="size-4 text-slate-500" />Activity</div>
+      {data.now.length ? data.now.map((x, i) => (
+        <div key={i} className="mb-1.5 flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-[13.5px]">
+          <Loader2 className="size-4 shrink-0 animate-spin text-brand-600" />
+          <span className="font-medium text-slate-900">{x.doing}</span>
+          <span className="text-slate-500">in {x.browser}</span>
+          {data.queued > 0 && <span className="ml-auto text-[12px] text-slate-400">{data.queued} more queued</span>}
+        </div>
+      )) : data.queued > 0 ? (
+        <div className="mb-1.5 rounded-xl bg-white px-3 py-2 text-[13.5px] text-slate-600">{data.queued} reads queued. They start when a browser with the Companion picks them up.</div>
+      ) : null}
+      {!events.length ? <p className="text-[13px] text-slate-500">Nothing yet. Click Scan now to start.</p> : (
+        <ul className="space-y-1">
+          {events.map((e, i) => (
+            <li key={i} className="flex gap-3 text-[13px]">
+              <span className="w-20 shrink-0 text-slate-400">{ago(e.at)}</span>
+              <span className={cx('min-w-0', tone[e.kind] ?? 'text-slate-600')}>{e.message}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {data.events.length > 6 && <button onClick={() => setAll((v) => !v)} className="mt-2 text-[12.5px] font-medium text-slate-500 hover:text-slate-900">{all ? 'Show less' : `Show all ${data.events.length}`}</button>}
+    </div>
   );
 }
 
@@ -263,12 +360,23 @@ function useOpps(projectId: number, statuses: string, page = 1) {
   });
 }
 
-function Queue({ project, d, statuses, empty }: { project: Project; d: Overview; statuses: string; empty: string }) {
+function Queue({ project, d, statuses, empty, onSeePassed }: { project: Project; d: Overview; statuses: string; empty: string; onSeePassed?: () => void }) {
   const [page, setPage] = useState(1);
   const q = useOpps(project.id, statuses, page);
   if (q.isLoading) return <Loading />;
   const items = q.data?.data ?? [];
-  if (!items.length) return <Panel><EmptyState icon={<MessagesSquare className="size-5" />} title="All clear" description={empty} /></Panel>;
+  const passed = (project.counts.not_relevant ?? 0) + (project.counts.skipped ?? 0);
+  if (!items.length) {
+    return (
+      <Panel>
+        {onSeePassed && passed > 0
+          ? <EmptyState icon={<MessagesSquare className="size-5" />} title="Nothing worth a reply yet"
+              description={`Kinetic read ${passed} post${passed === 1 ? '' : 's'} and none looked like someone who needs you. Look through them: if one should get a reply, click "Draft anyway" and Kinetic learns from it.`}
+              action={<Button variant="primary" onClick={onSeePassed}>See what it passed on</Button>} />
+          : <EmptyState icon={<MessagesSquare className="size-5" />} title="All clear" description={empty} />}
+      </Panel>
+    );
+  }
   return (
     <div className="space-y-4">
       {items.map((o) => <OppCard key={o.id} o={o} project={project} d={d} />)}
@@ -424,11 +532,16 @@ function Posted({ project }: { project: Project }) {
 }
 
 function History({ project }: { project: Project }) {
-  const [which, setWhich] = useState('rejected');
+  const [which, setWhich] = useState(() => ((project.counts.rejected ?? 0) > 0 ? 'rejected' : 'not_relevant'));
   const [page, setPage] = useState(1);
   const q = useOpps(project.id, which, page);
   const qc = useQueryClient();
   const { toast } = useUi();
+  const anyway = useMutation({
+    mutationFn: (id: number) => api.post(`/api/reddit/opportunities/${id}/draft-anyway`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['reddit-opps', project.id] }); qc.invalidateQueries({ queryKey: ['reddit'] }); toast('Writing a reply. It shows up under Review in a minute, and Kinetic learns that posts like this are wanted.'); },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
   const reopen = useMutation({
     mutationFn: (id: number) => api.post(`/api/reddit/opportunities/${id}/reopen`),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['reddit-opps', project.id] }); qc.invalidateQueries({ queryKey: ['reddit'] }); toast('Moved back to review'); },
@@ -437,7 +550,7 @@ function History({ project }: { project: Project }) {
   return (
     <div>
       <div className="mb-3 flex flex-wrap gap-2">
-        {[['rejected', 'Rejected'], ['skipped', 'Skipped'], ['not_relevant', 'Not a fit'], ['failed', 'Failed']].map(([id, label]) => (
+        {[['not_relevant', 'Not a fit'], ['rejected', 'Rejected'], ['skipped', 'Skipped'], ['failed', 'Failed']].map(([id, label]) => (
           <button key={id} onClick={() => { setWhich(id!); setPage(1); }} className={cx('rounded-lg px-3 py-1.5 text-sm font-medium', which === id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:text-slate-900')}>
             {label} <span className="opacity-70">{project.counts[id!] ?? 0}</span>
           </button>
@@ -453,7 +566,8 @@ function History({ project }: { project: Project }) {
                 {which === 'rejected' ? [o.reject_reason?.replace(/_/g, ' '), o.reject_note].filter(Boolean).join(': ') : which === 'failed' ? o.error : o.skip_reason ?? o.reason}
               </span>
               {o.score != null && <span className="text-slate-400">Fit {o.score}</span>}
-              {which !== 'failed' && <Button size="sm" variant="ghost" icon={<RotateCcw className="size-3.5" />} onClick={() => reopen.mutate(o.id)}>Review again</Button>}
+              {which === 'rejected' && <Button size="sm" variant="ghost" icon={<RotateCcw className="size-3.5" />} onClick={() => reopen.mutate(o.id)}>Review again</Button>}
+              {(which === 'not_relevant' || which === 'skipped') && <Button size="sm" icon={<Sparkles className="size-3.5" />} onClick={() => anyway.mutate(o.id)}>Draft anyway</Button>}
             </div>
           ))}
           <Pagination meta={q.data?.meta} onPage={setPage} />
@@ -648,7 +762,47 @@ function Setup({ project, d }: { project: Project; d: Overview }) {
 
 // ---- accounts (shared by every project) ----
 
-function AccountsPage({ d, onAdd, onSetup }: { d: Overview; onAdd: () => void; onSetup: () => void }) {
+interface RedditSettings { model: string | null; max_attempts: number; default_model: string | null; models: { id: string; label: string; free: boolean }[] }
+
+/** Model and retries for the Reddit section. */
+function ModelAndTries() {
+  const qc = useQueryClient();
+  const { toast } = useUi();
+  const q = useQuery({ queryKey: ['reddit-settings'], queryFn: () => api.get('/api/reddit/settings').then((r) => r.data as RedditSettings) });
+  const save = useMutation({
+    mutationFn: (body: { model?: string | null; max_attempts?: number }) => api.put('/api/reddit/settings', body),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['reddit-settings'] }); toast('Saved'); },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const s = q.data;
+  if (!s) return null;
+  const defaultLabel = s.models.find((m) => m.id === s.default_model)?.label ?? s.default_model ?? 'the workspace default';
+  return (
+    <div className="mb-6 grid gap-4 lg:grid-cols-2">
+      <Panel className="space-y-2">
+        <h3 className="text-[15px] font-semibold text-slate-900">Model</h3>
+        <p className="text-[13px] text-slate-500">Judges posts, picks who to answer and writes the replies, for every project.</p>
+        <Select aria-label="Model" value={s.model ?? ''} onChange={(e) => save.mutate({ model: e.target.value || null })}>
+          <option value="">Workspace default: {defaultLabel}</option>
+          {s.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+        </Select>
+      </Panel>
+      <Panel className="space-y-2">
+        <h3 className="text-[15px] font-semibold text-slate-900">When a scan finds nothing to review</h3>
+        <p className="text-[13px] text-slate-500">Kinetic keeps looking, like a person would: new search wording and more subreddits each time.</p>
+        <label className="flex items-center gap-2 text-[14px] text-slate-700">
+          Try up to
+          <Select aria-label="Tries" className="w-20" value={s.max_attempts} onChange={(e) => save.mutate({ max_attempts: Number(e.target.value) })}>
+            {[1, 2, 3, 5, 7, 10].map((n) => <option key={n} value={n}>{n}</option>)}
+          </Select>
+          {s.max_attempts === 1 ? 'time (no retries)' : 'times per scan'}
+        </label>
+      </Panel>
+    </div>
+  );
+}
+
+function SettingsPage({ d, onAdd, onSetup }: { d: Overview; onAdd: () => void; onSetup: () => void }) {
   const qc = useQueryClient();
   const { toast } = useUi();
   const patch = useMutation({
@@ -664,11 +818,18 @@ function AccountsPage({ d, onAdd, onSetup }: { d: Overview; onAdd: () => void; o
   const noLogin = d.devices.filter((x) => !x.reddit_user);
   return (
     <>
-      <PageHeader title="Reddit accounts" badge={<CompanionBadge d={d} />} subtitle="One Chrome profile per Reddit account, like one mailbox per sender email. Shared by all projects."
-        actions={<>
+      <PageHeader title="Settings" badge={<CompanionBadge d={d} onSetup={onSetup} />} subtitle="Shared by every Reddit project." />
+      <ModelAndTries />
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-[17px] font-semibold text-slate-900">Reddit accounts</h2>
+          <p className="text-[13px] text-slate-500">One Chrome profile per Reddit account, like one mailbox per sender email.</p>
+        </div>
+        <span className="flex gap-2">
           <Button icon={<RefreshCw className="size-4" />} loading={check.isPending} onClick={() => check.mutate()}>Check logins</Button>
           <Button variant="primary" icon={<Plus className="size-4" />} onClick={onAdd}>Add account</Button>
-        </>} />
+        </span>
+      </div>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-2">
           {!d.accounts.length && (

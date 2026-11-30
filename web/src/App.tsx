@@ -93,6 +93,7 @@ function Gate() {
         <Route path="pipeline" element={<PipelinePage />} />
         <Route path="reddit" element={<RedditPage />} />
         <Route path="reddit/accounts" element={<RedditPage />} />
+        <Route path="reddit/settings" element={<RedditPage />} />
         <Route path="reddit/p/:projectId/:tab?" element={<RedditPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

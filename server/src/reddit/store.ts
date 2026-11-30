@@ -69,3 +69,14 @@ export interface ThreadSnapshot {
 }
 
 export const threadOf = (row: Row): ThreadSnapshot | null => json<ThreadSnapshot | null>(row.thread, null);
+
+/** Workspace settings of the Reddit section (model, retries). */
+export function redditSettings(ctx: Ctx, workspaceId: number): { model: string | null; max_attempts: number } {
+  const r = ctx.db.get('SELECT model, max_attempts FROM reddit_settings WHERE workspace_id = ?', [workspaceId]);
+  return { model: r?.model ?? null, max_attempts: r?.max_attempts ?? 3 };
+}
+
+/** One line in the activity feed (project_id null = the whole workspace, e.g. a browser needing the person). */
+export function logEvent(ctx: Ctx, workspaceId: number, projectId: number | null, kind: string, message: string) {
+  ctx.db.insert('reddit_events', { workspace_id: workspaceId, project_id: projectId, kind, message: message.slice(0, 400), at: ctx.now().toISOString() });
+}

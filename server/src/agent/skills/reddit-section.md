@@ -44,6 +44,12 @@ Each item has the post, `reply_to` ("post" or a comment id), `reply_to_author`, 
 Rules Kinetic enforces: one of your accounts per thread (across all projects), threads an account already replied in are skipped,
 the same question asked twice is shown once, daily caps per project, subreddit and account.
 
+## Activity and settings
+- What the browsers are doing now and what Kinetic found and decided: `GET /api/reddit/projects/{id}/activity`.
+- Settings shared by all projects: `GET /api/reddit/settings` (with the models to pick from), `PUT /api/reddit/settings` `{ "model": "anthropic/claude-sonnet-5.5", "max_attempts": 5 }`
+  (`model: null` = the workspace default; `max_attempts` 1-10 = how many times a scan tries again, with new searches, when it finds nothing to review).
+- A post the model passed on that deserves a reply: `POST /api/reddit/opportunities/{id}/draft-anyway` (also teaches it that posts like this are wanted).
+
 ## Accounts
 Accounts are shared by all projects. If a browser hits a Reddit captcha, the extension asks the person to solve it (the overview shows `needs_you` on that device) and carries on by itself afterwards.
 One Reddit account = one Chrome profile with the Companion paired and logged in to Reddit; Kinetic learns the username on the first scan.

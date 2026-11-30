@@ -315,4 +315,46 @@ describe('Reddit section', () => {
     expect(dev).toMatchObject({ needs_you: null, reddit_paused_until: null });
     expect((await pollTask(a.ext)).task).toMatchObject({ id: task.id, kind: 'reddit.scan_subreddit' });
   });
+
+  it('tries again with new searches when a scan finds nothing, logs what it did, and drafts anyway on request', async () => {
+    const a = await pairExtension(env, 'Chrome: maria');
+    const p = (await env.api('POST', '/api/reddit/projects', { name: 'P', offers: 'We automate quoting' })).body.data;
+    expect((await env.api('PUT', '/api/reddit/settings', { model: 'anthropic/claude-sonnet-5.5', max_attempts: 2 })).body.data).toMatchObject({ model: 'anthropic/claude-sonnet-5.5', max_attempts: 2 });
+    answers.push(JSON.stringify({ queries: ['automate quotes'], subreddits: ['smallbusiness'] }));
+    await redditTick(env.ctx);
+    expect(aiBodies.at(-1).model).toBe('anthropic/claude-sonnet-5.5');
+    await env.api('POST', `/api/reddit/projects/${p.id}/scan`);
+    await runTask(a.ext, 'reddit.search_posts', [post('z1', 'My cat learned a trick', 'cat', 2, 'cats')], { redditUser: 'maria' });
+    await runTask(a.ext, 'reddit.scan_subreddit', [], { redditUser: 'maria' });
+    // Nothing fits, so Kinetic plans new searches (told what was tried) and scans again.
+    answers.push(JSON.stringify({ items: [{ i: 0, score: 3, intent: 'other', reason: 'A cat.' }] }));
+    answers.push(JSON.stringify({ queries: ['quote takes hours'], subreddits: ['Entrepreneur'] }));
+    await redditTick(env.ctx);
+    expect(aiBodies.at(-1).messages[1].content).toContain('These searches found nothing worth a reply');
+    expect(aiBodies.at(-1).messages[1].content).toContain('automate quotes');
+    const ov = (await env.api('GET', '/api/reddit/overview')).body.data;
+    expect(ov.scan).toMatchObject({ status: 'running' });
+    expect(ov.projects[0].search_queries).toEqual(['quote takes hours']);
+    // The second try also finds nothing: with 2 tries allowed, it stops and says so.
+    await runTask(a.ext, 'reddit.search_posts', [], { redditUser: 'maria' });
+    for (let i = 0; i < 2; i++) { const t = (await pollTask(a.ext, 'maria')).task; if (t) await a.ext('POST', `/api/companion/tasks/${t.id}/complete`, { status: 'done', result: { redditUser: 'maria' } }); }
+    await redditTick(env.ctx);
+    const act = (await env.api('GET', `/api/reddit/projects/${p.id}/activity`)).body.data;
+    const lines = act.events.map((e: any) => e.message);
+    expect(lines).toContain('Nothing to review yet. Trying again with new searches and more subreddits (try 2 of 2).');
+    expect(lines).toContain('Nothing to review after 2 tries. Kinetic looks again at the next scheduled scan.');
+    expect(lines.some((l: string) => l.startsWith('Searched Reddit for "automate quotes": 1 recent post'))).toBe(true);
+    expect(lines.some((l: string) => l.startsWith('Judged 1 post: none look like someone who needs you'))).toBe(true);
+
+    // The person disagrees with the model about the cat post: it gets a draft anyway.
+    const passed = (await env.api('GET', `/api/reddit/projects/${p.id}/opportunities?status=not_relevant`)).body.data[0];
+    const any = await env.api('POST', `/api/reddit/opportunities/${passed.id}/draft-anyway`);
+    expect(any.body.data.status).toBe('reading');
+    await runTask(a.ext, 'reddit.read_thread', [{ type: 'thread', post: { title: 'My cat learned a trick', body: 'b', author: 'cat', locked: false, comments: 0 }, comments: [] }]);
+    answers.push(JSON.stringify({ relevant: false, score: 20, reason: 'Weak fit.', reply_to: 'post', draft: 'Nice trick. If you ever need quotes automated, happy to help.', angle: 'a', mentions_us: true }));
+    await redditTick(env.ctx);
+    expect(aiBodies.at(-1).messages[1].content).toContain('The reviewer wants a reply here even if it looks like a weak fit');
+    const queue = (await env.api('GET', `/api/reddit/projects/${p.id}/opportunities?status=new`)).body.data;
+    expect(queue.map((o: any) => o.post.title)).toEqual(['My cat learned a trick']);
+  });
 });

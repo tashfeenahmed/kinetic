@@ -8,7 +8,7 @@ import type { CompanionStatus } from './shared.tsx';
 /** A red box over a screenshot, in percent of the image (measured when the screenshots were taken). */
 interface Box { x: number; y: number; w: number; h: number }
 
-function Shot({ src, boxes, alt, narrow }: { src: string; boxes: Box[]; alt: string; narrow?: boolean }) {
+export function Shot({ src, boxes, alt, narrow }: { src: string; boxes: Box[]; alt: string; narrow?: boolean }) {
   return (
     <div className={cx('relative overflow-hidden rounded-xl bg-slate-100', narrow && 'mx-auto max-w-sm')}>
       <img src={src} alt={alt} className="block w-full" />
@@ -20,11 +20,12 @@ function Shot({ src, boxes, alt, narrow }: { src: string; boxes: Box[]; alt: str
   );
 }
 
-const SHOTS = {
+export const SHOTS = {
   devmode: { src: '/companion-setup/step-devmode.jpg', boxes: [{ x: 95.82, y: 1.87, w: 3.82, h: 5 }] },
   unpacked: { src: '/companion-setup/step-unpacked.jpg', boxes: [{ x: 1.64, y: 9.38, w: 12.73, h: 7.5 }] },
   loaded: { src: '/companion-setup/step-loaded.jpg', boxes: [{ x: 42.91, y: 21.72, w: 37.45, h: 26.88 }] },
   popup: { src: '/companion-setup/step-popup.jpg', boxes: [{ x: 6.05, y: 29.2, w: 36.23, h: 14 }] },
+  reload: { src: '/companion-setup/step-reload.jpg', boxes: [{ x: 71.09, y: 40.47, w: 4, h: 6.88 }] },
   profile: { src: '/companion-setup/step-profile.jpg', boxes: [{ x: 50, y: 43.44, w: 16.18, h: 30.31 }] },
   pair: { src: '/companion-setup/step-pair.jpg', boxes: [{ x: 27.27, y: 23.61, w: 45.45, h: 6.56 }, { x: 27.27, y: 33.51, w: 45.45, h: 6.56 }] },
 };

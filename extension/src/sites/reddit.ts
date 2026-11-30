@@ -77,7 +77,8 @@ const handlers: Record<string, Handler> = {
     const q = str(ctx.task.params.query);
     if (!q) throw new Error('No search phrase given');
     const since = Date.parse(str(ctx.task.params.since)) || Date.now() - 7 * 86_400_000;
-    const { status, html } = await page(`/search/?q=${encodeURIComponent(q)}&type=posts&sort=new&t=week`);
+    // Most relevant of the past week: newest-first across all of Reddit matches any post with the words.
+    const { status, html } = await page(`/search/?q=${encodeURIComponent(q)}&type=posts&sort=relevance&t=week`);
     if (status >= 400) throw new Error(`Reddit search failed (HTTP ${status})`);
     const posts = parseSearchHtml(html).filter((p) => !p.postedAt || Date.parse(p.postedAt) >= since);
     if (posts.length) await ctx.results(posts.map((p) => ({ type: 'post', ...p })));

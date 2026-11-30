@@ -8,6 +8,7 @@ import type { Row } from '../db/db.ts';
 import type { Rec } from '../companion/protocol.ts';
 import type { TaskRow } from '../companion/jobs.ts';
 import { threadUrl } from '../companion/parsers/redditHtml.ts';
+import { logEvent } from './store.ts';
 
 const ONLINE_MS = 3 * 60_000;
 /** Pages read per subreddit per scan (about 25 posts a page). */
@@ -73,6 +74,10 @@ export function startScan(ctx: Ctx, workspaceId: number, now: Date, projectIds: 
   const scanId = ctx.db.insert('reddit_scans', { workspace_id: workspaceId, status: 'running', subreddits: JSON.stringify([...subs.keys()]), project_ids: JSON.stringify(projectIds), started_at: now.toISOString() });
   for (const s of searches) insertTask(ctx, workspaceId, 'reddit.search_posts', now, { scanId, params: { query: s.query, since: s.since.toISOString(), projectId: s.projectId, maxPages: 1 } });
   for (const [subreddit, since] of subs) insertTask(ctx, workspaceId, 'reddit.scan_subreddit', now, { scanId, params: { subreddit, since: since.toISOString(), maxPages: MAX_PAGES } });
+  for (const pid of projectIds) {
+    const n = searches.filter((x) => x.projectId === pid).length;
+    logEvent(ctx, workspaceId, pid, 'scan', `Scan started: ${subs.size} subreddit${subs.size === 1 ? '' : 's'} and ${n} search${n === 1 ? '' : 'es'} across Reddit`);
+  }
   return scanId;
 }
 
@@ -87,6 +92,8 @@ export function scheduleScans(ctx: Ctx, now: Date): number[] {
     const due = ctx.db.all(`SELECT id, last_scan_at, scan_every_hours FROM reddit_projects WHERE workspace_id = ? AND active = 1 AND last_scan_at IS NOT NULL`, [w.workspace_id])
       .filter((p) => Date.parse(p.last_scan_at) + Number(p.scan_every_hours || 6) * 3_600_000 <= now.getTime()).map((p) => p.id as number);
     if (!due.length || !onlineDevices(ctx, w.workspace_id, now).length) continue;
+    // A fresh scheduled scan gets its full set of retries again.
+    ctx.db.run(`UPDATE reddit_projects SET empty_attempts = 0 WHERE id IN (${due.map(() => '?').join(',')})`, due);
     const id = startScan(ctx, w.workspace_id, now, due);
     if (id) started.push(id);
   }
@@ -220,6 +227,12 @@ export function onRedditTaskComplete(ctx: Ctx, t: TaskRow, deviceId: number, sta
     ctx.db.update('companion_devices', deviceId, { identities: JSON.stringify({ ...ids, reddit_checked_at: new Date(now.getTime() + 23 * 3_600_000).toISOString() }) });
   }
   if ((t.kind === 'reddit.scan_subreddit' || t.kind === 'reddit.search_posts') && status !== 'pending') {
+    const row = ctx.db.get<{ results_count: number }>('SELECT results_count FROM companion_tasks WHERE id = ?', [t.id]);
+    const n = row?.results_count ?? 0;
+    const what = t.kind === 'reddit.search_posts' ? `Searched Reddit for "${t.params.query}"` : `Read r/${t.params.subreddit}`;
+    const pid = Number(t.params.projectId ?? 0) || null;
+    if (status === 'done') logEvent(ctx, t.workspace_id, pid, 'read', `${what}: ${n} recent post${n === 1 ? '' : 's'}`);
+    else if (status === 'failed') logEvent(ctx, t.workspace_id, pid, 'error', `${what} failed: ${error ?? 'unknown error'}`);
     if (status === 'done' && t.kind === 'reddit.scan_subreddit') ctx.db.run(`UPDATE reddit_project_subreddits SET last_scanned_at = ? WHERE subreddit = ? AND project_id IN (SELECT id FROM reddit_projects WHERE workspace_id = ?)`, [iso, String(t.params.subreddit), t.workspace_id]);
     finishScanIfDone(ctx, t.reddit_scan_id as number | null, now, error);
   }
@@ -247,6 +260,8 @@ function finishScanIfDone(ctx: Ctx, scanId: number | null, now: Date, error: str
   const scan = ctx.db.get('SELECT workspace_id, project_ids FROM reddit_scans WHERE id = ?', [scanId])!;
   const ids: number[] = JSON.parse(scan.project_ids || '[]');
   if (ids.length) ctx.db.run(`UPDATE reddit_projects SET last_scan_at = ? WHERE workspace_id = ? AND id IN (${ids.map(() => '?').join(',')})`, [iso, scan.workspace_id, ...ids]);
+  const totals = ctx.db.get('SELECT posts_seen, posts_new FROM reddit_scans WHERE id = ?', [scanId])!;
+  for (const pid of ids) logEvent(ctx, scan.workspace_id, pid, 'scan', `Scan finished: ${totals.posts_seen} posts seen, ${totals.posts_new} new. Judging them now.`);
 }
 
 /** Stops a running scan (its pending reads are cancelled). */
