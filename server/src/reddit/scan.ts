@@ -32,9 +32,9 @@ function insertTask(ctx: Ctx, workspaceId: number, kind: string, now: Date, o: {
 }
 
 /** Subreddits to read for a workspace's active projects, each with how far back to go. */
-function subredditsToScan(ctx: Ctx, workspaceId: number, now: Date, onlyProjectId?: number) {
+function subredditsToScan(ctx: Ctx, workspaceId: number, now: Date, projectIds: number[]) {
   const rows = ctx.db.all(`SELECT s.subreddit, s.last_scanned_at, p.lookback_days FROM reddit_project_subreddits s JOIN reddit_projects p ON p.id = s.project_id
-    WHERE p.workspace_id = ? AND p.active = 1 AND s.enabled = 1 AND s.removed = 0 AND s.muted_reason IS NULL ${onlyProjectId ? 'AND p.id = ?' : ''}`, onlyProjectId ? [workspaceId, onlyProjectId] : [workspaceId]);
+    WHERE p.workspace_id = ? AND p.active = 1 AND s.enabled = 1 AND s.removed = 0 AND s.muted_reason IS NULL AND p.id IN (${projectIds.map(() => '?').join(',') || 'NULL'})`, [workspaceId, ...projectIds]);
   const out = new Map<string, Date>();
   for (const r of rows) {
     const key = String(r.subreddit).toLowerCase();
@@ -49,8 +49,8 @@ function subredditsToScan(ctx: Ctx, workspaceId: number, now: Date, onlyProjectI
 }
 
 /** Searches across all of Reddit, per project: the phrases people use when they need what it offers. */
-function searchesToRun(ctx: Ctx, workspaceId: number, now: Date, onlyProjectId?: number) {
-  const projects = ctx.db.all(`SELECT id, search_queries, lookback_days, last_scan_at FROM reddit_projects WHERE workspace_id = ? AND active = 1 ${onlyProjectId ? 'AND id = ?' : ''}`, onlyProjectId ? [workspaceId, onlyProjectId] : [workspaceId]);
+function searchesToRun(ctx: Ctx, workspaceId: number, now: Date, projectIds: number[]) {
+  const projects = ctx.db.all(`SELECT id, search_queries, lookback_days, last_scan_at FROM reddit_projects WHERE workspace_id = ? AND active = 1 AND id IN (${projectIds.map(() => '?').join(',') || 'NULL'})`, [workspaceId, ...projectIds]);
   const out: { projectId: number; query: string; since: Date }[] = [];
   for (const p of projects) {
     let queries: string[] = [];
@@ -64,27 +64,30 @@ function searchesToRun(ctx: Ctx, workspaceId: number, now: Date, onlyProjectId?:
 /** Searches per project per scan (one results page each). */
 export const MAX_SEARCHES = 8;
 
-/** Starts a scan: every watched subreddit's new posts, plus each project's searches across Reddit. */
-export function startScan(ctx: Ctx, workspaceId: number, now: Date, onlyProjectId?: number): number | null {
-  if (ctx.db.get(`SELECT id FROM reddit_scans WHERE workspace_id = ? AND status = 'running'`, [workspaceId])) return null;
-  const subs = subredditsToScan(ctx, workspaceId, now, onlyProjectId);
-  const searches = searchesToRun(ctx, workspaceId, now, onlyProjectId);
+/** Starts a scan of some projects: their watched subreddits' new posts, plus their searches across Reddit. */
+export function startScan(ctx: Ctx, workspaceId: number, now: Date, projectIds: number[]): number | null {
+  if (!projectIds.length || ctx.db.get(`SELECT id FROM reddit_scans WHERE workspace_id = ? AND status = 'running'`, [workspaceId])) return null;
+  const subs = subredditsToScan(ctx, workspaceId, now, projectIds);
+  const searches = searchesToRun(ctx, workspaceId, now, projectIds);
   if (!subs.size && !searches.length) return null;
-  const scanId = ctx.db.insert('reddit_scans', { workspace_id: workspaceId, status: 'running', subreddits: JSON.stringify([...subs.keys()]), started_at: now.toISOString() });
+  const scanId = ctx.db.insert('reddit_scans', { workspace_id: workspaceId, status: 'running', subreddits: JSON.stringify([...subs.keys()]), project_ids: JSON.stringify(projectIds), started_at: now.toISOString() });
   for (const s of searches) insertTask(ctx, workspaceId, 'reddit.search_posts', now, { scanId, params: { query: s.query, since: s.since.toISOString(), projectId: s.projectId, maxPages: 1 } });
   for (const [subreddit, since] of subs) insertTask(ctx, workspaceId, 'reddit.scan_subreddit', now, { scanId, params: { subreddit, since: since.toISOString(), maxPages: MAX_PAGES } });
   return scanId;
 }
 
-/** Due when any active project's scan interval has passed and a browser is online to run it. */
+/**
+ * Repeats scans on schedule. A project's first scan is always started by a person ("Scan now"),
+ * so nothing reads Reddit before they have set the project up.
+ */
 export function scheduleScans(ctx: Ctx, now: Date): number[] {
   const started: number[] = [];
-  const workspaces = ctx.db.all(`SELECT workspace_id, MIN(COALESCE(last_scan_at, '1970-01-01') || '|' || scan_every_hours) AS k FROM reddit_projects WHERE active = 1 GROUP BY workspace_id`);
+  const workspaces = ctx.db.all(`SELECT DISTINCT workspace_id FROM reddit_projects WHERE active = 1 AND last_scan_at IS NOT NULL`);
   for (const w of workspaces) {
-    const due = ctx.db.all(`SELECT last_scan_at, scan_every_hours FROM reddit_projects WHERE workspace_id = ? AND active = 1`, [w.workspace_id])
-      .some((p) => !p.last_scan_at || Date.parse(p.last_scan_at) + Number(p.scan_every_hours || 6) * 3_600_000 <= now.getTime());
-    if (!due || !onlineDevices(ctx, w.workspace_id, now).length) continue;
-    const id = startScan(ctx, w.workspace_id, now);
+    const due = ctx.db.all(`SELECT id, last_scan_at, scan_every_hours FROM reddit_projects WHERE workspace_id = ? AND active = 1 AND last_scan_at IS NOT NULL`, [w.workspace_id])
+      .filter((p) => Date.parse(p.last_scan_at) + Number(p.scan_every_hours || 6) * 3_600_000 <= now.getTime()).map((p) => p.id as number);
+    if (!due.length || !onlineDevices(ctx, w.workspace_id, now).length) continue;
+    const id = startScan(ctx, w.workspace_id, now, due);
     if (id) started.push(id);
   }
   return started;
@@ -214,8 +217,9 @@ function finishScanIfDone(ctx: Ctx, scanId: number | null, now: Date, error: str
   const total = ctx.db.get<{ n: number }>(`SELECT COUNT(*) n FROM companion_tasks WHERE reddit_scan_id = ?`, [scanId])!.n;
   const iso = now.toISOString();
   ctx.db.update('reddit_scans', scanId, { status: failed === total ? 'failed' : 'done', finished_at: iso, error: failed ? `${failed} of ${total} subreddits could not be read${error ? `: ${error}` : ''}`.slice(0, 500) : null });
-  const scan = ctx.db.get('SELECT workspace_id FROM reddit_scans WHERE id = ?', [scanId])!;
-  ctx.db.run('UPDATE reddit_projects SET last_scan_at = ? WHERE workspace_id = ? AND active = 1', [iso, scan.workspace_id]);
+  const scan = ctx.db.get('SELECT workspace_id, project_ids FROM reddit_scans WHERE id = ?', [scanId])!;
+  const ids: number[] = JSON.parse(scan.project_ids || '[]');
+  if (ids.length) ctx.db.run(`UPDATE reddit_projects SET last_scan_at = ? WHERE workspace_id = ? AND id IN (${ids.map(() => '?').join(',')})`, [iso, scan.workspace_id, ...ids]);
 }
 
 /** Stops a running scan (its pending reads are cancelled). */

@@ -53,6 +53,14 @@ export function checkResponse(site: Site, res: Response, reqUrl: string) {
 /** Inspects the rendered page for captchas, checkpoints and restriction notices. */
 export function checkPage(site: Site, doc: Document = document) {
   checkUrl(site, doc.location?.href ?? '');
+  if (site === 'reddit') {
+    // Reddit puts an invisible reCAPTCHA on normal pages for logged-in users, so the generic
+    // captcha check below would stop every task. Its real block is a "Prove your humanity" page.
+    if (/prove your humanity|you've been blocked|whoa there, pardner/i.test(`${doc.title} ${(doc.body?.innerText ?? '').slice(0, 3000)}`)) {
+      throw new SafetyError('challenge', 'Reddit asked this browser to prove it is human. Open reddit.com in this browser, solve it, then resume.', doc.location?.href);
+    }
+    return;
+  }
   const captcha = doc.querySelector('iframe[src*="captcha" i], #captcha-internal, [id*="captcha" i], iframe[src*="arkoselabs"], iframe[title*="challenge" i]');
   if (captcha) throw new SafetyError('challenge', 'A captcha/challenge is showing on the page.', doc.location?.href);
   const text = (doc.body?.innerText ?? '').slice(0, 20_000).toLowerCase();

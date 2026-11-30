@@ -124,6 +124,8 @@ CREATE TABLE reddit_scans (
   -- running | done | failed
   status TEXT NOT NULL DEFAULT 'running',
   subreddits TEXT NOT NULL DEFAULT '[]',
+  -- Projects this scan covers (only their last_scan_at moves).
+  project_ids TEXT NOT NULL DEFAULT '[]',
   posts_seen INTEGER NOT NULL DEFAULT 0,
   posts_new INTEGER NOT NULL DEFAULT 0,
   error TEXT,

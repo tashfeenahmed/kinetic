@@ -88,7 +88,9 @@ async function heartbeat(): Promise<HeartbeatState | null> {
       { version: VERSION, paused: !!s.paused, current_task_id: cur?.id ?? null, user_agent: navigator.userAgent, accounts: s.accounts ?? {} },
     );
     const hb: HeartbeatState = { at: new Date().toISOString(), pausedAll: !!r.paused_all, devicePaused: !!r.device_paused, sitePauses: (r.site_pauses ?? {}) as HeartbeatState['sitePauses'], limits: r.limits ?? [] };
-    await setLocal({ heartbeat: hb });
+    // Kinetic is the source of truth for safety pauses: one cleared there is cleared here too.
+    const local = Object.fromEntries(Object.entries(s.sitePauses ?? {}).filter(([site]) => site in (r.site_pauses ?? {})));
+    await setLocal({ heartbeat: hb, sitePauses: local });
     return hb;
   } catch (e) {
     const msg = e instanceof ApiError && e.status === 401 ? 'This browser was unpaired in Kinetic — pair it again in the options.' : (e as Error).message;

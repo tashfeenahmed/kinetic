@@ -183,7 +183,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     if (db.get(`SELECT id FROM reddit_scans WHERE workspace_id = ? AND status = 'running'`, [a.workspaceId])) throw conflict('A scan is already running.');
     // A brand-new project plans where to look first.
     if (!p.discovered_at && ctx.gtm && aiReady(ctx.gtm.settings)) await discover(ctx, p, now()).catch(() => {});
-    const id = startScan(ctx, a.workspaceId, now(), p.id);
+    const id = startScan(ctx, a.workspaceId, now(), [p.id]);
     if (!id) throw new HttpError(422, { error: 'validation_error', message: 'Kinetic is still planning where to look for this project. Try again in a minute.' });
     return { data: { scan_id: id, browsers_online: onlineDevices(ctx, a.workspaceId, now()).length } };
   });

@@ -145,7 +145,7 @@ function StatusStrip({ d, project, onSetup }: { d: Overview; project: Project; o
         <Fact label="Browsers online" value={d.browsers.online.length ? `${d.browsers.online.length} of ${d.browsers.paired}` : `0 of ${d.browsers.paired}`}
           sub={users.length ? users.map((u) => `u/${u}`).join(', ') : d.browsers.online.length ? 'Not logged in to Reddit yet' : 'Scans wait for one'} warn={!d.browsers.online.length} />
         <Fact label="Last scan" value={running ? 'Running' : ago(project.last_scan_at)}
-          sub={running ? `${d.scan!.posts_new} new posts so far` : d.scan?.error ? d.scan.error : `Every ${project.scan_every_hours}h, last ${project.lookback_days} days`}
+          sub={running ? `${d.scan!.posts_new} new posts so far` : !project.last_scan_at ? 'Click Scan now to start' : d.scan?.error ? d.scan.error : `Then every ${project.scan_every_hours}h, last ${project.lookback_days} days`}
           icon={running ? <Loader2 className="size-4 animate-spin text-slate-400" /> : undefined} warn={!!d.scan?.error && !running} />
         <Fact label="Being judged" value={String(working)} sub={working ? 'Reading threads and drafting' : 'Up to date'} />
         <Fact label="Mentions you" value={project.balance.posted ? `${Math.round((project.balance.mentions / project.balance.posted) * 100)}%` : '0%'}

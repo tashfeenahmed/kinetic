@@ -96,7 +96,11 @@ describe('Reddit section', () => {
     expect(proj.style).toMatch(/2 to 5 short sentences/);
     planned();
 
+    // Nothing reads Reddit until a person starts the first scan.
     await redditTick(env.ctx);
+    expect((await env.api('GET', '/api/reddit/overview')).body.data.scan).toBeNull();
+    expect((await a.ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body.task).toBeNull();
+    expect((await env.api('POST', `/api/reddit/projects/${proj.id}/scan`)).status).toBe(200);
     const scan = (await env.api('GET', '/api/reddit/overview')).body.data.scan;
     expect(scan).toMatchObject({ status: 'running', subreddits: ['automation', 'smallbusiness'] });
 
@@ -168,7 +172,7 @@ describe('Reddit section', () => {
     const one = (await env.api('POST', '/api/reddit/projects', { name: 'One', subreddits: ['automation'] })).body.data;
     const two = (await env.api('POST', '/api/reddit/projects', { name: 'Two', subreddits: ['automation'] })).body.data;
     planned();
-    await redditTick(env.ctx);
+    await env.api('POST', `/api/reddit/projects/${one.id}/scan`);
     await runTask(a.ext, 'reddit.scan_subreddit', [post('q1', 'Need an AI agent for support tickets', 'kim', 3), post('q2', 'Workflow for CRM sync?', 'jo', 2)], { redditUser: 'helper_one' });
     // Both projects triage both posts as worth reading (q2 is newest).
     for (let i = 0; i < 2; i++) answers.push(JSON.stringify({ items: [{ i: 0, score: 80, intent: 'asking_for_help', reason: 'r' }, { i: 1, score: 80, intent: 'asking_for_help', reason: 'r' }] }));
@@ -207,7 +211,7 @@ describe('Reddit section', () => {
     const a = await pairExtension(env);
     const p = (await env.api('POST', '/api/reddit/projects', { name: 'P', subreddits: ['memes'], daily_draft_cap: 20, per_subreddit_daily_cap: 20 })).body.data;
     planned();
-    await redditTick(env.ctx);
+    await env.api('POST', `/api/reddit/projects/${p.id}/scan`);
     await runTask(a.ext, 'reddit.scan_subreddit', Array.from({ length: 6 }, (_, i) => post(`m${i}`, `Automation meme ${i}`, `u${i}`, i + 1, 'memes')), { redditUser: 'acct' });
     // Seed six drafted items directly, then reject them all.
     env.ctx.db.run(`UPDATE reddit_opportunities SET status = 'new', draft = 'x', score = 70 WHERE project_id = ?`, [p.id]);
@@ -240,6 +244,8 @@ describe('Reddit section', () => {
     expect(proj.search_queries).toEqual(['automate invoices', 'looking for n8n developer']);
     expect(proj.subreddits.map((x: any) => [x.subreddit, x.source])).toEqual([['automation', 'suggested'], ['n8n', 'suggested'], ['smallbusiness', 'suggested']]);
     expect(aiBodies[0].messages[1].content).toContain('We build AI agents and n8n workflows');
+    expect((await env.api('GET', '/api/reddit/overview')).body.data.scan).toBeNull();
+    expect((await env.api('POST', `/api/reddit/projects/${p.id}/scan`)).status).toBe(200);
 
     // The scan reads the subreddits and runs both searches across Reddit.
     const kinds: string[] = [];
