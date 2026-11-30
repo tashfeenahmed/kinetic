@@ -404,7 +404,8 @@ describe('conditional sequences', () => {
     expect(fix.status, JSON.stringify(fix.body)).toBe(200);
     chk = (await env.api('GET', `/api/campaigns/${campaign.id}/launch-check`)).body.data;
     expect(chk.problems).toEqual([]);
-    expect(chk.warnings).toEqual([]);
+    // The test lead is unverified, which the launch check warns about; no branch warnings are left.
+    expect(chk.warnings.filter((w: string) => !/not verified/.test(w))).toEqual([]);
     const bad = await env.api('PUT', `/api/campaigns/${campaign.id}/sequence/steps/1/branching`, { rules: [{ when: [{ type: 'nope' }], then: { type: 'end' } }] });
     expect(bad.status).toBe(422);
   });

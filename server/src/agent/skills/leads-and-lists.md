@@ -29,6 +29,8 @@ Every lead records its `source` (e.g. `Table "Funded tech" · found by ai_read �
 - Verify emails (syntax/typo, DNS/MX, disposable, free SMTP when port 25 is open, then free recurring HTTPS verifiers QuickEmailVerification → Verifalia → Reoon → Hunter with automatic daily/monthly quota rotation, then MillionVerifier / ZeroBounce; invalid leads are marked `bounced` and removed from pending campaign slots):
   - One lead: `POST /api/leads/{id}/verify` `{ "skip_paid": false, "force": true }`
   - Selected leads or a list: `POST /api/leads/verify` `{ "lead_ids": [..], "lead_list_id": 3, "mode": "unverified" }` (`mode`: `unverified` or `all`)
+  - Any addresses (leads or not, up to 20): `POST /api/leads/verify-emails` `{ "emails": ["a@b.com"], "skip_paid": false, "force": false }`
+  - Stored status only, no external checks (up to 50): `POST /api/leads/verification-status` `{ "emails": ["a@b.com"] }`
   - Leads in a campaign: `POST /api/campaigns/{id}/leads/verify` `{ "lead_ids": [..], "mode": "unverified" }` (omit `lead_ids` to verify all pending/in-sequence leads in the campaign)
 - Unsubscribe (stops all emails): `PATCH /api/leads/{id}/unsubscribe`. Blacklist the address for the whole workspace:
   `POST /api/leads/{id}/blacklist` — do this when someone asks never to be contacted again.
