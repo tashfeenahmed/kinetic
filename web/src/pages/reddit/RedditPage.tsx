@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Check, ChevronDown, ChevronUp, Copy, ExternalLink, Loader2, MessagesSquare, MousePointerClick, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, X,
+  Check, CheckCircle2, ChevronDown, ChevronUp, Copy, ExternalLink, Loader2, MessagesSquare, MousePointerClick, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, X,
 } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
 import { Page, PageHeader } from '../../components/Layout.tsx';
@@ -80,6 +80,7 @@ export function RedditPage() {
     <Page>
       <PageHeader
         title="Reddit"
+        badge={<CompanionBadge d={d} />}
         subtitle="Find people asking for what you do. Reply by hand."
         actions={project && (
           <>
@@ -126,6 +127,22 @@ export function RedditPage() {
       <CompanionGuide open={guide} onClose={() => setGuide(false)} forReddit />
       {creating && <NewProject d={d} onClose={() => setCreating(false)} onCreated={(id) => { setProjectId(id); setTab('review'); }} />}
     </Page>
+  );
+}
+
+/** Next to the title: is a browser with the Companion connected, and as which Reddit account. */
+function CompanionBadge({ d }: { d: Overview }) {
+  if (!d.browsers.paired) return null;
+  const online = d.browsers.online;
+  if (!online.length) {
+    return <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-[13px] font-medium text-slate-500"><span className="size-2 rounded-full bg-slate-400" />Companion offline</span>;
+  }
+  const users = online.map((b) => b.reddit_user).filter(Boolean) as string[];
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[13px] font-medium text-emerald-700" title={online.map((b) => b.name).join(', ')}>
+      <CheckCircle2 className="size-4" />Companion connected
+      {users.length > 0 && <span className="font-normal text-emerald-700/80">as {users.map((u) => `u/${u}`).join(', ')}</span>}
+    </span>
   );
 }
 
