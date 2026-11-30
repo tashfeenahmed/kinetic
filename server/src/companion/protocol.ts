@@ -114,7 +114,11 @@ export interface RenderBody {
 export type ContentMessage =
   | { type: 'kinetic:run'; task: TaskPayload }
   | { type: 'kinetic:ping' }
-  | { type: 'kinetic:abort'; taskId: number };
+  | { type: 'kinetic:abort'; taskId: number }
+  /** Is the captcha/security check on this site still in the way? */
+  | { type: 'kinetic:check'; url?: string }
+  /** Tell the person on the page what Kinetic needs from them. */
+  | { type: 'kinetic:attention'; message: string };
 
 export type WorkerMessage =
   | { type: 'kinetic:results'; taskId: number; batch: ResultsBatch }

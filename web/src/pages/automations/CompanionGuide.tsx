@@ -25,6 +25,7 @@ const SHOTS = {
   unpacked: { src: '/companion-setup/step-unpacked.jpg', boxes: [{ x: 1.64, y: 9.38, w: 12.73, h: 7.5 }] },
   loaded: { src: '/companion-setup/step-loaded.jpg', boxes: [{ x: 42.91, y: 21.72, w: 37.45, h: 26.88 }] },
   popup: { src: '/companion-setup/step-popup.jpg', boxes: [{ x: 6.05, y: 29.2, w: 36.23, h: 14 }] },
+  profile: { src: '/companion-setup/step-profile.jpg', boxes: [{ x: 50, y: 43.44, w: 16.18, h: 30.31 }] },
   pair: { src: '/companion-setup/step-pair.jpg', boxes: [{ x: 27.27, y: 23.61, w: 45.45, h: 6.56 }, { x: 27.27, y: 33.51, w: 45.45, h: 6.56 }] },
 };
 
@@ -34,7 +35,7 @@ interface Step { title: string; body: ReactNode; shot?: ReactNode }
  * Step-by-step install of the Kinetic Companion with screenshots; the place to click is boxed in red.
  * `forReddit` adds the Reddit login step (one Chrome profile per Reddit account).
  */
-export function CompanionGuide({ open, onClose, forReddit }: { open: boolean; onClose: () => void; forReddit?: boolean }) {
+export function CompanionGuide({ open, onClose, forReddit, newProfile }: { open: boolean; onClose: () => void; forReddit?: boolean; newProfile?: boolean }) {
   const { toast } = useUi();
   const [i, setI] = useState(0);
   const status = useQuery({
@@ -57,6 +58,14 @@ export function CompanionGuide({ open, onClose, forReddit }: { open: boolean; on
   const s = status.data;
   const url = code?.kinetic_url ?? s?.kinetic_url ?? window.location.origin;
   const steps: Step[] = [
+    ...(newProfile ? [{
+      title: 'Make a Chrome profile for this account',
+      body: <>
+        <p>Each Reddit account lives in its own Chrome profile, the same way each sender email is its own mailbox. Open <CopyText value="chrome://profile-picker" /> in Chrome, click <b>Add</b>, and name the profile after the account (for example "Reddit: maria_builds").</p>
+        <p className="mt-2 text-slate-500">Do the next steps in the new profile's window.</p>
+      </>,
+      shot: <Shot {...SHOTS.profile} alt="Chrome profiles, Add button" />,
+    }] : []),
     {
       title: 'Download the extension',
       body: <>
@@ -120,7 +129,7 @@ export function CompanionGuide({ open, onClose, forReddit }: { open: boolean; on
   const step = steps[i]!;
   const last = i === steps.length - 1;
   return (
-    <Modal open={open} onClose={onClose} size="xl" title="Set up the Kinetic Companion" description={`Step ${i + 1} of ${steps.length}`}
+    <Modal open={open} onClose={onClose} size="xl" title={newProfile ? 'Add a Reddit account' : 'Set up the Kinetic Companion'} description={`Step ${i + 1} of ${steps.length}`}
       footer={<>
         {i > 0 && <Button icon={<ArrowLeft className="size-4" />} onClick={() => setI(i - 1)}>Back</Button>}
         {last ? <Button variant="primary" onClick={onClose}>Done</Button> : <Button variant="primary" onClick={() => setI(i + 1)}>Next <ArrowRight className="size-4" /></Button>}

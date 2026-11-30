@@ -5,7 +5,7 @@ import type { Ctx } from '../context.ts';
 import type { Row } from '../db/db.ts';
 import { auth, bool, canWrite, defineRoutes, HttpError, idParam, notFound, pageQuery, paginate, parse } from '../http.ts';
 import { aiReady } from '../agent/llm.ts';
-import { cancelScan, onlineDevices, queueFill, startScan } from './scan.ts';
+import { cancelScan, checkAccounts, onlineDevices, queueFill, startScan } from './scan.ts';
 import { discover, draftOne, maybeMute, pickAccount } from './pipeline.ts';
 import { cleanSubreddit, DEFAULT_KEYWORDS, DEFAULT_OFFERS, DEFAULT_STYLE, loadProject, projectJson, REJECT_REASONS, threadOf } from './store.ts';
 
@@ -65,11 +65,24 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     const projects = db.all('SELECT * FROM reddit_projects WHERE workspace_id = ? ORDER BY id', [a.workspaceId]).map((p) => projectJson(ctx, p));
     const accounts = db.all('SELECT * FROM reddit_accounts WHERE workspace_id = ? ORDER BY username', [a.workspaceId]).map(accountJson);
     const online = onlineDevices(ctx, a.workspaceId, now()).map((d) => ({ id: d.id, name: d.name, reddit_user: (() => { try { return JSON.parse(d.identities || '{}').reddit ?? null; } catch { return null; } })() }));
+    const J = (v: unknown, dflt: any) => { try { return v ? JSON.parse(String(v)) : dflt; } catch { return dflt; } };
+    // Every paired browser (= Chrome profile): who it is logged in to Reddit as, and whether it needs the person.
+    const devices = db.all('SELECT * FROM companion_devices WHERE workspace_id = ? ORDER BY id', [a.workspaceId]).map((d) => {
+      const ids = J(d.identities, {});
+      const att = J(d.attention, null);
+      const pause = J(d.site_pauses, {}).reddit;
+      return {
+        id: d.id as number, name: d.name as string, online: !!d.last_seen_at && now().getTime() - Date.parse(d.last_seen_at) < 3 * 60_000, last_seen_at: d.last_seen_at ?? null,
+        reddit_user: ids.reddit ?? null, checked: !!ids.reddit_checked_at,
+        needs_you: att && (att.site === 'reddit') ? { message: att.message as string, since: att.since as string } : null,
+        reddit_paused_until: pause && Date.parse(pause) > now().getTime() ? pause : null,
+      };
+    });
     const scan = db.get(`SELECT * FROM reddit_scans WHERE workspace_id = ? ORDER BY id DESC LIMIT 1`, [a.workspaceId]);
     const paired = db.get<{ n: number }>('SELECT COUNT(*) n FROM companion_devices WHERE workspace_id = ?', [a.workspaceId])!.n;
     return {
       data: {
-        projects, accounts, browsers: { paired, online },
+        projects, accounts, browsers: { paired, online }, devices,
         scan: scan ? { id: scan.id, status: scan.status, subreddits: JSON.parse(scan.subreddits || '[]'), posts_seen: scan.posts_seen, posts_new: scan.posts_new, error: scan.error, started_at: scan.started_at, finished_at: scan.finished_at } : null,
         ai_ready: !!ctx.gtm && aiReady(ctx.gtm.settings), reject_reasons: REJECT_REASONS, defaults: { offers: DEFAULT_OFFERS, style: DEFAULT_STYLE, keywords: DEFAULT_KEYWORDS },
       },
@@ -317,6 +330,11 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
   });
 
   // ---- accounts ----
+  r.post('/api/reddit/accounts/check', 'Ask every online paired browser which Reddit account it is logged in to (runs in its background tab)', (req) => {
+    const a = canWrite(req);
+    return { data: { checking: checkAccounts(ctx, a.workspaceId, now(), true) } };
+  });
+
   r.get('/api/reddit/accounts', 'Reddit accounts seen in paired browsers (one Chrome profile per account)', (req) => {
     const a = auth(req);
     return { data: db.all('SELECT * FROM reddit_accounts WHERE workspace_id = ? ORDER BY username', [a.workspaceId]).map(accountJson) };

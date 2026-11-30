@@ -58,3 +58,30 @@ export async function humanType(el: HTMLElement, text: string): Promise<void> {
 }
 
 export const pageHtml = () => document.documentElement.outerHTML;
+
+/** A notice at the top of the page from Kinetic (with an optional Copy button). */
+export function showBanner(text: string, tone: 'info' | 'warn', copyText?: string) {
+  document.getElementById('kinetic-banner')?.remove();
+  const box = document.createElement('div');
+  box.id = 'kinetic-banner';
+  box.setAttribute('style', `position:fixed;z-index:2147483647;left:50%;top:16px;transform:translateX(-50%);max-width:560px;width:calc(100% - 32px);padding:12px 14px;border-radius:12px;font:14px/1.45 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.18);background:${tone === 'warn' ? '#fff7ed' : '#eff6ff'};color:#0f172a`);
+  const msg = document.createElement('div');
+  msg.textContent = text;
+  box.append(msg);
+  const row = document.createElement('div');
+  row.setAttribute('style', 'display:flex;gap:8px;margin-top:8px');
+  if (copyText) {
+    const copy = document.createElement('button');
+    copy.textContent = 'Copy reply';
+    copy.setAttribute('style', 'border:0;border-radius:8px;padding:6px 12px;background:#0f172a;color:#fff;cursor:pointer;font:inherit');
+    copy.onclick = () => { void navigator.clipboard.writeText(copyText).then(() => { copy.textContent = 'Copied'; }); };
+    row.append(copy);
+  }
+  const close = document.createElement('button');
+  close.textContent = 'Close';
+  close.setAttribute('style', 'border:0;border-radius:8px;padding:6px 12px;background:#e2e8f0;color:#0f172a;cursor:pointer;font:inherit');
+  close.onclick = () => box.remove();
+  row.append(close);
+  box.append(row);
+  document.body.append(box);
+}

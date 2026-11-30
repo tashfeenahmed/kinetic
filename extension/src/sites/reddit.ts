@@ -6,7 +6,7 @@
  */
 import type { Rec } from '../../../server/src/companion/protocol.ts';
 import { isChallengePage, parseListingHtml, parseSearchHtml, parseThreadHtml, type RedditPost } from '../../../server/src/companion/parsers/redditHtml.ts';
-import { humanClick, waitFor } from '../lib/dom.ts';
+import { humanClick, showBanner, waitFor } from '../lib/dom.ts';
 import { humanDelay, sleep } from '../lib/pacing.ts';
 import { registerSite, type Handler, type TaskCtx } from '../lib/runner.ts';
 import { SafetyError } from '../lib/safety.ts';
@@ -25,8 +25,9 @@ async function whoAmI(): Promise<string | null> {
 }
 
 /** A Reddit page as HTML, from this logged-in tab. Captchas and rate limits stop the task safely. */
-async function page(url: string): Promise<{ status: number; html: string }> {
-  const res = await fetch(url.startsWith('http') ? url : BASE + url, { credentials: 'include', headers: { accept: 'text/html' } });
+async function page(path: string): Promise<{ status: number; html: string }> {
+  const url = path.startsWith('http') ? path : BASE + path;
+  const res = await fetch(url, { credentials: 'include', headers: { accept: 'text/html' } });
   if (res.status === 429) throw new SafetyError('rate_limited', 'Reddit asked this browser to slow down (HTTP 429).', url);
   const html = await res.text();
   if (isChallengePage(html)) throw new SafetyError('challenge', 'Reddit asked this browser to prove it is human. Open reddit.com in this browser, solve it, then resume.', url);
@@ -94,6 +95,11 @@ const handlers: Record<string, Handler> = {
     await ctx.complete({ status: 'done', result: { redditUser: await whoAmI() } });
   },
 
+  /** Which Reddit account this browser is logged in to (Accounts in Kinetic). */
+  'reddit.whoami': async (ctx) => {
+    await ctx.complete({ status: 'done', result: { redditUser: await whoAmI() } });
+  },
+
   /** Open & fill: types the approved reply into the right box. The person checks it and clicks Comment. */
   'reddit.fill_reply': fillReply,
 
@@ -132,31 +138,7 @@ function deepQuery<T extends Element>(selector: string, root: ParentNode = docum
   return null;
 }
 
-function banner(text: string, tone: 'info' | 'warn', copyText?: string) {
-  document.getElementById('kinetic-banner')?.remove();
-  const box = document.createElement('div');
-  box.id = 'kinetic-banner';
-  box.setAttribute('style', `position:fixed;z-index:2147483647;left:50%;top:16px;transform:translateX(-50%);max-width:560px;width:calc(100% - 32px);padding:12px 14px;border-radius:12px;font:14px/1.45 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.18);background:${tone === 'warn' ? '#fff7ed' : '#eff6ff'};color:#0f172a`);
-  const msg = document.createElement('div');
-  msg.textContent = text;
-  box.append(msg);
-  const row = document.createElement('div');
-  row.setAttribute('style', 'display:flex;gap:8px;margin-top:8px');
-  if (copyText) {
-    const copy = document.createElement('button');
-    copy.textContent = 'Copy reply';
-    copy.setAttribute('style', 'border:0;border-radius:8px;padding:6px 12px;background:#0f172a;color:#fff;cursor:pointer;font:inherit');
-    copy.onclick = () => { void navigator.clipboard.writeText(copyText).then(() => { copy.textContent = 'Copied'; }); };
-    row.append(copy);
-  }
-  const close = document.createElement('button');
-  close.textContent = 'Close';
-  close.setAttribute('style', 'border:0;border-radius:8px;padding:6px 12px;background:#e2e8f0;color:#0f172a;cursor:pointer;font:inherit');
-  close.onclick = () => box.remove();
-  row.append(close);
-  box.append(row);
-  document.body.append(box);
-}
+const banner = showBanner;
 
 /** The editable reply box that is open on the page (Reddit's composer is a contenteditable editor). */
 const editor = (root: ParentNode = document) =>
@@ -225,4 +207,13 @@ async function fillReply(ctx: TaskCtx) {
   await ctx.complete({ status: 'done', result: { redditUser: me, filled } });
 }
 
-registerSite('reddit', handlers);
+/** Reddit's check shows on the pages we read, not necessarily on the tab itself: fetch one and look. */
+async function stillBlocked(url?: string): Promise<boolean> {
+  try {
+    const res = await fetch(url && url.startsWith(BASE) ? url : `${BASE}/`, { credentials: 'include', headers: { accept: 'text/html' } });
+    if (res.status === 429 || res.status === 403) return true;
+    return isChallengePage(await res.text()) || /prove your humanity/i.test(document.title);
+  } catch { return true; }
+}
+
+registerSite('reddit', handlers, { stillBlocked });

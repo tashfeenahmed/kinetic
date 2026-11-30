@@ -67,7 +67,7 @@ export function companionRoutes(app: FastifyInstance, ctx: Ctx) {
     return {
       id: d.id, name: d.name, version: d.version, online: !!d.last_seen_at && now().getTime() - Date.parse(d.last_seen_at) < ONLINE_MS,
       paused: !!d.paused, accounts: J(d.accounts), site_pauses: Object.fromEntries(Object.entries(J(d.site_pauses) as Record<string, string>).filter(([, v]) => Date.parse(v) > now().getTime())),
-      last_error: d.last_error, last_seen_at: d.last_seen_at, user_agent: d.user_agent,
+      last_error: d.last_error, last_seen_at: d.last_seen_at, user_agent: d.user_agent, attention: d.attention ? J(d.attention, null) : null, identities: J(d.identities),
       current_task: task ? { id: task.id, kind: task.kind, job_name: task.job_name ?? task.campaign_name ?? null } : null, created_at: d.created_at,
     };
   };
@@ -157,6 +157,20 @@ export function companionRoutes(app: FastifyInstance, ctx: Ctx) {
     };
   }, { body: heartbeatBody });
 
+  const solvedBody = z.object({ site: z.enum(EXTENSION_SITES as [Site, ...Site[]]) });
+  cr.post('/api/companion/solved', 'Extension: the person solved the captcha/security check on a site; lift its pause', (req) => {
+    const d = deviceFor(req);
+    const b = parse(solvedBody, req.body);
+    const pauses = { ...d.site_pauses };
+    delete pauses[b.site];
+    const att = db.get<{ attention: string | null }>('SELECT attention FROM companion_devices WHERE id = ?', [d.id])?.attention;
+    const keepAttention = att && J(att, null)?.site !== b.site;
+    db.update('companion_devices', d.id, { site_pauses: JSON.stringify(pauses), attention: keepAttention ? att : null, last_error: null });
+    // Tasks held back by the pause can run again now.
+    db.run(`UPDATE companion_tasks SET not_before = NULL WHERE workspace_id = ? AND site = ? AND status = 'pending' AND error LIKE 'Paused:%'`, [d.workspace_id, b.site]);
+    return { ok: true };
+  }, { body: solvedBody });
+
   const pollBody = z.object({ sites: z.array(z.enum(EXTENSION_SITES as [Site, ...Site[]])).optional() });
   cr.post('/api/companion/poll', 'Extension: get the next task (respects limits, working hours and pacing)', (req) => {
     const d = deviceFor(req);
@@ -236,6 +250,7 @@ export function companionRoutes(app: FastifyInstance, ctx: Ctx) {
       const { [b.clear_site_pause]: _gone, ...rest } = dev.site_pauses;
       data.site_pauses = JSON.stringify(rest);
       data.last_error = null;
+      data.attention = null;
       db.run(`UPDATE companion_tasks SET not_before = NULL WHERE workspace_id = ? AND site = ? AND status = 'pending' AND not_before > ?`, [a.workspaceId, b.clear_site_pause, now().toISOString()]);
     }
     db.update('companion_devices', id, data);

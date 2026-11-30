@@ -140,3 +140,5 @@ ALTER TABLE companion_tasks ADD COLUMN reddit_opportunity_id INTEGER REFERENCES 
 ALTER TABLE companion_tasks ADD COLUMN pinned_device_id INTEGER REFERENCES companion_devices(id) ON DELETE CASCADE;
 -- Who the browser is logged in as, per site: {"reddit":"username"}.
 ALTER TABLE companion_devices ADD COLUMN identities TEXT NOT NULL DEFAULT '{}';
+-- A site asked the person at this browser to do something (captcha, security check): {"site","message","url","since"}.
+ALTER TABLE companion_devices ADD COLUMN attention TEXT;

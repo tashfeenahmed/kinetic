@@ -45,7 +45,8 @@ Rules Kinetic enforces: one of your accounts per thread (across all projects), t
 the same question asked twice is shown once, daily caps per project, subreddit and account.
 
 ## Accounts
+Accounts are shared by all projects. If a browser hits a Reddit captcha, the extension asks the person to solve it (the overview shows `needs_you` on that device) and carries on by itself afterwards.
 One Reddit account = one Chrome profile with the Companion paired and logged in to Reddit; Kinetic learns the username on the first scan.
-`GET /api/reddit/accounts`, `PATCH /api/reddit/accounts/{id}` `{ "daily_cap": 5, "active": true, "notes": "…" }`, `DELETE /api/reddit/accounts/{id}`.
+`POST /api/reddit/accounts/check` asks every online browser which account it is logged in to. `GET /api/reddit/accounts`, `PATCH /api/reddit/accounts/{id}` `{ "daily_cap": 5, "active": true, "notes": "…" }`, `DELETE /api/reddit/accounts/{id}`.
 
 Before accepting or filling on the user's behalf, show them the draft (ask_user). Never suggest posting from several accounts in one thread.

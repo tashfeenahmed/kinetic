@@ -6,7 +6,7 @@
 import type { Ctx } from '../context.ts';
 import type { Row } from '../db/db.ts';
 import { aiReady } from '../agent/llm.ts';
-import { scheduleScans, queueThreadRead } from './scan.ts';
+import { checkAccounts, scheduleScans, queueThreadRead } from './scan.ts';
 import { closing, draftReply, opening, planDiscovery, sameClosing, sameOpening, triagePosts, type ProjectBrief } from './ai.ts';
 import { ourUsernames, threadOf, REJECT_REASONS } from './store.ts';
 
@@ -31,6 +31,8 @@ export async function redditTick(ctx: Ctx): Promise<void> {
     if (ai) for (const p of projects) await discover(ctx, p, now).catch((e) => ctx.log.warn({ project: p.id, err: e?.message }, 'reddit discovery failed'));
     for (const p of projects) { addFoundSubreddits(ctx, p, now); retireQuietSubreddits(ctx, p); }
     scheduleScans(ctx, now);
+    // Workspaces using the Reddit section learn which account each browser is logged in to.
+    for (const w of ctx.db.all('SELECT DISTINCT workspace_id FROM reddit_projects')) checkAccounts(ctx, w.workspace_id, now);
     if (!ai) {
       // Without a model, posts wait in triage; the page says what to set up.
       for (const p of projects) prefilter(ctx, p, now);

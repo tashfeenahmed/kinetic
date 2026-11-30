@@ -59,6 +59,7 @@ async function tick() {
   try {
     const s = await getLocal();
     if (!s.pairing?.token) { await refreshBadge(); return; }
+    if (s.attention) await checkSolved(s.attention);
     const hb = await heartbeat();
     if (!hb || hb.error) return;
     if (s.paused || hb.pausedAll || hb.devicePaused) return;
@@ -234,6 +235,11 @@ async function handle(msg: WorkerMessage | UiMessage, sender: chrome.runtime.Mes
       return r;
     }
     case 'kinetic:safety': {
+      if (msg.body.kind === 'challenge') {
+        const cur0 = await getCurrent();
+        const site0 = (cur0?.id === msg.taskId ? cur0.site : siteOf(sender.tab?.url)) ?? 'linkedin';
+        if (sender.tab?.id != null) await askForHelp(site0, sender.tab.id, msg.body.url ?? sender.tab.url ?? '', msg.body.message);
+      }
       const cur = await getCurrent();
       const site = (cur?.id === msg.taskId ? cur.site : siteOf(sender.tab?.url)) ?? 'linkedin';
       let until = new Date(Date.now() + 6 * 3_600_000).toISOString();
@@ -248,7 +254,7 @@ async function handle(msg: WorkerMessage | UiMessage, sender: chrome.runtime.Mes
         ...(msg.body.kind === 'logged_out' ? { accounts: { ...(s.accounts ?? {}), [site]: false } } : {}),
       });
       if (cur?.id === msg.taskId) await setCurrent(null);
-      await chrome.notifications.create(`kinetic-safety-${Date.now()}`, {
+      if (msg.body.kind !== 'challenge') await chrome.notifications.create(`kinetic-safety-${Date.now()}`, {
         type: 'basic', iconUrl: 'icons/128.png', priority: 2,
         title: `Kinetic paused ${site}`,
         message: `${msg.body.message ?? msg.body.kind} Automations on ${site} are paused until ${new Date(until).toLocaleString()}.`,
@@ -302,4 +308,52 @@ async function refreshBadge() {
   await chrome.action.setBadgeText({ text });
   await chrome.action.setBadgeBackgroundColor({ color });
   await chrome.action.setTitle({ title });
+}
+
+// ---- captcha / security check: ask the person, then carry on by itself ----------------
+
+const SITE_NAMES: Record<string, string> = { linkedin: 'LinkedIn', instagram: 'Instagram', x: 'X', facebook: 'Facebook', whatsapp: 'WhatsApp', reddit: 'Reddit' };
+const helpId = (site: string) => `kinetic-attention-${site}`;
+
+/** Shows the blocked page in the Companion's tab and asks the person to solve the check there. */
+async function askForHelp(site: Site, tabId: number, url: string, message?: string) {
+  const name = SITE_NAMES[site] ?? site;
+  await setLocal({ attention: { site, tabId, url, since: Date.now(), message } });
+  // Reddit answers our reads with the check, so open that page for the person to solve it on.
+  if (url && /^https:\/\//.test(url)) { await chrome.tabs.update(tabId, { url }).catch(() => {}); await waitForLoad(tabId).catch(() => {}); }
+  await ensureContentScript(tabId, site).catch(() => {});
+  await chrome.tabs.sendMessage(tabId, { type: 'kinetic:attention', message: `${name} wants to check this browser is used by a person. Please solve the check on this page. Kinetic carries on by itself once it is done.` }).catch(() => {});
+  await chrome.notifications.create(helpId(site), {
+    type: 'basic', iconUrl: 'icons/128.png', priority: 2, requireInteraction: true,
+    title: `${name} needs you for a moment`,
+    message: `${name} is asking for a quick human check. Click here to open the tab, solve it, and Kinetic will carry on.`,
+  }).catch(() => '');
+}
+
+chrome.notifications.onClicked.addListener(async (id) => {
+  if (!id.startsWith('kinetic-attention-')) return;
+  const s = await getLocal();
+  if (!s.attention) return;
+  const tab = await chrome.tabs.get(s.attention.tabId).catch(() => null);
+  if (!tab?.id) return;
+  await chrome.tabs.update(tab.id, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+});
+
+/** While a check is open, look every tick whether it is solved; then lift the pause here and in Kinetic. */
+async function checkSolved(att: NonNullable<Awaited<ReturnType<typeof getLocal>>['attention']>) {
+  const tab = await chrome.tabs.get(att.tabId).catch(() => null);
+  let blocked = true;
+  if (tab?.id) {
+    await ensureContentScript(tab.id, att.site).catch(() => {});
+    const r = await chrome.tabs.sendMessage<{ blocked?: boolean }>(tab.id, { type: 'kinetic:check', url: att.url }).catch(() => null);
+    blocked = r?.blocked !== false;
+  }
+  if (blocked) return;
+  await kinetic('/api/companion/solved', { site: att.site }).catch(() => {});
+  const s = await getLocal();
+  const { [att.site]: _gone, ...rest } = s.sitePauses ?? {};
+  await setLocal({ attention: undefined, sitePauses: rest });
+  await chrome.notifications.clear(helpId(att.site)).catch(() => false);
+  await chrome.notifications.create(`kinetic-solved-${Date.now()}`, { type: 'basic', iconUrl: 'icons/128.png', title: 'Thanks, Kinetic is back on it', message: `${SITE_NAMES[att.site] ?? att.site} is working again. You can leave the tab in the background.` }).catch(() => '');
 }

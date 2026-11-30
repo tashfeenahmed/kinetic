@@ -60,7 +60,9 @@ declare namespace chrome {
   }
 
   namespace notifications {
-    function create(id: string, o: { type: 'basic'; iconUrl: string; title: string; message: string; priority?: number }): Promise<string>;
+    function create(id: string, o: { type: 'basic'; iconUrl: string; title: string; message: string; priority?: number; requireInteraction?: boolean }): Promise<string>;
+    function clear(id: string): Promise<boolean>;
+    const onClicked: { addListener(cb: (id: string) => void): void };
   }
 
   namespace action {

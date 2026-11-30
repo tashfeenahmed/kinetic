@@ -80,8 +80,17 @@ describe('Reddit section', () => {
   const planned = () => env.ctx.db.run(`UPDATE reddit_projects SET discovered_at = ?`, [env.ctx.now().toISOString()]);
 
   /** Polls as the browser, expects a task of `kind`, posts `records`, completes it. */
+  /** Polls as the browser, answering "who are you logged in as" checks along the way. */
+  async function pollTask(ext: any, user: string | null = 'kinetic_helper') {
+    for (;;) {
+      const poll = (await ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body;
+      if (poll.task?.kind !== 'reddit.whoami') return poll;
+      await ext('POST', `/api/companion/tasks/${poll.task.id}/complete`, { status: 'done', result: { redditUser: user } });
+    }
+  }
+
   async function runTask(ext: any, kind: string, records: any[], result: Record<string, unknown> = {}) {
-    const poll = (await ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body;
+    const poll = await pollTask(ext, (result.redditUser as string | undefined) ?? null);
     expect(poll.task?.kind, JSON.stringify(poll)).toBe(kind);
     if (records.length) expect((await ext('POST', `/api/companion/tasks/${poll.task.id}/results`, { records })).status).toBe(200);
     expect((await ext('POST', `/api/companion/tasks/${poll.task.id}/complete`, { status: 'done', result })).status).toBe(200);
@@ -99,7 +108,14 @@ describe('Reddit section', () => {
     // Nothing reads Reddit until a person starts the first scan.
     await redditTick(env.ctx);
     expect((await env.api('GET', '/api/reddit/overview')).body.data.scan).toBeNull();
-    expect((await a.ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body.task).toBeNull();
+    // Only a light "which account is this browser logged in to" check runs, in each browser.
+    const who = (await a.ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body.task;
+    expect(who).toMatchObject({ kind: 'reddit.whoami', site: 'reddit' });
+    await a.ext('POST', `/api/companion/tasks/${who.id}/complete`, { status: 'done', result: { redditUser: 'kinetic_helper' } });
+    expect((await pollTask(b.ext, null)).task).toBeNull();
+    const before = (await env.api('GET', '/api/reddit/overview')).body.data;
+    expect(before.accounts.map((x: any) => x.username)).toEqual(['kinetic_helper']);
+    expect(before.devices.map((x: any) => [x.name, x.reddit_user, x.checked])).toEqual([['Chrome: helper account', 'kinetic_helper', true], ['Chrome: other', null, true]]);
     expect((await env.api('POST', `/api/reddit/projects/${proj.id}/scan`)).status).toBe(200);
     const scan = (await env.api('GET', '/api/reddit/overview')).body.data.scan;
     expect(scan).toMatchObject({ status: 'running', subreddits: ['automation', 'smallbusiness'] });
@@ -149,8 +165,8 @@ describe('Reddit section', () => {
     const fill = await env.api('POST', `/api/reddit/opportunities/${queue[0].id}/fill`);
     expect(fill.status, JSON.stringify(fill.body)).toBe(200);
     expect(fill.body.data).toMatchObject({ status: 'accepted', browser: 'Chrome: helper account' });
-    expect((await b.ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body.task).toBeNull();
-    const ft = (await a.ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body.task;
+    expect((await pollTask(b.ext, null)).task).toBeNull();
+    const ft = (await pollTask(a.ext)).task;
     expect(ft).toMatchObject({ kind: 'reddit.fill_reply', target: { url: 'https://www.reddit.com/r/automation/comments/p1/slug/' }, params: { replyTo: 'post', username: 'kinetic_helper' } });
     expect(ft.params.text).toBe('Parse the quote emails first, then the pricing step is easy.');
     await a.ext('POST', `/api/companion/tasks/${ft.id}/complete`, { status: 'done', result: { redditUser: 'kinetic_helper', filled: true, postedUrl: 'https://www.reddit.com/r/automation/comments/p1/comment/mine/' } });
@@ -182,7 +198,7 @@ describe('Reddit section', () => {
     expect(reads).toHaveLength(2);
     const thread = (author: string) => ({ type: 'thread', post: { title: 't', body: 'b', author: 'x', locked: false, comments: 1 }, comments: [{ commentId: 't1_z', parentId: null, author, depth: 0, permalink: '', postedAt: null, score: 1, body: 'hi' }] });
     for (let i = 0; i < 2; i++) {
-      const poll = (await a.ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body.task;
+      const poll = (await pollTask(a.ext)).task;
       const isQ2 = String(poll.target.url).includes('/q2/');
       await a.ext('POST', `/api/companion/tasks/${poll.id}/results`, { records: [thread(isQ2 ? 'Helper_One' : 'someone')] });
       await a.ext('POST', `/api/companion/tasks/${poll.id}/complete`, { status: 'done' });
@@ -250,7 +266,7 @@ describe('Reddit section', () => {
     // The scan reads the subreddits and runs both searches across Reddit.
     const kinds: string[] = [];
     for (let i = 0; i < 5; i++) {
-      const task = (await a.ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body.task;
+      const task = (await pollTask(a.ext)).task;
       kinds.push(task.kind);
       const records = task.kind === 'reddit.search_posts' && task.params.query === 'automate invoices'
         ? [post('s1', 'Need to automate invoices from email', 'ana', 3, 'Bookkeeping'), post('s2', 'Any way to automate invoices into Xero?', 'ben', 5, 'Bookkeeping')] : [];
@@ -276,5 +292,25 @@ describe('Reddit section', () => {
     expect(aiBodies.at(-1).messages[1].content).toContain('The team removed these, never suggest them: smallbusiness');
     expect(re.body.data.subreddits.map((x: any) => x.subreddit)).toContain('Accounting');
     expect(re.body.data.subreddits.map((x: any) => x.subreddit)).not.toContain('smallbusiness');
+  });
+
+  it('asks the person when Reddit shows a captcha, and carries on once it is solved', async () => {
+    const a = await pairExtension(env, 'Chrome: maria');
+    const p = (await env.api('POST', '/api/reddit/projects', { name: 'P', subreddits: ['automation'] })).body.data;
+    planned();
+    await env.api('POST', `/api/reddit/projects/${p.id}/scan`);
+    const task = (await pollTask(a.ext, 'maria')).task;
+    expect(task.kind).toBe('reddit.scan_subreddit');
+    const stop = await a.ext('POST', `/api/companion/tasks/${task.id}/error`, { kind: 'challenge', message: 'Reddit asked this browser to prove it is human.', url: 'https://www.reddit.com/r/automation/new/' });
+    expect(stop.status).toBe(200);
+    let dev = (await env.api('GET', '/api/reddit/overview')).body.data.devices[0];
+    expect(dev.needs_you).toMatchObject({ message: 'Reddit asked this browser to prove it is human.' });
+    expect(dev.reddit_paused_until).toBeTruthy();
+    expect((await pollTask(a.ext)).task).toBeNull();
+    // The extension saw the check solved: the pause lifts here and the held-back read runs.
+    expect((await a.ext('POST', '/api/companion/solved', { site: 'reddit' })).status).toBe(200);
+    dev = (await env.api('GET', '/api/reddit/overview')).body.data.devices[0];
+    expect(dev).toMatchObject({ needs_you: null, reddit_paused_until: null });
+    expect((await pollTask(a.ext)).task).toMatchObject({ id: task.id, kind: 'reddit.scan_subreddit' });
   });
 });

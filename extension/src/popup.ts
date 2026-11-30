@@ -37,7 +37,8 @@ async function render() {
   const notices: string[] = [];
   if (hb?.error) notices.push(hb.error);
   if (hb?.pausedAll) notices.push('All automations are paused in Kinetic.');
-  if (sitePauses.length) notices.push(`Safety stop on ${sitePauses.join(', ')}.`);
+  if (s.attention) notices.push(`${s.attention.site} needs you: solve the check in its tab and Kinetic carries on. Click the notification to open it.`);
+  else if (sitePauses.length) notices.push(`Safety stop on ${sitePauses.join(', ')}.`);
   if (s.lastTask?.error && s.lastTask.status !== 'done') notices.push(s.lastTask.error);
   $('notice').textContent = notices.join(' ');
 

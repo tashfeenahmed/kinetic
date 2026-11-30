@@ -100,6 +100,26 @@ export function queueThreadRead(ctx: Ctx, post: Row, now: Date): number | null {
   return insertTask(ctx, post.workspace_id, 'reddit.read_thread', now, { target: { url: threadUrl(post.permalink) }, params: { postRowId: post.id }, priority: 1 });
 }
 
+/**
+ * Asks each online browser which Reddit account it is logged in to (a light check in its background tab),
+ * so a new Chrome profile shows up under Accounts right after it is paired.
+ */
+export function checkAccounts(ctx: Ctx, workspaceId: number, now: Date, force = false): number {
+  let n = 0;
+  for (const d of onlineDevices(ctx, workspaceId, now)) {
+    let ids: Record<string, unknown> = {};
+    try { ids = JSON.parse(d.identities || '{}'); } catch { /* none */ }
+    const pauses = (() => { try { return JSON.parse(d.site_pauses || '{}'); } catch { return {}; } })();
+    if (pauses.reddit && Date.parse(pauses.reddit) > now.getTime()) continue;
+    const fresh = typeof ids.reddit_checked_at === 'string' && now.getTime() - Date.parse(ids.reddit_checked_at) < (ids.reddit ? 24 : 1) * 3_600_000;
+    if (fresh && !force) continue;
+    if (ctx.db.get(`SELECT id FROM companion_tasks WHERE kind = 'reddit.whoami' AND pinned_device_id = ? AND status IN ('pending','leased')`, [d.id])) continue;
+    insertTask(ctx, workspaceId, 'reddit.whoami', now, { pinnedDeviceId: d.id, priority: 5 });
+    n++;
+  }
+  return n;
+}
+
 /** Queues "Open & fill" in the browser where the reply's account is logged in. */
 export function queueFill(ctx: Ctx, opp: Row, account: Row, url: string, now: Date): number {
   return insertTask(ctx, opp.workspace_id, 'reddit.fill_reply', now, {
@@ -181,6 +201,7 @@ export function noteIdentity(ctx: Ctx, workspaceId: number, deviceId: number, us
   if (!dev) return;
   const ids = (() => { try { return JSON.parse(dev.identities || '{}'); } catch { return {}; } })();
   ids.reddit = username || null;
+  ids.reddit_checked_at = now.toISOString();
   ctx.db.update('companion_devices', deviceId, { identities: JSON.stringify(ids) });
   if (!username) return;
   const acc = ctx.db.get('SELECT * FROM reddit_accounts WHERE workspace_id = ? AND username = ?', [workspaceId, username]);
@@ -192,6 +213,12 @@ export function noteIdentity(ctx: Ctx, workspaceId: number, deviceId: number, us
 export function onRedditTaskComplete(ctx: Ctx, t: TaskRow, deviceId: number, status: string, result: Rec | null, error: string | null, now: Date) {
   const iso = now.toISOString();
   if (result && 'redditUser' in result) noteIdentity(ctx, t.workspace_id, deviceId, (result.redditUser as string) || null, now);
+  else if (t.kind === 'reddit.whoami' && status === 'failed') {
+    // An older extension without this check: don't ask again until tomorrow.
+    const dev = ctx.db.get('SELECT identities FROM companion_devices WHERE id = ?', [deviceId]);
+    const ids = (() => { try { return JSON.parse(dev?.identities || '{}'); } catch { return {}; } })();
+    ctx.db.update('companion_devices', deviceId, { identities: JSON.stringify({ ...ids, reddit_checked_at: new Date(now.getTime() + 23 * 3_600_000).toISOString() }) });
+  }
   if ((t.kind === 'reddit.scan_subreddit' || t.kind === 'reddit.search_posts') && status !== 'pending') {
     if (status === 'done' && t.kind === 'reddit.scan_subreddit') ctx.db.run(`UPDATE reddit_project_subreddits SET last_scanned_at = ? WHERE subreddit = ? AND project_id IN (SELECT id FROM reddit_projects WHERE workspace_id = ?)`, [iso, String(t.params.subreddit), t.workspace_id]);
     finishScanIfDone(ctx, t.reddit_scan_id as number | null, now, error);

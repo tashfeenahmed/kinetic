@@ -35,6 +35,8 @@ export interface LocalState {
   /** Timestamps (ms) of actions performed, for the rolling hourly cap. */
   actionLog?: number[];
   lastTask?: { id: number; kind: string; status: string; at: string; error?: string };
+  /** A site showed a captcha/security check that the person has to solve; Kinetic waits for them. */
+  attention?: { site: Site; tabId: number; url: string; since: number; message?: string };
 }
 
 export async function getLocal(): Promise<LocalState> {

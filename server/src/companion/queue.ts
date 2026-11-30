@@ -265,6 +265,8 @@ export function safetyStop(ctx: Ctx, t: TaskRow | null, device: Device, body: Sa
   ctx.db.update('companion_devices', device.id, {
     site_pauses: JSON.stringify(pauses), current_task_id: null,
     last_error: `${site}: ${body.kind}${body.message ? ` — ${body.message}` : ''}`.slice(0, 500),
+    // A captcha or security check needs the person at this browser; the extension asks them and resumes once it is solved.
+    ...(body.kind === 'challenge' ? { attention: JSON.stringify({ site, message: body.message ?? '', url: body.url ?? '', since: now.toISOString() }) } : {}),
   });
   if (t && t.status === 'leased') {
     ctx.db.run(`UPDATE companion_tasks SET status = 'pending', attempts = MAX(attempts - 1, 0), device_id = NULL, lease_expires_at = NULL, not_before = ?, error = ?, updated_at = ? WHERE id = ?`,
