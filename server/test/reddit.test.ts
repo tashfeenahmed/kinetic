@@ -371,4 +371,29 @@ describe('Reddit section', () => {
     expect((await call(second.token)).statusCode).toBe(200);
     expect((await call(first.token)).statusCode).toBe(401);
   });
+
+  it('talks to any OpenAI-compatible provider with its own key and lists that provider\'s models', async () => {
+    const calls: { url: string; headers: any; body: any }[] = [];
+    const env2 = await makeEnv({
+      fetch: (async (url: any, init: any) => {
+        calls.push({ url: String(url), headers: init?.headers, body: init?.body ? JSON.parse(init.body) : null });
+        if (String(url).endsWith('/models')) return new Response(JSON.stringify({ data: [{ id: 'claude-haiku-5.5', name: 'Claude Haiku 5.5', category: 'chat', pricing: { prompt: '0.0000000836', completion: '0.000000418' }, supported_parameters: ['tools'] }, { id: 'auto', name: 'Auto', pricing: { dynamic: true } }] }), { status: 200 });
+        return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ queries: ['q'], subreddits: ['n8n'] }) } }] }), { status: 200 });
+      }) as any,
+    });
+    try {
+      env2.ctx.gtm!.settings.set('AI_BASE_URL', 'https://gateway.example/api/v1/');
+      env2.ctx.gtm!.settings.set('AI_API_KEY', 'sk-live-test');
+      const models = (await env2.api('GET', '/api/reddit/settings')).body.data.models;
+      expect(models.map((m: any) => m.id)).toEqual(['auto', 'claude-haiku-5.5']);
+      expect(models.find((m: any) => m.id === 'claude-haiku-5.5').label).toBe('Claude Haiku 5.5 ($0.08 / $0.42 per M)');
+      await env2.api('PUT', '/api/reddit/settings', { model: 'claude-haiku-5.5' });
+      await env2.api('POST', '/api/reddit/projects', { name: 'P', offers: 'x' });
+      await redditTick(env2.ctx);
+      const chat = calls.find((c) => c.url === 'https://gateway.example/api/v1/chat/completions')!;
+      expect(chat.headers.authorization).toBe('Bearer sk-live-test');
+      expect(chat.body.model).toBe('claude-haiku-5.5');
+      expect(chat.body.usage).toBeUndefined();
+    } finally { await env2.close(); }
+  });
 });

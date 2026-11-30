@@ -379,7 +379,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
   const settingsJson = (ws: number) => ({ ...redditSettings(ctx, ws), default_model: ctx.gtm ? agentModel(ctx.gtm.settings) : null });
   r.get('/api/reddit/settings', 'Reddit settings: the model that judges posts and writes replies, and how many times a scan tries again when it finds nothing; plus the models to choose from', async (req) => {
     const a = auth(req);
-    return { data: { ...settingsJson(a.workspaceId), models: await listModels() } };
+    return { data: { ...settingsJson(a.workspaceId), models: ctx.gtm ? await listModels(ctx.gtm.settings) : [] } };
   });
   const settingsBody = z.object({ model: z.string().max(200).nullable().optional(), max_attempts: z.coerce.number().int().min(1).max(10).optional() });
   r.put('/api/reddit/settings', 'Set the Reddit model (null = the workspace default) and how many tries a scan makes when it finds nothing to review (1-10)', (req) => {

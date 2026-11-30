@@ -77,7 +77,7 @@ export function gtmRoutes(app: FastifyInstance, ctx: Ctx) {
       { id: 'salesforce', label: 'Salesforce: upsert record', ready: settings.has('SALESFORCE_CLIENT_ID'), missing: missingConnections(actionNeeds('salesforce'), settings) },
       { id: 'send_to_table', label: 'Send to another table', ready: true },
     ],
-    models: await listModels(),
+    models: await listModels(settings),
     defaultModel: settings.get('AI_MODEL') || DEFAULT_MODEL,
     aiReady: settings.has('OPENROUTER_API_KEY') || settings.has('AI_BASE_URL'),
   }));

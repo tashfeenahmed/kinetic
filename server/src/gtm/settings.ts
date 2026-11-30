@@ -8,7 +8,7 @@ import { SETTINGS_META } from './settingsMeta.ts';
  * the install's app key, like mailbox passwords.
  */
 export const SETTING_KEYS = [
-  'OPENROUTER_API_KEY', 'AI_MODEL', 'AI_BASE_URL',
+  'OPENROUTER_API_KEY', 'AI_MODEL', 'AI_BASE_URL', 'AI_API_KEY',
   'AGENT_MODEL',
   'SERPER_API_KEY', 'SEARXNG_URL', 'SEARCH_ENGINE', 'SCRAPE_PROXY', 'BRAVE_API_KEY', 'TAVILY_API_KEY', 'EXA_API_KEY', 'JINA_API_KEY',
   'HUNTER_API_KEY', 'APOLLO_API_KEY', 'PDL_API_KEY', 'PROSPEO_API_KEY', 'FINDYMAIL_API_KEY',

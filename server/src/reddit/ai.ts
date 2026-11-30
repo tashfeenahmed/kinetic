@@ -69,7 +69,7 @@ export async function triagePosts(settings: Settings, brief: ProjectBrief, posts
   if (!posts.length) return [];
   const list = posts.map((p) => `[${p.i}] r/${p.subreddit} · ${p.ageHours}h old · ${p.comments} comments\nTitle: ${p.title}\n${p.body ? `Text: ${p.body.slice(0, 600)}` : ''}`).join('\n\n');
   const args = await forcedCall(settings,
-    'You find Reddit posts where someone has a real, current need that a small services team could help with. High scores (70+) go to people asking for help, advice, a recommendation or someone to hire for work that matches the offer. Low scores go to news, opinions, people showing off their own project, other freelancers or agencies advertising, memes, and needs that do not match the offer. Use the team\'s past accepts and rejects to calibrate.',
+    'You find Reddit posts where someone has a real, current need that a small services team could help with. High scores (70+) go to people asking for help, advice, a recommendation or someone to hire for work that matches the offer. People asking how to do it themselves ("what is the simplest way to automate X", "how do I build an agent that") are good fits too (60-80): a genuinely helpful answer is how the team earns trust. Low scores go to news, opinions, people showing off their own project, other freelancers or agencies advertising, job seekers, memes, and needs that do not match the offer. Use the team\'s past accepts and rejects to calibrate.',
     `${briefText(brief)}\n\nPOSTS:\n${list}\n\nCall submit with a score for every post.`, TRIAGE_TOOL, model);
   const items: any[] = Array.isArray(args?.items) ? args.items : [];
   return items
