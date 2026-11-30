@@ -137,8 +137,8 @@ describe('Reddit section', () => {
     expect(ov.accounts.map((x: any) => x.username)).toEqual(['kinetic_helper']);
     expect(ov.accounts[0].device.name).toBe('Chrome (u/kinetic_helper)');
 
-    // Triage: newest first (p2, p4 skipped before the model, p5 is a repeat, p1).
-    answers.push(JSON.stringify({ items: [{ i: 0, score: 12, intent: 'showcase', reason: 'Showing their own work.' }, { i: 1, score: 88, intent: 'hiring', reason: 'Wants someone to build an AI quoting flow.' }] }));
+    // Triage: likely requests first ("looking for", "automate" in the title), so p1 before p2 (p4 is skipped, p5 is a repeat).
+    answers.push(JSON.stringify({ items: [{ i: 0, score: 88, intent: 'hiring', reason: 'Wants someone to build an AI quoting flow.' }, { i: 1, score: 12, intent: 'showcase', reason: 'Showing their own work.' }] }));
     await redditTick(env.ctx);
     const working = (await env.api('GET', `/api/reddit/projects/${proj.id}/opportunities?status=working,skipped,not_relevant&per_page=50`)).body.data;
     const by = (id: string) => working.find((o: any) => o.post.permalink.includes(`/${id}/`));

@@ -10,8 +10,8 @@ import { checkAccounts, scheduleScans, queueThreadRead, startScan } from './scan
 import { closing, draftReply, opening, planDiscovery, sameClosing, sameOpening, triagePosts, type ProjectBrief } from './ai.ts';
 import { logEvent, ourUsernames, redditSettings, threadOf, REJECT_REASONS } from './store.ts';
 
-const TRIAGE_BATCH = 25;
-const TRIAGE_BATCHES_PER_TICK = 4;
+const TRIAGE_BATCH = 15;
+const TRIAGE_BATCHES_PER_TICK = 6;
 const DRAFTS_PER_TICK = 4;
 /** Triage lets a little more through than the final bar; the full thread decides. */
 const TRIAGE_MARGIN = 15;
@@ -90,34 +90,48 @@ export function briefOf(ctx: Ctx, p: Row): ProjectBrief {
 
 async function triage(ctx: Ctx, p: Row, now: Date) {
   const brief = briefOf(ctx, p);
+  const model = redditSettings(ctx, p.workspace_id).model;
+  // Likely needs first: watched subreddits, then posts whose title sounds like a request or names the project's signals.
+  const words = ['help', 'looking for', 'hire', 'recommend', 'how do i', 'how to', 'anyone', 'need', 'automate', 'best way', ...brief.keywords.map((k) => k.toLowerCase())]
+    .filter((w) => w.length >= 3).slice(0, 30);
+  const likely = words.map(() => `(CASE WHEN lower(r.title) LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)`).join(' + ') || '0';
+  const like = words.map((w) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
   for (let b = 0; b < TRIAGE_BATCHES_PER_TICK; b++) {
-    const rows = ctx.db.all(`SELECT o.id, r.subreddit, r.title, r.body, r.posted_at, r.comment_count FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
-      WHERE o.project_id = ? AND o.status = 'triage' ORDER BY r.posted_at DESC LIMIT ?`, [p.id, TRIAGE_BATCH]);
+    const rows = ctx.db.all(`SELECT o.id, r.subreddit, r.title, r.body, r.posted_at, r.comment_count,
+        EXISTS (SELECT 1 FROM reddit_project_subreddits s WHERE s.project_id = o.project_id AND s.subreddit = r.subreddit AND s.removed = 0) AS watched,
+        (${likely}) AS hits
+      FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
+      WHERE o.project_id = ? AND o.status = 'triage' ORDER BY watched DESC, hits DESC, r.posted_at DESC LIMIT ?`, [...like, p.id, TRIAGE_BATCH]);
     if (!rows.length) return;
-    let results;
-    try {
-      results = await triagePosts(ctx.gtm!.settings, brief, rows.map((r, i) => ({
-        i, subreddit: r.subreddit, title: r.title, body: r.body, comments: r.comment_count,
-        ageHours: r.posted_at ? Math.max(0, Math.round((now.getTime() - Date.parse(r.posted_at)) / 3_600_000)) : 0,
-      })), redditSettings(ctx, p.workspace_id).model);
-    } catch (e: any) {
-      ctx.log.warn({ project: p.id, err: e?.message }, 'reddit triage failed');
-      logEvent(ctx, p.workspace_id, p.id, 'error', `Could not judge posts: ${e?.message ?? e}`);
-      return;
-    }
-    const byI = new Map(results.map((r) => [r.i, r]));
+    const judge = (list: Row[]) => triagePosts(ctx.gtm!.settings, brief, list.map((r, i) => ({
+      i, subreddit: r.subreddit, title: r.title, body: r.body, comments: r.comment_count,
+      ageHours: r.posted_at ? Math.max(0, Math.round((now.getTime() - Date.parse(r.posted_at)) / 3_600_000)) : 0,
+    })), model);
+    // A model that fumbles a batch gets two smaller ones; a post it still can't judge is left for the next pass.
+    const done: { row: Row; res: { score: number; intent: string; reason: string } }[] = [];
+    const run = async (list: Row[], depth: number): Promise<void> => {
+      try {
+        const out = await judge(list);
+        const byI = new Map(out.map((r) => [r.i, r]));
+        list.forEach((row, i) => { const res = byI.get(i); if (res) done.push({ row, res }); });
+      } catch (e: any) {
+        if (depth < 2 && list.length > 3) { const mid = Math.ceil(list.length / 2); await run(list.slice(0, mid), depth + 1); await run(list.slice(mid), depth + 1); return; }
+        ctx.log.warn({ project: p.id, err: e?.message }, 'reddit triage failed');
+        logEvent(ctx, p.workspace_id, p.id, 'error', `Could not judge ${list.length} post${list.length === 1 ? '' : 's'} (${e?.message ?? e}). Trying again shortly.`);
+      }
+    };
+    await run(rows, 0);
+    if (!done.length) return;
     const iso = now.toISOString();
+    const keep = (x: { score: number; intent: string }) => x.score >= Number(p.min_score) - TRIAGE_MARGIN && !['showcase', 'self_promotion'].includes(x.intent);
     ctx.db.tx(() => {
-      rows.forEach((r, i) => {
-        const res = byI.get(i);
-        if (!res) return; // left for the next pass
-        const keep = res.score >= Number(p.min_score) - TRIAGE_MARGIN && !['showcase', 'self_promotion'].includes(res.intent);
+      for (const { row, res } of done) {
         ctx.db.run(`UPDATE reddit_opportunities SET status = ?, score = ?, intent = ?, reason = ?, updated_at = ? WHERE id = ?`,
-          [keep ? 'reading' : 'not_relevant', res.score, res.intent, res.reason, iso, r.id]);
-      });
+          [keep(res) ? 'reading' : 'not_relevant', res.score, res.intent, res.reason, iso, row.id]);
+      }
     });
-    const kept = rows.filter((_, i) => { const x = byI.get(i); return x && x.score >= Number(p.min_score) - TRIAGE_MARGIN && !['showcase', 'self_promotion'].includes(x.intent); }).length;
-    logEvent(ctx, p.workspace_id, p.id, 'triage', `Judged ${byI.size} post${byI.size === 1 ? '' : 's'}: ${kept ? `${kept} worth reading in full` : 'none look like someone who needs you'}`);
+    const kept = done.filter((x) => keep(x.res)).length;
+    logEvent(ctx, p.workspace_id, p.id, 'triage', `Judged ${done.length} post${done.length === 1 ? '' : 's'}: ${kept ? `${kept} worth reading in full` : 'none look like someone who needs you'}`);
   }
 }
 
@@ -308,7 +322,9 @@ export function addFoundSubreddits(ctx: Ctx, p: Row, now: Date) {
 
 /** Subreddits Kinetic added that keep producing nothing worth a reply are retired (a person can bring them back). */
 export function retireQuietSubreddits(ctx: Ctx, p: Row) {
-  const rows = ctx.db.all(`SELECT s.subreddit, COUNT(o.id) seen, SUM(CASE WHEN o.status IN ('reading','drafting','new','accepted','posted') THEN 1 ELSE 0 END) good
+  // Only posts that have been judged count: a subreddit is not retired while its posts still wait.
+  const rows = ctx.db.all(`SELECT s.subreddit, SUM(CASE WHEN o.status NOT IN ('triage') THEN 1 ELSE 0 END) seen,
+      SUM(CASE WHEN o.status IN ('reading','drafting','new','accepted','posted') OR o.forced = 1 THEN 1 ELSE 0 END) good
     FROM reddit_project_subreddits s LEFT JOIN reddit_posts r ON r.subreddit = s.subreddit AND r.workspace_id = ?
     LEFT JOIN reddit_opportunities o ON o.post_id = r.id AND o.project_id = s.project_id
     WHERE s.project_id = ? AND s.source != 'you' AND s.removed = 0 AND s.muted_reason IS NULL GROUP BY s.subreddit`, [p.workspace_id, p.id]);

@@ -7,7 +7,7 @@
 import type { Rec } from '../../../server/src/companion/protocol.ts';
 import { isChallengePage, parseListingHtml, parseSearchHtml, parseThreadHtml, type RedditPost } from '../../../server/src/companion/parsers/redditHtml.ts';
 import { humanClick, showBanner, waitFor } from '../lib/dom.ts';
-import { humanDelay, sleep } from '../lib/pacing.ts';
+import { humanDelay, humanScroll, sleep } from '../lib/pacing.ts';
 import { registerSite, type Handler, type TaskCtx } from '../lib/runner.ts';
 import { SafetyError } from '../lib/safety.ts';
 
@@ -41,11 +41,27 @@ const postRecord = (p: RedditPost): Rec => ({
   url: p.link, score: p.score, comments: p.comments, flair: p.flair, text: p.body, createdAt: p.postedAt,
 });
 
-/** Reads a feed page after page until `stop` says enough. */
-async function readFeed(ctx: TaskCtx, startUrl: string, maxPages: number, onPage: (posts: RedditPost[]) => Promise<boolean>) {
+/** The page this tab is showing, once Reddit has rendered it (like a person opening it). */
+async function shownPage(selector: string): Promise<string> {
+  await waitFor(selector, 15_000);
+  await sleep(humanDelay([900, 1800]));
+  // Look around a little, like a person reading the page.
+  await humanScroll({ steps: 2 + Math.floor(Math.random() * 3) });
+  return document.documentElement.outerHTML;
+}
+
+/** Why a page showed nothing, for the activity feed. */
+const emptyNote = () => `the page showed no posts (title: "${document.title.slice(0, 80)}")`;
+
+/**
+ * Reads a feed page after page until `onPage` says enough. The first page is the one open in
+ * this tab; further pages are the "more posts" the page itself loads when you scroll.
+ */
+async function readFeed(ctx: TaskCtx, startUrl: string, maxPages: number, onPage: (posts: RedditPost[]) => Promise<boolean>, firstHtml?: string) {
   let url: string | null = startUrl;
   for (let n = 0; url && n < maxPages; n++) {
-    const { status, html } = await page(url);
+    const { status, html } = n === 0 && firstHtml ? { status: 200, html: firstHtml } : await page(url);
+    if (n > 0) await humanScroll({ steps: 2 + Math.floor(Math.random() * 3) });
     if (status === 404 || status === 403) throw new Error(`Reddit would not show ${startUrl} (HTTP ${status}). The subreddit may be private, banned or misspelt.`);
     const { posts, nextUrl } = parseListingHtml(html);
     const more = await onPage(posts);
@@ -63,13 +79,18 @@ const handlers: Record<string, Handler> = {
     if (!sub) throw new Error('No subreddit given');
     const since = Date.parse(str(ctx.task.params.since)) || Date.now() - 7 * 86_400_000;
     const redditUser = await whoAmI();
+    // The worker opened /r/<sub>/new/ in this tab: read what is on screen first.
+    const onIt = location.pathname.toLowerCase().startsWith(`/r/${sub.toLowerCase()}/`);
+    const first = onIt ? await shownPage('shreddit-post, faceplate-partial[slot="load-after"]') : undefined;
+    let seen = 0;
     await readFeed(ctx, `/r/${encodeURIComponent(sub)}/new/`, Number(ctx.task.params.maxPages ?? 8), async (posts) => {
+      seen += posts.length;
       const fresh = posts.filter((p) => !p.postedAt || Date.parse(p.postedAt) >= since);
       if (fresh.length) await ctx.results(fresh.map((p) => ({ type: 'post', ...p })));
       // Newest first: once a page reaches back past `since`, the rest is older.
       return fresh.length === posts.length;
-    });
-    await ctx.complete({ status: 'done', result: { redditUser } });
+    }, first);
+    await ctx.complete({ status: 'done', result: { redditUser, ...(seen ? {} : { note: onIt ? emptyNote() : 'no posts' }) } });
   },
 
   /** Kinetic's Reddit section: a search across all of Reddit for a phrase people use when they need the offer. */
@@ -77,9 +98,15 @@ const handlers: Record<string, Handler> = {
     const q = str(ctx.task.params.query);
     if (!q) throw new Error('No search phrase given');
     const since = Date.parse(str(ctx.task.params.since)) || Date.now() - 7 * 86_400_000;
-    // Most relevant of the past week: newest-first across all of Reddit matches any post with the words.
-    const { status, html } = await page(`/search/?q=${encodeURIComponent(q)}&type=posts&sort=relevance&t=week`);
-    if (status >= 400) throw new Error(`Reddit search failed (HTTP ${status})`);
+    // The worker opened the search in this tab (most relevant of the past week): read the results on screen.
+    const onIt = location.pathname.startsWith('/search');
+    let html: string;
+    if (onIt) html = await shownPage('[data-testid="post-title"], [data-testid="search-no-results"], search-telemetry-tracker');
+    else {
+      const r = await page(`/search/?q=${encodeURIComponent(q)}&type=posts&sort=relevance&t=week`);
+      if (r.status >= 400) throw new Error(`Reddit search failed (HTTP ${r.status})`);
+      html = r.html;
+    }
     const posts = parseSearchHtml(html).filter((p) => !p.postedAt || Date.parse(p.postedAt) >= since);
     if (posts.length) await ctx.results(posts.map((p) => ({ type: 'post', ...p })));
     await ctx.complete({ status: 'done', result: { redditUser: await whoAmI() } });
@@ -88,8 +115,16 @@ const handlers: Record<string, Handler> = {
   /** Kinetic's Reddit section: a thread with its comments, to decide who to answer. */
   'reddit.read_thread': async (ctx) => {
     const url = str(ctx.task.target.url);
-    const { status, html } = await page(url);
-    if (status === 404) throw new Error('The thread no longer exists');
+    // The worker opened the thread in this tab: read it as shown, scrolling through the comments.
+    const id = /\/comments\/([a-z0-9]+)/i.exec(url)?.[1];
+    const onIt = !!id && location.pathname.includes(`/comments/${id}`);
+    let html: string;
+    if (onIt) html = await shownPage('shreddit-post');
+    else {
+      const r = await page(url);
+      if (r.status === 404) throw new Error('The thread no longer exists');
+      html = r.html;
+    }
     const { post, comments } = parseThreadHtml(html);
     if (!post) throw new Error('Could not read the thread (the page layout may have changed)');
     await ctx.results([{ type: 'thread', post, comments }]);

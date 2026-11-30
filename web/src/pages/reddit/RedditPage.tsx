@@ -300,14 +300,16 @@ function ActivityPanel({ project, running }: { project: Project; running: boolea
         <div className="mb-1.5 rounded-xl bg-white px-3 py-2 text-[13.5px] text-slate-600">{data.queued} reads queued. They start when a browser with the Companion picks them up.</div>
       ) : null}
       {!events.length ? <p className="text-[13px] text-slate-500">Nothing yet. Click Scan now to start.</p> : (
-        <ul className="space-y-1">
+        // A timeline, newest on top: the latest step is always the first thing you see.
+        <ol className="relative ml-1.5 mt-1">
+          <span className="absolute bottom-2 left-[3px] top-2 w-px bg-slate-200" aria-hidden />
           {events.map((e, i) => (
-            <li key={i} className="flex gap-3 text-[13px]">
-              <span className="w-20 shrink-0 text-slate-400">{ago(e.at)}</span>
-              <span className={cx('min-w-0', tone[e.kind] ?? 'text-slate-600')}>{e.message}</span>
+            <li key={i} className="relative flex gap-3 pb-2 pl-5 last:pb-0">
+              <span className={cx('absolute left-0 top-[7px] size-[7px] rounded-full', i === 0 ? 'bg-brand-600 ring-4 ring-brand-100' : e.kind === 'error' ? 'bg-red-400' : e.kind === 'attention' ? 'bg-amber-400' : e.kind === 'draft' ? 'bg-emerald-500' : 'bg-slate-300')} />
+              <span className={cx('min-w-0 text-[13px] leading-5', i === 0 ? 'font-medium text-slate-900' : tone[e.kind] ?? 'text-slate-600')}>{e.message}</span>
             </li>
           ))}
-        </ul>
+        </ol>
       )}
       {data.events.length > 6 && <button onClick={() => setAll((v) => !v)} className="mt-2 text-[12.5px] font-medium text-slate-500 hover:text-slate-900">{all ? 'Show less' : `Show all ${data.events.length}`}</button>}
     </div>

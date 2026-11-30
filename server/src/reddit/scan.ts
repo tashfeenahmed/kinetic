@@ -231,7 +231,8 @@ export function onRedditTaskComplete(ctx: Ctx, t: TaskRow, deviceId: number, sta
     const n = row?.results_count ?? 0;
     const what = t.kind === 'reddit.search_posts' ? `Searched Reddit for "${t.params.query}"` : `Read r/${t.params.subreddit}`;
     const pid = Number(t.params.projectId ?? 0) || null;
-    if (status === 'done') logEvent(ctx, t.workspace_id, pid, 'read', `${what}: ${n} recent post${n === 1 ? '' : 's'}`);
+    const note = typeof result?.note === 'string' && !n ? ` (${result.note})` : '';
+    if (status === 'done') logEvent(ctx, t.workspace_id, pid, 'read', `${what}: ${n} recent post${n === 1 ? '' : 's'}${note}`);
     else if (status === 'failed') logEvent(ctx, t.workspace_id, pid, 'error', `${what} failed: ${error ?? 'unknown error'}`);
     if (status === 'done' && t.kind === 'reddit.scan_subreddit') ctx.db.run(`UPDATE reddit_project_subreddits SET last_scanned_at = ? WHERE subreddit = ? AND project_id IN (SELECT id FROM reddit_projects WHERE workspace_id = ?)`, [iso, String(t.params.subreddit), t.workspace_id]);
     finishScanIfDone(ctx, t.reddit_scan_id as number | null, now, error);
