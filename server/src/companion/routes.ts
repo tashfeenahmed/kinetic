@@ -151,7 +151,10 @@ export function companionRoutes(app: FastifyInstance, ctx: Ctx) {
     db.update('companion_devices', d.id, data);
     const s = loadSettings(db, d.workspace_id);
     const pauses = Object.fromEntries(Object.entries(d.site_pauses).filter(([, v]) => Date.parse(v) > now().getTime()));
+    const attention = db.get<{ attention: string | null }>('SELECT attention FROM companion_devices WHERE id = ?', [d.id])?.attention;
     return {
+      // What Kinetic thinks this browser must ask the person for (null = nothing; the extension drops its own prompt then).
+      attention: attention ? J(attention, null) : null,
       paused_all: s.paused, device_paused: b.paused ?? d.paused, site_pauses: pauses, pacing: pacing(s), server_time: now().toISOString(),
       limits: allUsage(db, d.workspace_id, s, now()).map(({ remaining: _r, ...u }) => u),
     };

@@ -38,6 +38,8 @@ describe('Reddit page parsers', () => {
   it('spots the "prove your humanity" page', () => {
     expect(isChallengePage('<html><head><title>Reddit - Prove your humanity</title></head></html>')).toBe(true);
     expect(isChallengePage(listing([postTag('abc', { title: 'Q', author: 'pat', at: '2026-11-29T09:00:00Z' })]))).toBe(false);
+    // Logged-in pages carry a hidden reCAPTCHA and a challenge-prompt partial; search pages have no post cards. Not a block.
+    expect(isChallengePage('<html><head><title>Search results - Reddit</title><script src="https://www.google.com/recaptcha/enterprise.js"></script></head><body><faceplate-partial name="ChallengePrompt_x" src="/svc/shreddit/partial/x/challenge-prompt"></faceplate-partial></body></html>')).toBe(false);
   });
 
   it('notices drafts that open the same way', () => {
@@ -115,7 +117,7 @@ describe('Reddit section', () => {
     expect((await pollTask(b.ext, null)).task).toBeNull();
     const before = (await env.api('GET', '/api/reddit/overview')).body.data;
     expect(before.accounts.map((x: any) => x.username)).toEqual(['kinetic_helper']);
-    expect(before.devices.map((x: any) => [x.name, x.reddit_user, x.checked])).toEqual([['Chrome: helper account', 'kinetic_helper', true], ['Chrome: other', null, true]]);
+    expect(before.devices.map((x: any) => [x.name, x.reddit_user, x.checked])).toEqual([['Chrome (u/kinetic_helper)', 'kinetic_helper', true], ['Chrome: other', null, true]]);
     expect((await env.api('POST', `/api/reddit/projects/${proj.id}/scan`)).status).toBe(200);
     const scan = (await env.api('GET', '/api/reddit/overview')).body.data.scan;
     expect(scan).toMatchObject({ status: 'running', subreddits: ['automation', 'smallbusiness'] });
@@ -133,7 +135,7 @@ describe('Reddit section', () => {
     const ov = (await env.api('GET', '/api/reddit/overview')).body.data;
     expect(ov.scan).toMatchObject({ status: 'done', posts_new: 5 });
     expect(ov.accounts.map((x: any) => x.username)).toEqual(['kinetic_helper']);
-    expect(ov.accounts[0].device.name).toBe('Chrome: helper account');
+    expect(ov.accounts[0].device.name).toBe('Chrome (u/kinetic_helper)');
 
     // Triage: newest first (p2, p4 skipped before the model, p5 is a repeat, p1).
     answers.push(JSON.stringify({ items: [{ i: 0, score: 12, intent: 'showcase', reason: 'Showing their own work.' }, { i: 1, score: 88, intent: 'hiring', reason: 'Wants someone to build an AI quoting flow.' }] }));
@@ -164,7 +166,7 @@ describe('Reddit section', () => {
     await env.api('PUT', '/api/automations/settings', { working_hours: { enabled: true, days: ['monday'], start: '09:00', end: '10:00', timezone: 'UTC' } });
     const fill = await env.api('POST', `/api/reddit/opportunities/${queue[0].id}/fill`);
     expect(fill.status, JSON.stringify(fill.body)).toBe(200);
-    expect(fill.body.data).toMatchObject({ status: 'accepted', browser: 'Chrome: helper account' });
+    expect(fill.body.data).toMatchObject({ status: 'accepted' });
     expect((await pollTask(b.ext, null)).task).toBeNull();
     const ft = (await pollTask(a.ext)).task;
     expect(ft).toMatchObject({ kind: 'reddit.fill_reply', target: { url: 'https://www.reddit.com/r/automation/comments/p1/slug/' }, params: { replyTo: 'post', username: 'kinetic_helper' } });

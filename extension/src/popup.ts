@@ -41,6 +41,17 @@ async function render() {
   else if (sitePauses.length) notices.push(`Safety stop on ${sitePauses.join(', ')}.`);
   if (s.lastTask?.error && s.lastTask.status !== 'done') notices.push(s.lastTask.error);
   $('notice').textContent = notices.join(' ');
+  // A check is waiting: let the person say it is done.
+  let go = document.getElementById('solved') as HTMLButtonElement | null;
+  if (s.attention && !go) {
+    go = document.createElement('button');
+    go.id = 'solved';
+    go.className = 'primary';
+    go.style.marginTop = '8px';
+    go.textContent = "I've done it, continue";
+    go.onclick = () => void chrome.runtime.sendMessage({ type: 'kinetic:solved', site: s.attention?.site });
+    $('notice').after(go);
+  } else if (!s.attention && go) go.remove();
 
   const rows = (hb?.limits ?? []).filter((l) => l.used_today > 0 || /linkedin\.(connect|message|visit|scrape)|whatsapp\.message/.test(l.action));
   $('limits').innerHTML = rows.length ? rows.map((l) => {

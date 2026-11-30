@@ -60,7 +60,7 @@ export async function humanType(el: HTMLElement, text: string): Promise<void> {
 export const pageHtml = () => document.documentElement.outerHTML;
 
 /** A notice at the top of the page from Kinetic (with an optional Copy button). */
-export function showBanner(text: string, tone: 'info' | 'warn', copyText?: string) {
+export function showBanner(text: string, tone: 'info' | 'warn', copyText?: string, action?: { label: string; onClick: () => void }) {
   document.getElementById('kinetic-banner')?.remove();
   const box = document.createElement('div');
   box.id = 'kinetic-banner';
@@ -76,6 +76,13 @@ export function showBanner(text: string, tone: 'info' | 'warn', copyText?: strin
     copy.setAttribute('style', 'border:0;border-radius:8px;padding:6px 12px;background:#0f172a;color:#fff;cursor:pointer;font:inherit');
     copy.onclick = () => { void navigator.clipboard.writeText(copyText).then(() => { copy.textContent = 'Copied'; }); };
     row.append(copy);
+  }
+  if (action) {
+    const go = document.createElement('button');
+    go.textContent = action.label;
+    go.setAttribute('style', 'border:0;border-radius:8px;padding:6px 12px;background:#0f172a;color:#fff;cursor:pointer;font:inherit');
+    go.onclick = () => { action.onClick(); box.remove(); };
+    row.append(go);
   }
   const close = document.createElement('button');
   close.textContent = 'Close';

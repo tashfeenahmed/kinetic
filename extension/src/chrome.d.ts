@@ -37,11 +37,12 @@ declare namespace chrome {
   }
 
   namespace tabs {
-    interface Tab { id?: number; url?: string; status?: string; active: boolean; windowId: number; pendingUrl?: string; discarded?: boolean }
+    interface Tab { id?: number; url?: string; status?: string; active: boolean; windowId: number; pendingUrl?: string; discarded?: boolean; pinned?: boolean; groupId?: number }
     function get(tabId: number): Promise<Tab>;
     function query(q: { url?: string | string[]; active?: boolean; currentWindow?: boolean }): Promise<Tab[]>;
     function create(p: { url: string; active?: boolean; pinned?: boolean }): Promise<Tab>;
-    function update(tabId: number, p: { url?: string; active?: boolean; autoDiscardable?: boolean }): Promise<Tab>;
+    function update(tabId: number, p: { url?: string; active?: boolean; autoDiscardable?: boolean; pinned?: boolean }): Promise<Tab>;
+    function group(o: { tabIds: number[]; groupId?: number }): Promise<number>;
     function reload(tabId: number): Promise<void>;
     function sendMessage<T = any>(tabId: number, message: unknown): Promise<T>;
     const onUpdated: {
@@ -49,6 +50,14 @@ declare namespace chrome {
       removeListener(cb: (tabId: number, change: { status?: string; url?: string }, tab: Tab) => void): void;
     };
     const onRemoved: { addListener(cb: (tabId: number) => void): void };
+  }
+
+  namespace tabGroups {
+    type Color = 'grey' | 'blue' | 'red' | 'yellow' | 'green' | 'pink' | 'purple' | 'cyan' | 'orange';
+    interface TabGroup { id: number; title?: string; color: Color; collapsed: boolean; windowId: number }
+    function update(groupId: number, p: { title?: string; color?: Color; collapsed?: boolean }): Promise<TabGroup>;
+    function query(q: { title?: string; windowId?: number }): Promise<TabGroup[]>;
+    function get(groupId: number): Promise<TabGroup>;
   }
 
   namespace windows {

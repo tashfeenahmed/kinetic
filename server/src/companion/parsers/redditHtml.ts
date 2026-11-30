@@ -152,7 +152,10 @@ export function parseThreadHtml(html: string): { post: RedditPost | null; commen
 
 /** Reddit's "Prove your humanity" / blocked page instead of content. */
 export function isChallengePage(html: string): boolean {
-  return /<title>[^<]*(Prove your humanity|Blocked)[^<]*<\/title>/i.test(html) || (/challenge-prompt|captcha/i.test(html) && !/<shreddit-post\s/.test(html));
+  // Only the page title counts: normal pages carry a hidden reCAPTCHA and a challenge-prompt
+  // partial for logged-in users, and search pages have no post cards, so anything looser
+  // stops (and stays stuck on) pages that are perfectly fine.
+  return /<title>[^<]*(Prove your humanity|Blocked|whoa there)[^<]*<\/title>/i.test(html.slice(0, 20_000));
 }
 
 /** A thread URL or post id to the canonical `/comments/<id>/` URL. */

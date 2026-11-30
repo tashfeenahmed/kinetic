@@ -208,7 +208,11 @@ export function registerSite(site: Site, handlers: Record<string, Handler>, opts
   chrome.runtime.onMessage.addListener((msg: ContentMessage, _sender, sendResponse) => {
     if (msg.type === 'kinetic:ping') { sendResponse({ ok: true, site, busy: !!running, url: location.href }); return; }
     if (msg.type === 'kinetic:check') { blocked(msg.url).then((b) => sendResponse({ ok: true, blocked: b }), () => sendResponse({ ok: true, blocked: true })); return true; }
-    if (msg.type === 'kinetic:attention') { showBanner(msg.message, 'warn'); sendResponse({ ok: true }); return; }
+    if (msg.type === 'kinetic:attention') {
+      showBanner(msg.message, 'warn', undefined, { label: "I've done it, continue", onClick: () => { void chrome.runtime.sendMessage({ type: 'kinetic:solved', site }); } });
+      sendResponse({ ok: true });
+      return;
+    }
     if (msg.type === 'kinetic:abort') { if (running && running.task.id === msg.taskId) running.aborted = true; sendResponse({ ok: true }); return; }
     if (msg.type !== 'kinetic:run') return;
     if (running) { sendResponse({ accepted: false, reason: 'busy' }); return; }

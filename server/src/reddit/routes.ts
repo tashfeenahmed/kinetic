@@ -31,7 +31,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     const dev = a.device_id ? db.get('SELECT id, name, last_seen_at FROM companion_devices WHERE id = ?', [a.device_id]) : null;
     return {
       id: a.id as number, username: a.username as string, daily_cap: a.daily_cap, active: !!a.active, notes: a.notes as string, last_seen_at: a.last_seen_at ?? null,
-      device: dev ? { id: dev.id, name: dev.name, online: !!dev.last_seen_at && now().getTime() - Date.parse(dev.last_seen_at) < 3 * 60_000 } : null,
+      device: dev ? { id: dev.id, name: `Chrome (u/${a.username})`, online: !!dev.last_seen_at && now().getTime() - Date.parse(dev.last_seen_at) < 3 * 60_000 } : null,
       posted: db.get<{ n: number }>(`SELECT COUNT(*) n FROM reddit_opportunities WHERE account_id = ? AND status = 'posted'`, [a.id])!.n,
     };
   };
@@ -72,7 +72,8 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
       const att = J(d.attention, null);
       const pause = J(d.site_pauses, {}).reddit;
       return {
-        id: d.id as number, name: d.name as string, online: !!d.last_seen_at && now().getTime() - Date.parse(d.last_seen_at) < 3 * 60_000, last_seen_at: d.last_seen_at ?? null,
+        // "Chrome on macOS" says nothing when every browser is one; the Reddit account does.
+        id: d.id as number, name: ids.reddit ? `Chrome (u/${ids.reddit})` : d.name as string, online: !!d.last_seen_at && now().getTime() - Date.parse(d.last_seen_at) < 3 * 60_000, last_seen_at: d.last_seen_at ?? null,
         reddit_user: ids.reddit ?? null, checked: !!ids.reddit_checked_at,
         needs_you: att && (att.site === 'reddit') ? { message: att.message as string, since: att.since as string } : null,
         reddit_paused_until: pause && Date.parse(pause) > now().getTime() ? pause : null,
@@ -326,7 +327,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     db.update('reddit_opportunities', o.id, { status: 'accepted', account_id: account.id, fill_task_id: taskId, decided_at: o.decided_at ?? iso, updated_at: iso, error: null });
     const dev = db.get('SELECT name, last_seen_at FROM companion_devices WHERE id = ?', [account.device_id]);
     const online = !!dev?.last_seen_at && now().getTime() - Date.parse(dev.last_seen_at) < 3 * 60_000;
-    return { data: { ...oppJson(getOpp(a.workspaceId, o.id)), browser: dev?.name ?? null, browser_online: online } };
+    return { data: { ...oppJson(getOpp(a.workspaceId, o.id)), browser: `Chrome (u/${account.username})`, browser_online: online } };
   });
 
   // ---- accounts ----

@@ -84,7 +84,7 @@ async function heartbeat(): Promise<HeartbeatState | null> {
   const s = await getLocal();
   const cur = await getCurrent();
   try {
-    const r = await kinetic<{ paused_all: boolean; device_paused: boolean; site_pauses: Record<string, string>; pacing: Pacing; server_time: string; limits: LimitRow[] }>(
+    const r = await kinetic<{ attention?: unknown; paused_all: boolean; device_paused: boolean; site_pauses: Record<string, string>; pacing: Pacing; server_time: string; limits: LimitRow[] }>(
       '/api/companion/heartbeat',
       { version: VERSION, paused: !!s.paused, current_task_id: cur?.id ?? null, user_agent: navigator.userAgent, accounts: s.accounts ?? {} },
     );
@@ -92,6 +92,8 @@ async function heartbeat(): Promise<HeartbeatState | null> {
     // Kinetic is the source of truth for safety pauses: one cleared there is cleared here too.
     const local = Object.fromEntries(Object.entries(s.sitePauses ?? {}).filter(([site]) => site in (r.site_pauses ?? {})));
     await setLocal({ heartbeat: hb, sitePauses: local });
+    // "Continue" was clicked in Kinetic: stop asking here as well.
+    if (s.attention && !(r as any).attention) await finishAttention(s.attention.site, false);
     return hb;
   } catch (e) {
     const msg = e instanceof ApiError && e.status === 401 ? 'This browser was unpaired in Kinetic — pair it again in the options.' : (e as Error).message;
@@ -171,10 +173,14 @@ async function ensureTab(task: TaskPayload): Promise<number> {
   let tab = known != null ? await chrome.tabs.get(known).catch(() => null) : null;
   if (tab && !onSite(tab.url ?? tab.pendingUrl, task.site)) tab = null;
   if (tab?.discarded) { await chrome.tabs.reload(tab.id!); await waitForLoad(tab.id!); }
+  // Tabs from older versions were pinned (pinned tabs can't join a group).
+  if (tab && (tab.pinned || tab.groupId == null || tab.groupId < 0)) { await chrome.tabs.update(tab.id!, { pinned: false }).catch(() => {}); await groupTab(tab.id!, 'quiet'); }
   if (!tab) {
-    // A pinned tab in the background: it never takes focus, and Chrome's Memory Saver must not discard it mid-task.
-    tab = await chrome.tabs.create({ url, active: false, pinned: true });
+    // A background tab in a collapsed "Kinetic" tab group: easy to find, never takes focus,
+    // and Chrome's Memory Saver must not discard it mid-task.
+    tab = await chrome.tabs.create({ url, active: false });
     await chrome.tabs.update(tab.id!, { autoDiscardable: false }).catch(() => {});
+    await groupTab(tab.id!, 'quiet');
     await setLocal({ tabs: { ...(s.tabs ?? {}), [task.site]: tab.id! } });
     await waitForLoad(tab.id!);
   } else if (!(anyPage && onSite(tab.url, task.site))) {
@@ -202,7 +208,7 @@ async function ensureContentScript(tabId: number, site: Site) {
 
 // ---- messages from content scripts, popup and options --------------------------------
 
-type UiMessage = { type: 'kinetic:tick' } | { type: 'kinetic:pause'; paused: boolean } | { type: 'kinetic:status' } | { type: 'kinetic:paired' };
+type UiMessage = { type: 'kinetic:tick' } | { type: 'kinetic:pause'; paused: boolean } | { type: 'kinetic:status' } | { type: 'kinetic:paired' } | { type: 'kinetic:solved'; site?: Site };
 
 chrome.runtime.onMessage.addListener((msg: WorkerMessage | UiMessage, sender, sendResponse) => {
   handle(msg, sender).then((data) => sendResponse({ ok: true, data }), (e: Error) => sendResponse({ ok: false, error: e.message }));
@@ -267,6 +273,14 @@ async function handle(msg: WorkerMessage | UiMessage, sender: chrome.runtime.Mes
     case 'kinetic:tick':
       void tick();
       return null;
+    case 'kinetic:solved': {
+      // The person says the check is done (banner or popup button): carry on.
+      const st = await getLocal();
+      const site = msg.site ?? st.attention?.site;
+      if (site) await finishAttention(site, true);
+      void tick();
+      return null;
+    }
     case 'kinetic:paired':
       await ensureAlarm();
       void tick();
@@ -319,10 +333,11 @@ const helpId = (site: string) => `kinetic-attention-${site}`;
 async function askForHelp(site: Site, tabId: number, url: string, message?: string) {
   const name = SITE_NAMES[site] ?? site;
   await setLocal({ attention: { site, tabId, url, since: Date.now(), message } });
+  await groupTab(tabId, 'attention', name);
   // Reddit answers our reads with the check, so open that page for the person to solve it on.
   if (url && /^https:\/\//.test(url)) { await chrome.tabs.update(tabId, { url }).catch(() => {}); await waitForLoad(tabId).catch(() => {}); }
   await ensureContentScript(tabId, site).catch(() => {});
-  await chrome.tabs.sendMessage(tabId, { type: 'kinetic:attention', message: `${name} wants to check this browser is used by a person. Please solve the check on this page. Kinetic carries on by itself once it is done.` }).catch(() => {});
+  await chrome.tabs.sendMessage(tabId, { type: 'kinetic:attention', message: `${name} wants to check this browser is used by a person. If you see a check on this page, solve it. Kinetic carries on by itself once it is done, or click the button.` }).catch(() => {});
   await chrome.notifications.create(helpId(site), {
     type: 'basic', iconUrl: 'icons/128.png', priority: 2, requireInteraction: true,
     title: `${name} needs you for a moment`,
@@ -350,10 +365,35 @@ async function checkSolved(att: NonNullable<Awaited<ReturnType<typeof getLocal>>
     blocked = r?.blocked !== false;
   }
   if (blocked) return;
-  await kinetic('/api/companion/solved', { site: att.site }).catch(() => {});
+  await finishAttention(att.site, true);
+}
+
+/** Clears the prompt for a site: tells Kinetic (unless Kinetic already knows), lifts the local pause, quiets the tab group. */
+async function finishAttention(site: Site, tellKinetic: boolean) {
+  if (tellKinetic) await kinetic('/api/companion/solved', { site }).catch(() => {});
   const s = await getLocal();
-  const { [att.site]: _gone, ...rest } = s.sitePauses ?? {};
-  await setLocal({ attention: undefined, sitePauses: rest });
-  await chrome.notifications.clear(helpId(att.site)).catch(() => false);
-  await chrome.notifications.create(`kinetic-solved-${Date.now()}`, { type: 'basic', iconUrl: 'icons/128.png', title: 'Thanks, Kinetic is back on it', message: `${SITE_NAMES[att.site] ?? att.site} is working again. You can leave the tab in the background.` }).catch(() => '');
+  const { [site]: _gone, ...rest } = s.sitePauses ?? {};
+  const tabId = s.attention?.tabId;
+  // chrome.storage ignores undefined values, so the prompt must be removed explicitly.
+  await chrome.storage.local.remove('attention');
+  await setLocal({ sitePauses: rest });
+  await chrome.notifications.clear(helpId(site)).catch(() => false);
+  if (tabId != null) await groupTab(tabId, 'quiet').catch(() => {});
+  await chrome.notifications.create(`kinetic-solved-${Date.now()}`, { type: 'basic', iconUrl: 'icons/128.png', title: 'Thanks, Kinetic is back on it', message: `${SITE_NAMES[site] ?? site} is working again. The Kinetic tab group can stay closed.` }).catch(() => '');
+  await refreshBadge();
+}
+
+/** Keeps the Companion's tab in a "Kinetic" tab group: collapsed and grey normally, open and red when it needs the person. */
+async function groupTab(tabId: number, state: 'quiet' | 'attention', siteName?: string) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab?.id) return;
+  let groupId = tab.groupId != null && tab.groupId >= 0 ? tab.groupId : -1;
+  if (groupId < 0) {
+    const existing = (await chrome.tabGroups.query({ windowId: tab.windowId }).catch(() => [])).find((g) => (g.title ?? '').startsWith('Kinetic'));
+    groupId = await chrome.tabs.group(existing ? { tabIds: [tab.id], groupId: existing.id } : { tabIds: [tab.id] }).catch(() => -1);
+  }
+  if (groupId < 0) return;
+  await chrome.tabGroups.update(groupId, state === 'attention'
+    ? { title: `Kinetic: ${siteName ?? 'a site'} needs you`, color: 'red', collapsed: false }
+    : { title: 'Kinetic', color: 'grey', collapsed: !tab.active }).catch(() => {});
 }

@@ -146,13 +146,21 @@ function ProjectsSidebar({ d, activeId, onAccounts, onNew }: { d: Overview; acti
   );
 }
 
-/** A browser hit a captcha: the extension asked the person; this says the same in Kinetic. */
+/** A browser hit a captcha: the extension asked the person; this says the same in Kinetic, with a way to carry on. */
 function NeedsYou({ device }: { device: DeviceRow }) {
+  const qc = useQueryClient();
+  const { toast } = useUi();
+  const go = useMutation({
+    mutationFn: () => api.patch(`/api/companion/devices/${device.id}`, { clear_site_pause: 'reddit' }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['reddit'] }); toast('Continuing. If Reddit still blocks this browser, it will ask again.'); },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
   return (
     <div className="mb-4">
-      <Alert tone="yellow" title={`Reddit needs you in ${device.name}`}>
-        Reddit asked that browser to prove it is used by a person. In Chrome, click the Kinetic notification (or open the pinned Reddit tab) and solve the check.
-        Kinetic notices when it is done and carries on by itself.
+      <Alert tone="yellow" title={`Reddit wants a quick check in ${device.name}`}
+        action={<Button size="sm" variant="primary" loading={go.isPending} onClick={() => go.mutate()}>Continue</Button>}>
+        In Chrome, open the red <b>Kinetic</b> tab group (or click the Kinetic notification). If Reddit shows a check there, solve it.
+        If there is nothing to solve, click Continue.
       </Alert>
     </div>
   );
