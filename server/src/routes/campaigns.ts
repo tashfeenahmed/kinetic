@@ -13,6 +13,7 @@ import { BUILTIN_VARIABLES, buildVariables, missingVariables, render, varKey } f
 import { checkEmail } from '../lib/emailCheck.ts';
 import { isValidTimezone, nextWindow, timezones, WEEKDAYS } from '../lib/schedule.ts';
 import { attachLeads } from './leads.ts';
+import { MAX_ATTACHMENT_BYTES, resolveAttachments, type AssetRef } from './assets.ts';
 import { tagsFor } from './tags.ts';
 import { branchingSchema, parseBranching, validateBranching } from '../engine/branching.ts';
 import { abConfigPatchSchema, abConfigSchema, parseAbConfig } from '../engine/abtest.ts';
@@ -128,6 +129,8 @@ const variantInput = z.object({
   email_subject: z.string().max(1000).default(''),
   email_body: z.string().max(100_000).default(''),
   active: bool.default(true),
+  // Files uploaded with POST /api/email-assets (kind "attachment"); omitted = keep what the variant has.
+  attachments: z.array(z.object({ id: z.coerce.number().int().positive() })).max(10).optional(),
 });
 // Optional branching rules / A/B config; omitted = keep what the step has (null clears).
 const branchingInput = branchingSchema.nullable().optional();
@@ -144,6 +147,13 @@ const sequenceBody = z.object({ title: z.string().max(200).optional(), steps: z.
 /** Replaces a campaign's sequence, keeping ids of steps/variants that still exist. */
 export function saveSequence(ctx: Ctx, campaignId: number, steps: z.infer<typeof stepInput>[], title?: string) {
   const { db } = ctx;
+  const workspaceId = db.get<{ workspace_id: number }>('SELECT workspace_id FROM campaigns WHERE id = ?', [campaignId])!.workspace_id;
+  const files = (list: { id: number }[] | undefined): Row => {
+    if (list === undefined) return {};
+    const refs = resolveAttachments(ctx, workspaceId, list);
+    if (refs.reduce((n, f) => n + f.size, 0) > MAX_ATTACHMENT_BYTES) throw new HttpError(422, { error: 'validation_error', message: 'Attachments on one email are limited to 10 MB in total.' });
+    return { attachments: JSON.stringify(refs) };
+  };
   db.tx(() => {
     const keep = new Set<number>();
     const existing = new Set(db.all('SELECT id FROM sequence_steps WHERE campaign_id = ?', [campaignId]).map((r) => r.id as number));
@@ -162,9 +172,9 @@ export function saveSequence(ctx: Ctx, campaignId: number, steps: z.infer<typeof
       const extra: Row = {};
       if (s.branching !== undefined) extra.branching = s.branching && (s.branching.rules.length || s.branching.else.type !== 'continue' || s.branching.max_visits || s.branching.check_after_days !== undefined) ? JSON.stringify(s.branching) : null;
       if (s.ab_test !== undefined) extra.ab_test = s.ab_test ? JSON.stringify(abConfigSchema.parse(s.ab_test)) : null;
-      const mainId = upsert({ step_order: order, variant_of_step_id: null, email_subject: s.email_subject, email_body: s.email_body, wait_in_days: order === 1 ? 0 : s.wait_in_days, thread_reply: order === 1 ? 0 : s.thread_reply ? 1 : 0, active: s.active ? 1 : 0, ...extra }, s.id);
+      const mainId = upsert({ step_order: order, variant_of_step_id: null, email_subject: s.email_subject, email_body: s.email_body, wait_in_days: order === 1 ? 0 : s.wait_in_days, thread_reply: order === 1 ? 0 : s.thread_reply ? 1 : 0, active: s.active ? 1 : 0, ...files(s.attachments), ...extra }, s.id);
       for (const v of s.variants) {
-        upsert({ step_order: order, variant_of_step_id: mainId, email_subject: v.email_subject, email_body: v.email_body, wait_in_days: order === 1 ? 0 : s.wait_in_days, thread_reply: order === 1 ? 0 : s.thread_reply ? 1 : 0, active: v.active ? 1 : 0 }, v.id);
+        upsert({ step_order: order, variant_of_step_id: mainId, email_subject: v.email_subject, email_body: v.email_body, wait_in_days: order === 1 ? 0 : s.wait_in_days, thread_reply: order === 1 ? 0 : s.thread_reply ? 1 : 0, active: v.active ? 1 : 0, ...files(v.attachments) }, v.id);
       }
     });
     for (const id of existing) if (!keep.has(id)) db.run('DELETE FROM sequence_steps WHERE id = ?', [id]);
@@ -173,6 +183,8 @@ export function saveSequence(ctx: Ctx, campaignId: number, steps: z.infer<typeof
   });
 }
 
+const attachmentList = (json: unknown): AssetRef[] => { try { return JSON.parse(String(json || '[]')); } catch { return []; } };
+
 export function sequenceJson(ctx: Ctx, campaignId: number) {
   const steps = loadSteps(ctx, campaignId);
   const out = [];
@@ -180,8 +192,8 @@ export function sequenceJson(ctx: Ctx, campaignId: number) {
     const main = rows.find((r) => !r.variant_of_step_id) ?? rows[0]!;
     out.push({
       id: main.id, step_order: order, email_subject: main.email_subject, email_body: main.email_body,
-      wait_in_days: main.wait_in_days, thread_reply: !!main.thread_reply, active: !!main.active,
-      variants: rows.filter((r) => r.id !== main.id).map((v) => ({ id: v.id, email_subject: v.email_subject, email_body: v.email_body, active: !!v.active })),
+      wait_in_days: main.wait_in_days, thread_reply: !!main.thread_reply, active: !!main.active, attachments: attachmentList(main.attachments),
+      variants: rows.filter((r) => r.id !== main.id).map((v) => ({ id: v.id, email_subject: v.email_subject, email_body: v.email_body, active: !!v.active, attachments: attachmentList(v.attachments) })),
       branching: main.branching ? parseBranching(main.branching) : null,
       ab_test: main.ab_test ? parseAbConfig(main.ab_test) : null,
       ab_winner_step_id: main.ab_winner_step_id ?? null,
@@ -455,7 +467,7 @@ export function campaignRoutes(app: FastifyInstance, ctx: Ctx) {
     return { data: { success: true } };
   }, { body: testBody });
 
-  const previewBody = z.object({ email_subject: z.string(), email_body: z.string(), lead_id: z.coerce.number().int().optional(), sender_email_id: z.coerce.number().int().optional(), thread_reply: z.boolean().optional(), step_order: z.coerce.number().int().optional() });
+  const previewBody = z.object({ email_subject: z.string(), email_body: z.string(), lead_id: z.coerce.number().int().optional(), sender_email_id: z.coerce.number().int().optional(), thread_reply: z.boolean().optional(), step_order: z.coerce.number().int().optional(), attachments: z.array(z.object({ id: z.coerce.number().int().positive() })).max(10).default([]) });
   sr.post('/api/campaigns/:id/preview', 'Render a step for a lead', (req) => {
     const a = auth(req);
     const c = getCampaign(a.workspaceId, idParam(req));
@@ -472,7 +484,11 @@ export function campaignRoutes(app: FastifyInstance, ctx: Ctx) {
     const vars = buildVariables({ lead: { ...lead, email: lead.email, custom_variables: JSON.parse(lead.custom_variables || '{}') }, sender: { name: sender.name, email: sender.email, signature: sender.email_signature }, extra: { UNSUBSCRIBE_LINK: 'x' } });
     const missing = [...new Set([...missingVariables(b.email_subject, vars), ...missingVariables(b.email_body, vars)])];
     const errors = check.errors.filter((e) => !(e.code === 'leftover_variable' && missing.includes(varKey(e.excerpt!.slice(1, -1)))));
-    return { data: { subject: message.subject, text: message.text, html: message.html ?? null, lead: { id: lead.id, email: lead.email }, missing_variables: missing, errors, warnings: check.warnings } };
+    const files = resolveAttachments(ctx, a.workspaceId, b.attachments);
+    const warnings = [...check.warnings];
+    if (c.plain_text && /!\[[^\]]*\]\(|<img\b/i.test(b.email_body)) warnings.push({ code: 'plain_text_images', message: 'This campaign sends plain text, so images are left out. Turn off "Send as plain text" in Settings to show them.' });
+    if (files.length) warnings.push({ code: 'attachments', message: (b.step_order ?? 1) === 1 ? 'Attachments in a first cold email often send it to spam. A link, or attaching in a follow-up, is safer.' : 'Attachments in cold emails can hurt deliverability.' });
+    return { data: { subject: message.subject, text: message.text, html: message.html ?? null, lead: { id: lead.id, email: lead.email }, missing_variables: missing, errors, warnings, attachments: files } };
   }, { body: previewBody });
 
   // ---- leads in campaign ----

@@ -60,7 +60,11 @@ export interface Variant {
   email_subject: string;
   email_body: string;
   active: boolean;
+  attachments?: AssetRef[];
 }
+
+/** A file uploaded for emails (POST /api/email-assets). */
+export interface AssetRef { id: number; filename: string; size: number; content_type: string }
 
 export interface Step extends Variant {
   step_order?: number;
