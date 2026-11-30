@@ -11,7 +11,8 @@ import { anyPageOnSite, pageFor } from './sites/pages.ts';
 
 const TICK = 'kinetic-tick';
 const SOON = 'kinetic-soon';
-const STALE_MS = 45 * 60_000;
+// A task still running after the server's lease (20 min) is given up, so the browser takes new work.
+const STALE_MS = 20 * 60_000;
 const VERSION = chrome.runtime.getManifest().version;
 
 const SITE_HOSTS: Record<string, string[]> = {
@@ -70,7 +71,13 @@ async function tick() {
       if (alive?.busy) return;
       if (Date.now() - cur.startedAt < 60_000) return; // just dispatched
     }
-    if (cur) await setCurrent(null);
+    if (cur) {
+      // Tell the tab to drop a task that outlived its lease (the server has handed it back already).
+      await chrome.tabs.sendMessage(cur.tabId, { type: 'kinetic:abort', taskId: cur.id }).catch(() => {});
+      // A fresh page drops whatever the stuck task was waiting on, so the next task isn't refused as "busy".
+      if (Date.now() - cur.startedAt >= STALE_MS) await chrome.tabs.reload(cur.tabId).catch(() => {});
+      await setCurrent(null);
+    }
     await pollAndRun();
   } catch (e) {
     console.warn('[kinetic] tick failed', e);
@@ -211,7 +218,7 @@ async function ensureContentScript(tabId: number, site: Site) {
 
 // ---- messages from content scripts, popup and options --------------------------------
 
-type UiMessage = { type: 'kinetic:tick' } | { type: 'kinetic:pause'; paused: boolean } | { type: 'kinetic:status' } | { type: 'kinetic:paired' } | { type: 'kinetic:solved'; site?: Site };
+type UiMessage = { type: 'kinetic:sleep'; ms: number } | { type: 'kinetic:tick' } | { type: 'kinetic:pause'; paused: boolean } | { type: 'kinetic:status' } | { type: 'kinetic:paired' } | { type: 'kinetic:solved'; site?: Site };
 
 chrome.runtime.onMessage.addListener((msg: WorkerMessage | UiMessage, sender, sendResponse) => {
   handle(msg, sender).then((data) => sendResponse({ ok: true, data }), (e: Error) => sendResponse({ ok: false, error: e.message }));
@@ -272,6 +279,10 @@ async function handle(msg: WorkerMessage | UiMessage, sender: chrome.runtime.Mes
       return { paused_until: until };
     }
     case 'kinetic:captured':
+      return null;
+    case 'kinetic:sleep':
+      // Pacing waits for content scripts in hidden tabs (their own timers are throttled to ~1/min).
+      await new Promise((r) => setTimeout(r, Math.max(0, Math.min(Number(msg.ms) || 0, 60_000))));
       return null;
     case 'kinetic:tick':
       void tick();

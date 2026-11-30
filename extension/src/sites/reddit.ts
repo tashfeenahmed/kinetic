@@ -45,8 +45,8 @@ const postRecord = (p: RedditPost): Rec => ({
 async function shownPage(selector: string): Promise<string> {
   await waitFor(selector, 15_000);
   await sleep(humanDelay([900, 1800]));
-  // Look around a little, like a person reading the page.
-  await humanScroll({ steps: 2 + Math.floor(Math.random() * 3) });
+  // Look around a little, like a person reading the page (only when it is on screen: a hidden tab doesn't render).
+  if (!document.hidden) await humanScroll({ steps: 2 + Math.floor(Math.random() * 3) });
   return document.documentElement.outerHTML;
 }
 
@@ -61,7 +61,7 @@ async function readFeed(ctx: TaskCtx, startUrl: string, maxPages: number, onPage
   let url: string | null = startUrl;
   for (let n = 0; url && n < maxPages; n++) {
     const { status, html } = n === 0 && firstHtml ? { status: 200, html: firstHtml } : await page(url);
-    if (n > 0) await humanScroll({ steps: 2 + Math.floor(Math.random() * 3) });
+    if (n > 0 && !document.hidden) await humanScroll({ steps: 2 + Math.floor(Math.random() * 3) });
     if (status === 404 || status === 403) throw new Error(`Reddit would not show ${startUrl} (HTTP ${status}). The subreddit may be private, banned or misspelt.`);
     const { posts, nextUrl } = parseListingHtml(html);
     const more = await onPage(posts);
