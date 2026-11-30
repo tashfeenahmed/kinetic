@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Eye, File, FileArchive, FileImage, FileSpreadsheet, FileText, ImageOff, Paperclip, X } from 'lucide-react';
-import { cx, Textarea } from '../../components/ui.tsx';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { Download, Eye, File, FileArchive, FileImage, FileSpreadsheet, FileText, ImageOff, ImagePlus, Loader2, Paperclip, X } from 'lucide-react';
+import { cx, Textarea, useUi } from '../../components/ui.tsx';
+import { api, errorMessage } from '../../lib/api.ts';
+import type { AssetRef } from '../campaign/types.ts';
 import { emailMarkdownToHtml } from '../../lib/emailMarkdown.ts';
 import { fileToBase64 } from '../leads/types.ts';
 
@@ -69,7 +71,9 @@ export function EmailHtml({ html, collapseQuotes = true }: { html: string; colla
   const [showImages, setShowImages] = useState(false);
   const [showQuoted, setShowQuoted] = useState(false);
   const clean = useMemo(() => html.replace(/<meta[^>]*http-equiv[^>]*>/gi, '').replace(/<script[\s\S]*?<\/script\s*>/gi, ''), [html]);
-  const hasRemote = useMemo(() => REMOTE.test(clean), [clean]);
+  // Images uploaded to Kinetic itself (/img/...) always show; they can't track anyone.
+  const own = `${window.location.origin}/img/`;
+  const hasRemote = useMemo(() => REMOTE.test(clean.split(own).join('/img/')), [clean, own]);
   // Only fold quotes when something is left to show (a bare forward is all "quote").
   const hasQuote = useMemo(() => {
     if (!collapseQuotes) return false;
@@ -81,11 +85,11 @@ export function EmailHtml({ html, collapseQuotes = true }: { html: string; colla
   }, [clean, collapseQuotes]);
 
   const remote = showImages ? ' https: http:' : '';
-  const csp = `default-src 'none'; img-src data:${remote}; style-src 'unsafe-inline'${remote}; font-src data:${remote}`;
+  const csp = `default-src 'none'; img-src data: ${window.location.origin}${remote}; style-src 'unsafe-inline'${remote}; font-src data:${remote}`;
   const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank">`
     + `<style>${FRAME_CSS}${hasQuote && !showQuoted ? `${QUOTE_SEL}{display:none!important}` : ''}`
     // Blocked web images keep their space but don't show a broken-image icon.
-    + `${hasRemote && !showImages ? 'img[src^="http"],img[src^="//"]{visibility:hidden}' : ''}</style></head><body>${clean}</body></html>`;
+    + `${hasRemote && !showImages ? `img[src^="http"]:not([src^="${own}"]),img[src^="//"]{visibility:hidden}` : ''}</style></head><body>${clean}</body></html>`;
 
   useEffect(() => {
     const frame = ref.current;
@@ -182,12 +186,87 @@ export function AttachmentList({ items, hideInline, className }: { items?: Attac
   );
 }
 
-/** Message box that takes Markdown (**bold**, _italic_, [link](url), - lists), with a preview of the formatted email. */
+/** Uploads a file for use in emails: an image to place in a body, or an attachment for a sequence step. */
+export async function uploadAsset(file: File, kind: 'image' | 'attachment') {
+  const r = await api.post('/api/email-assets', { kind, filename: file.name || (kind === 'image' ? 'image.png' : 'file'), content_base64: await fileToBase64(file), content_type: file.type || undefined });
+  return r.data as AssetRef & { url: string | null };
+}
+
+const IMAGE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp';
+const imageFiles = (list: FileList | File[] | null | undefined) => Array.from(list ?? []).filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
+
+/**
+ * Places images in a Markdown body: uploads them and inserts ![name](url) at the cursor.
+ * Returns handlers for an "Image" button, paste and drag-and-drop on the textarea.
+ */
+export function useImageInsert(ref: RefObject<HTMLTextAreaElement | null>, value: string | (() => string), onChange: (v: string) => void) {
+  const { toast } = useUi();
+  const [busy, setBusy] = useState(0);
+  const current = () => (typeof value === 'function' ? value() : value);
+  const latest = useRef(current);
+  latest.current = current;
+  const insert = async (files: File[]) => {
+    for (const f of files) {
+      setBusy((b) => b + 1);
+      try {
+        const a = await uploadAsset(f, 'image');
+        const alt = (f.name || 'image').replace(/\.[a-z0-9]+$/i, '').replace(/[[\]]/g, '');
+        const v = latest.current();
+        const el = ref.current;
+        const at = el ? Math.min(el.selectionEnd ?? v.length, v.length) : v.length;
+        const before = v.slice(0, at);
+        const tag = `${before && !before.endsWith('\n') ? '\n' : ''}![${alt}](${a.url})\n`;
+        const next = before + tag + v.slice(at);
+        latest.current = () => next;
+        onChange(next);
+        requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at + tag.length, at + tag.length); });
+      } catch (e) {
+        toast(errorMessage(e), 'error');
+      } finally {
+        setBusy((b) => b - 1);
+      }
+    }
+  };
+  return {
+    busy: busy > 0,
+    pick: (list: FileList | null) => { const imgs = imageFiles(list); if (imgs.length) void insert(imgs); },
+    textareaProps: {
+      onPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+        const imgs = imageFiles(e.clipboardData?.files);
+        if (imgs.length) { e.preventDefault(); void insert(imgs); }
+      },
+      onDragOver: (e: React.DragEvent<HTMLTextAreaElement>) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); },
+      onDrop: (e: React.DragEvent<HTMLTextAreaElement>) => {
+        const imgs = imageFiles(e.dataTransfer?.files);
+        if (imgs.length) { e.preventDefault(); void insert(imgs); }
+      },
+    },
+  };
+}
+
+/** "Image" button that uploads pictures and places them in the body. */
+export function ImageButton({ img, className }: { img: ReturnType<typeof useImageInsert>; className?: string }) {
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => ref.current?.click()} disabled={img.busy}
+        className={cx('inline-flex items-center gap-1 rounded-md px-2 py-1 text-[13px] text-slate-600 hover:bg-slate-100 disabled:opacity-60', className)}
+        title="Place an image in the email (you can also paste or drop one)">
+        {img.busy ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />} {img.busy ? 'Uploading' : 'Image'}
+      </button>
+      <input ref={ref} type="file" accept={IMAGE_ACCEPT} multiple className="hidden" onChange={(e) => { img.pick(e.target.files); e.target.value = ''; }} />
+    </>
+  );
+}
+
+/** Message box that takes Markdown (**bold**, _italic_, [link](url), - lists) and images, with a preview of the formatted email. */
 export function MarkdownEditor({ value, onChange, rows = 6, placeholder, onKeyDown, className, autoFocus }: {
   value: string; onChange: (v: string) => void; rows?: number; placeholder?: string; className?: string; autoFocus?: boolean;
   onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 }) {
   const [preview, setPreview] = useState(false);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const img = useImageInsert(ta, value, onChange);
   const html = useMemo(() => (preview ? emailMarkdownToHtml(value) : ''), [preview, value]);
   return (
     <div>
@@ -196,15 +275,18 @@ export function MarkdownEditor({ value, onChange, rows = 6, placeholder, onKeyDo
           {value.trim() ? <EmailHtml html={html} collapseQuotes={false} /> : <span className="text-sm text-slate-400">Nothing to preview yet.</span>}
         </div>
       ) : (
-        <Textarea rows={rows} className={className} placeholder={placeholder} value={value} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} />
+        <Textarea ref={ta} rows={rows} className={className} placeholder={placeholder} value={value} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} {...img.textareaProps} />
       )}
       <div className="mt-1 flex items-center gap-2 text-[11.5px] text-slate-400">
-        <span className="truncate" title="Markdown: **bold**, _italic_, [link text](https://…), - bullet list, 1. numbered list, > quote">
+        <span className="truncate" title="Markdown: **bold**, _italic_, [link text](https://…), - bullet list, 1. numbered list, > quote. Paste or drop an image to place it.">
           Markdown works: <code>**bold**</code> <code>_italic_</code> <code>[link](url)</code> <code>- list</code>
         </span>
-        <button type="button" onClick={() => setPreview((p) => !p)} className="ml-auto shrink-0 rounded px-1.5 py-0.5 font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800">
-          {preview ? 'Edit' : 'Preview'}
-        </button>
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          {!preview && <ImageButton img={img} className="text-[11.5px]" />}
+          <button type="button" onClick={() => setPreview((p) => !p)} className="rounded px-1.5 py-0.5 font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800">
+            {preview ? 'Edit' : 'Preview'}
+          </button>
+        </span>
       </div>
     </div>
   );

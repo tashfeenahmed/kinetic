@@ -6,6 +6,8 @@ import { markdownToHtml } from '../lib/markdown.ts';
 import { escapeHtml, htmlToText, looksLikeHtml, textToHtml } from '../lib/html.ts';
 import { hmacSha256, randomToken } from '../lib/crypto.ts';
 import { domainOf } from '../lib/dns.ts';
+import { readFileSync } from 'node:fs';
+import { stepFiles } from '../routes/assets.ts';
 
 export const newMessageId = (senderEmail: string) => `${randomToken(18)}@${domainOf(senderEmail) || 'kinetic.local'}`;
 
@@ -42,6 +44,8 @@ export interface Composed {
   trackingToken: string;
   /** The step as rendered for this lead, before quoting and tracking (for the pre-send check). */
   rendered: { subject: string; body: string; threaded: boolean };
+  /** The step's attached files, as recorded on the sent row (sent_emails.attachments). */
+  files: { filename: string; content_type: string; size: number; path: string }[];
 }
 
 /** Builds the exact message for one campaign step to one lead. */
@@ -106,9 +110,11 @@ export function composeCampaignEmail(ctx: Ctx, input: ComposeInput): Composed {
   }
 
   const references = threaded ? referenceChain(ctx, previous!) : [];
+  const files = stepFiles(ctx, step.attachments);
   return {
     trackingToken: token,
     rendered: { subject, body: renderedBody, threaded },
+    files,
     message: {
       from: { name: sender.name, email: sender.email },
       to: lead.first_name || lead.last_name ? `"${`${lead.first_name} ${lead.last_name}`.trim().replace(/"/g, '')}" <${lead.email}>` : lead.email,
@@ -119,6 +125,7 @@ export function composeCampaignEmail(ctx: Ctx, input: ComposeInput): Composed {
       inReplyTo: threaded ? previous!.message_id : null,
       references,
       headers,
+      ...(files.length ? { attachments: files.map((f) => ({ filename: f.filename, content: readFileSync(f.path), contentType: f.content_type })) } : {}),
     },
   };
 }

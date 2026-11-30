@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Braces, ChevronDown, Clock, CornerDownRight, Eye, Plus, Save, Send, Trash2, Trophy, X } from 'lucide-react';
+import { AlertTriangle, Braces, ChevronDown, Clock, CornerDownRight, Eye, Loader2, Paperclip, Plus, Save, Send, Trash2, Trophy, X } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { Alert, Badge, Button, Card, Field, Input, Loading, Modal, Popover, Select, Textarea, Toggle, cx, useUi } from '../../components/ui.tsx';
-import { AB_DEFAULTS, type Action, type Campaign, type Step, type Variant, variantLetter } from './types.ts';
+import { AB_DEFAULTS, type Action, type AssetRef, type Campaign, type Step, type Variant, variantLetter } from './types.ts';
 import { RuleSummary, StepRulesEditor } from './StepRules.tsx';
 import { AbTestPanel } from './AbTestPanel.tsx';
-import { EmailHtml } from '../inbox/shared.tsx';
+import { EmailHtml, fmtSize, ImageButton, uploadAsset, useImageInsert } from '../inbox/shared.tsx';
 
 const BUILTINS = [
   ['FIRST_NAME', 'First name'], ['LAST_NAME', 'Last name'], ['EMAIL', 'Email'], ['COMPANY', 'Company'], ['TITLE', 'Title'],
@@ -50,16 +50,57 @@ function VariablePicker({ onPick }: { onPick: (key: string) => void }) {
   );
 }
 
+/** Files attached to the variant: uploaded right away, saved with the sequence. */
+function StepAttachments({ files, onChange }: { files: AssetRef[]; onChange: (f: AssetRef[]) => void }) {
+  const { toast } = useUi();
+  const ref = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const latest = useRef(files);
+  latest.current = files;
+  const add = async (list: FileList | null) => {
+    if (!list?.length) return;
+    setBusy(true);
+    try {
+      for (const f of Array.from(list)) {
+        if (latest.current.length >= 10) { toast('Up to 10 files per email.', 'error'); break; }
+        try {
+          const a = await uploadAsset(f, 'attachment');
+          const next = [...latest.current, { id: a.id, filename: a.filename, size: a.size, content_type: a.content_type }];
+          latest.current = next;
+          onChange(next);
+        } catch (e) { toast(errorMessage(e), 'error'); }
+      }
+    } finally { setBusy(false); }
+  };
+  const total = files.reduce((n, f) => n + f.size, 0);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" icon={busy ? <Loader2 className="size-3.5 animate-spin" /> : <Paperclip className="size-3.5" />} disabled={busy} onClick={() => ref.current?.click()}>
+        {busy ? 'Uploading' : 'Attach files'}
+      </Button>
+      <input ref={ref} type="file" multiple className="hidden" onChange={(e) => { void add(e.target.files); e.target.value = ''; }} />
+      {files.map((f, i) => (
+        <span key={f.id} className="inline-flex items-center gap-1 rounded-md bg-slate-100 py-0.5 pl-2 pr-1 text-xs text-slate-700">
+          <a href={`/api/email-assets/${f.id}/download`} className="hover:underline">{f.filename}</a> <span className="text-slate-400">{fmtSize(f.size)}</span>
+          <button onClick={() => onChange(files.filter((_, j) => j !== i))} className="rounded p-0.5 hover:bg-slate-200" aria-label={`Remove ${f.filename}`}><X className="size-3" /></button>
+        </span>
+      ))}
+      {total > 10 * 1024 * 1024 && <span className="text-xs text-red-600">Attachments are limited to 10 MB in total.</span>}
+    </div>
+  );
+}
+
 type Issue = { code: string; message: string; excerpt?: string };
 
 function Preview({ campaign, step, stepIndex, variant, previousSubject }: { campaign: Campaign; step: Step; stepIndex: number; variant: Variant; previousSubject: string }) {
-  const [data, setData] = useState<{ subject: string; text: string; html: string | null; missing_variables: string[]; errors?: Issue[]; warnings?: Issue[]; lead: { email: string } } | null>(null);
+  const [data, setData] = useState<{ subject: string; text: string; html: string | null; missing_variables: string[]; errors?: Issue[]; warnings?: Issue[]; lead: { email: string }; attachments?: AssetRef[] } | null>(null);
   const [error, setError] = useState('');
   const threaded = stepIndex > 0 && step.thread_reply;
+  const fileIds = (variant.attachments ?? []).map((f) => f.id).join(',');
   useEffect(() => {
     const t = setTimeout(async () => {
       try {
-        const r = await api.post(`/api/campaigns/${campaign.id}/preview`, { email_subject: threaded ? previousSubject : variant.email_subject, email_body: variant.email_body, thread_reply: !!threaded, step_order: stepIndex + 1 });
+        const r = await api.post(`/api/campaigns/${campaign.id}/preview`, { email_subject: threaded ? previousSubject : variant.email_subject, email_body: variant.email_body, thread_reply: !!threaded, step_order: stepIndex + 1, attachments: fileIds ? fileIds.split(',').map((id) => ({ id: Number(id) })) : [] });
         setData(r.data);
         setError('');
       } catch (e) {
@@ -67,7 +108,7 @@ function Preview({ campaign, step, stepIndex, variant, previousSubject }: { camp
       }
     }, 450);
     return () => clearTimeout(t);
-  }, [campaign.id, variant.email_subject, variant.email_body, threaded, previousSubject, stepIndex]);
+  }, [campaign.id, variant.email_subject, variant.email_body, threaded, previousSubject, stepIndex, fileIds]);
 
   return (
     <Card title={<span className="flex items-center gap-2"><Eye className="size-4 text-slate-400" />Preview</span>} description={data ? `As ${data.lead.email} would see it` : 'Rendered with a real lead from this campaign'}>
@@ -92,6 +133,15 @@ function Preview({ campaign, step, stepIndex, variant, previousSubject }: { camp
             {data.html && data.text.trim() ? <EmailHtml html={data.html} collapseQuotes={false} />
               : <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">{data.text || <span className="text-slate-400">Start writing to see a preview.</span>}</div>}
             {threaded && <div className="mt-3 border-l-2 border-slate-200 pl-3 text-xs text-slate-400">Previous email quoted below, as in a normal reply.</div>}
+            {!!data.attachments?.length && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {data.attachments.map((f) => (
+                  <span key={f.id} className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700">
+                    <Paperclip className="size-3 text-slate-400" />{f.filename} <span className="text-slate-400">{fmtSize(f.size)}</span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -146,6 +196,9 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
   const subjectRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const lastField = useRef<'subject' | 'body'>('body');
+  const bodySetter = useRef<(v: string) => void>(() => {});
+  const bodyValue = useRef('');
+  const img = useImageInsert(bodyRef, () => bodyValue.current, (v) => bodySetter.current(v));
 
   useEffect(() => {
     if (seq.data && !steps) setSteps(seq.data.steps.length ? seq.data.steps : [emptyStep(1)]);
@@ -196,6 +249,8 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
     else Object.assign(s.variants[vIndex - 1]!, patch);
   });
   const updateStep = (patch: Partial<Step>) => update((d) => Object.assign(d[si]!, patch));
+  bodyValue.current = variant.email_body;
+  bodySetter.current = (v) => updateVariant({ email_body: v });
 
   const insertVar = (key: string) => {
     const token = `{${key}}`;
@@ -231,7 +286,7 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
   const addVariant = () => {
     update((d) => {
       const s = d[si]!;
-      s.variants.push({ email_subject: s.email_subject, email_body: s.email_body, active: true });
+      s.variants.push({ email_subject: s.email_subject, email_body: s.email_body, active: true, attachments: [...(s.attachments ?? [])] });
       if (!s.ab_test) s.ab_test = { ...AB_DEFAULTS };
     });
     setVi(step.variants.length + 1);
@@ -340,7 +395,10 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
             <div>
               <div className="mb-1.5 flex items-center justify-between">
                 <span className="text-sm font-medium text-slate-700">Body</span>
-                <VariablePicker onPick={insertVar} />
+                <div className="flex items-center gap-1">
+                  <ImageButton img={img} />
+                  <VariablePicker onPick={insertVar} />
+                </div>
               </div>
               <Textarea
                 ref={bodyRef}
@@ -348,6 +406,7 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
                 value={variant.email_body}
                 onFocus={() => (lastField.current = 'body')}
                 onChange={(e) => updateVariant({ email_body: e.target.value })}
+                {...img.textareaProps}
                 placeholder={'Hi {FIRST_NAME},\n\nI noticed {COMPANY} is hiring SDRs…\n\n{SENDER_FIRST_NAME}'}
                 className="min-h-72"
               />
@@ -357,9 +416,14 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
                   <code className="rounded bg-slate-100 px-1">{'{FIRST_NAME}'}</code> inserts lead data, <code className="rounded bg-slate-100 px-1">{'{FIRST_NAME|there}'}</code> adds a fallback,
                   {' '}<code className="rounded bg-slate-100 px-1">{'{Hi|Hello|Hey}'}</code> picks one option per lead. Your mailbox signature is added automatically unless you place <code className="rounded bg-slate-100 px-1">{'{SIGNATURE}'}</code>.
                   {' '}Format with Markdown: <code className="rounded bg-slate-100 px-1">**bold**</code>, <code className="rounded bg-slate-100 px-1">_italic_</code>, <code className="rounded bg-slate-100 px-1">[link](https://…)</code>, <code className="rounded bg-slate-100 px-1">- list</code>
-                  {campaign.plain_text ? ' (this campaign sends plain text, so the formatting is left out; turn off "Send as plain text" in Settings to keep it).' : '.'}
+                  {campaign.plain_text ? ' (this campaign sends plain text, so the formatting and images are left out; turn off "Send as plain text" in Settings to keep them).' : '. Paste or drop an image to place it in the email.'}
                 </span>
               </p>
+            </div>
+
+            <div>
+              <div className="mb-1.5 text-sm font-medium text-slate-700">Attachments</div>
+              <StepAttachments files={variant.attachments ?? []} onChange={(f) => updateVariant({ attachments: f })} />
             </div>
 
             {step.variants.length > 0 && (

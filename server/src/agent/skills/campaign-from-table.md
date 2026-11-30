@@ -25,6 +25,7 @@ Schedule: `PUT /api/campaigns/{id}/schedule` `{ "monday": true, "tuesday": true,
 ```
 - Variables: `{FIRST_NAME}`, `{LAST_NAME}`, `{COMPANY}`, `{TITLE}`, `{EMAIL}`, `{SENDER_NAME}`, `{SENDER_FIRST_NAME}`, `{SIGNATURE}`, plus any custom variable mapped from the table (uppercased, spaces → `_`). Fallback: `{FIRST_NAME|there}`. Spintax: `{Hi|Hello}`.
 - Follow the Knowledge Hub tone; short, plain, one clear ask. Show the draft to the user (ask_user) before saving if they haven't seen it.
+- Images and attachments (only when the user asks; both hurt cold-email deliverability): upload with `POST /api/email-assets` `{ "kind": "image" | "attachment", "filename": "deck.pdf", "content_base64": "...", "content_type": "application/pdf" }`. An image returns a public `url`: place it in the body as `![alt](url)`. An attachment returns an `id`: add `"attachments": [{ "id": 7 }]` to the step or variant (max 10 files, 10 MB total; omit the field to keep the current files). `GET /api/email-assets/{id}/download` returns an uploaded file.
 - Preview: `POST /api/campaigns/{id}/preview` `{ "email_subject": "...", "email_body": "...", "lead_id"?: n }`.
 
 ## 4. Attach senders

@@ -8,7 +8,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: 5273,
-    proxy: { '/api': api, '/t/': api, '/u/': api, '/oauth': api, '/healthz': api },
+    proxy: { '/api': api, '/t/': api, '/u/': api, '/oauth': api, '/healthz': api, '/img/': api },
   },
   build: { outDir: 'dist', chunkSizeWarningLimit: 1500 },
 });

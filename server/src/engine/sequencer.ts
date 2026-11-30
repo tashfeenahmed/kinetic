@@ -358,6 +358,7 @@ async function sendSlot(ctx: Ctx, slot: Row): Promise<'sent' | 'failed' | 'cance
       body_text: message.text,
       tracking_token: trackingToken,
       sent_at: sentAt,
+      attachments: JSON.stringify(composed.files),
     });
     db.update('scheduled_emails', slot.id, { status: 'sent' });
 
