@@ -6,18 +6,19 @@ import {
 } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
 import { Page, PageHeader } from '../../components/Layout.tsx';
+import { CompanionGuide } from '../automations/CompanionGuide.tsx';
 import { Alert, Badge, Button, EmptyState, Field, Input, Loading, Menu, Modal, Pagination, Select, Tabs, Textarea, Toggle, cx, useUi } from '../../components/ui.tsx';
 
 // ---- types (mirror server/src/reddit/routes.ts) ----
 
 interface SubredditRow {
-  subreddit: string; enabled: boolean; rules: string; promo_policy: string; muted_reason: string | null; last_scanned_at: string | null;
+  subreddit: string; enabled: boolean; rules: string; promo_policy: string; muted_reason: string | null; last_scanned_at: string | null; source: string; added_at: string | null;
   stats: { seen: number; drafted: number; posted: number; rejected: number };
 }
 interface Project {
   id: number; name: string; offers: string; keywords: string[]; style: string; lookback_days: number; scan_every_hours: number; min_score: number;
   daily_draft_cap: number; per_subreddit_daily_cap: number; active: boolean; last_scan_at: string | null; subreddits: SubredditRow[];
-  account_ids: number[]; counts: Record<string, number>; balance: { posted: number; mentions: number };
+  account_ids: number[]; counts: Record<string, number>; balance: { posted: number; mentions: number }; search_queries: string[]; discovered_at: string | null;
 }
 interface Account { id: number; username: string; daily_cap: number; active: boolean; notes: string; last_seen_at: string | null; posted: number; device: { id: number; name: string; online: boolean } | null }
 interface Overview {
@@ -57,6 +58,7 @@ export function RedditPage() {
   const [projectId, setProjectId] = useState<number | null>(() => Number(localStorage.getItem('reddit.project')) || null);
   const [tab, setTab] = useState('review');
   const [creating, setCreating] = useState(false);
+  const [guide, setGuide] = useState(false);
   const project = ov.data?.projects.find((p) => p.id === projectId) ?? ov.data?.projects[0] ?? null;
   useEffect(() => { if (project) localStorage.setItem('reddit.project', String(project.id)); }, [project?.id]);
 
@@ -97,12 +99,12 @@ export function RedditPage() {
       {!d.projects.length ? (
         <Panel>
           <EmptyState icon={<MessagesSquare className="size-5" />} title="Find conversations worth joining"
-            description="A project watches the subreddits you choose, finds posts from the last week where someone needs what you offer, and drafts a natural reply for you to post."
+            description="Tell Kinetic what you offer. It finds the subreddits where people ask for it, spots the posts from the last week, and drafts a natural reply for you to post."
             action={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>Create a project</Button>} />
         </Panel>
       ) : project && (
         <>
-          <StatusStrip d={d} project={project} />
+          <StatusStrip d={d} project={project} onSetup={() => setGuide(true)} />
           <Tabs className="mb-5 mt-6" value={tab} onChange={setTab} items={[
             { id: 'review', label: 'Review', count: project.counts.new ?? 0 },
             { id: 'accepted', label: 'To post', count: project.counts.accepted ?? 0 },
@@ -118,15 +120,16 @@ export function RedditPage() {
           {tab === 'history' && <History project={project} />}
           {tab === 'subreddits' && <Subreddits project={project} />}
           {tab === 'setup' && <Setup project={project} d={d} />}
-          {tab === 'accounts' && <Accounts d={d} project={project} />}
+          {tab === 'accounts' && <Accounts d={d} project={project} onSetup={() => setGuide(true)} />}
         </>
       )}
-      {creating && <NewProject d={d} onClose={() => setCreating(false)} onCreated={(id) => { setProjectId(id); setTab('subreddits'); }} />}
+      <CompanionGuide open={guide} onClose={() => setGuide(false)} forReddit />
+      {creating && <NewProject d={d} onClose={() => setCreating(false)} onCreated={(id) => { setProjectId(id); setTab('review'); }} />}
     </Page>
   );
 }
 
-function StatusStrip({ d, project }: { d: Overview; project: Project }) {
+function StatusStrip({ d, project, onSetup }: { d: Overview; project: Project; onSetup: () => void }) {
   const running = d.scan?.status === 'running';
   const working = (project.counts.triage ?? 0) + (project.counts.reading ?? 0) + (project.counts.drafting ?? 0);
   const users = d.browsers.online.map((b) => b.reddit_user).filter(Boolean);
@@ -134,9 +137,8 @@ function StatusStrip({ d, project }: { d: Overview; project: Project }) {
     <div className="space-y-3">
       {!d.ai_ready && <Alert tone="yellow" title="AI is not set up">Kinetic needs a model to judge posts and draft replies. Add an OpenRouter key on the <Link className="font-medium underline" to="/integrations">Integrations</Link> page.</Alert>}
       {!d.browsers.paired && (
-        <Alert tone="blue" title="Connect a browser to read Reddit">
-          Reddit only shows its pages to real, logged-in browsers. Install the Kinetic Companion in Chrome, pair it, and log in to Reddit there.
-          Use one Chrome profile per Reddit account. <Link className="font-medium underline" to="/automations">Set up the Companion</Link>
+        <Alert tone="blue" title="Connect a browser to read Reddit" action={<Button size="sm" variant="primary" onClick={onSetup}>Set up the Companion</Button>}>
+          Reddit only shows its pages to real, logged-in browsers. Kinetic reads Reddit through the Companion extension in your Chrome, in a background tab. Use one Chrome profile per Reddit account.
         </Alert>
       )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -373,7 +375,11 @@ function History({ project }: { project: Project }) {
   );
 }
 
-// ---- subreddits ----
+// ---- subreddits (found by Kinetic) ----
+
+const SOURCES: Record<string, { label: string; tone: 'blue' | 'green' | 'gray' }> = {
+  found: { label: 'Found by Kinetic', tone: 'green' }, suggested: { label: 'Suggested by Kinetic', tone: 'blue' }, you: { label: 'Added by you', tone: 'gray' },
+};
 
 function Subreddits({ project }: { project: Project }) {
   const qc = useQueryClient();
@@ -381,55 +387,93 @@ function Subreddits({ project }: { project: Project }) {
   const [rows, setRows] = useState<(SubredditRow & { muted?: boolean })[]>(project.subreddits);
   const [adding, setAdding] = useState('');
   const [dirty, setDirty] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
   useEffect(() => { setRows(project.subreddits); setDirty(false); }, [project.id, project.subreddits]);
   const save = useMutation({
     mutationFn: (list: typeof rows) => api.put(`/api/reddit/projects/${project.id}/subreddits`, { subreddits: list.map((r) => ({ subreddit: r.subreddit, enabled: r.enabled, rules: r.rules, promo_policy: r.promo_policy, ...(r.muted === false ? { muted: false } : {}) })) }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['reddit'] }); setDirty(false); toast('Subreddits saved'); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['reddit'] }); setDirty(false); toast('Saved'); },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const rediscover = useMutation({
+    mutationFn: () => api.post(`/api/reddit/projects/${project.id}/discover`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['reddit'] }); toast('Kinetic looked again. New subreddits are added below.'); },
     onError: (e) => toast(errorMessage(e), 'error'),
   });
   const set = (i: number, patch: Partial<SubredditRow & { muted?: boolean }>) => { setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x))); setDirty(true); };
   const add = () => {
-    const names = adding.split(/[\s,]+/).map((s) => s.trim().replace(/^https?:\/\/[^/]*reddit\.com/i, '').replace(/^\/?r\//i, '').replace(/[/?#].*$/, '')).filter(Boolean);
+    const names = adding.split(/[\s,]+/).map((x) => x.trim().replace(/^https?:\/\/[^/]*reddit\.com/i, '').replace(/^\/?r\//i, '').replace(/[/?#].*$/, '')).filter(Boolean);
     const fresh = names.filter((n) => !rows.some((r) => r.subreddit.toLowerCase() === n.toLowerCase()));
     if (!fresh.length) return;
-    setRows((r) => [...r, ...fresh.map((subreddit) => ({ subreddit, enabled: true, rules: '', promo_policy: 'unknown', muted_reason: null, last_scanned_at: null, stats: { seen: 0, drafted: 0, posted: 0, rejected: 0 } }))]);
+    setRows((r) => [...r, ...fresh.map((subreddit) => ({ subreddit, enabled: true, rules: '', promo_policy: 'unknown', muted_reason: null, last_scanned_at: null, source: 'you', added_at: null, stats: { seen: 0, drafted: 0, posted: 0, rejected: 0 } }))]);
     setAdding('');
     setDirty(true);
   };
+  const planning = !project.discovered_at;
   return (
     <div className="space-y-4">
-      <Panel className="flex flex-wrap items-end gap-3">
-        <Field label="Add subreddits" hint="Names or links, separated by commas" className="min-w-64 flex-1">
-          <Input value={adding} placeholder="automation, n8n, smallbusiness" onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
-        </Field>
-        <Button icon={<Plus className="size-4" />} onClick={add}>Add</Button>
-        <Button variant="primary" disabled={!dirty} loading={save.isPending} onClick={() => save.mutate(rows)}>Save</Button>
-      </Panel>
-      {!rows.length && <Panel><EmptyState title="No subreddits yet" description="Add the communities where your buyers ask for help, like r/automation, r/n8n or r/smallbusiness." /></Panel>}
-      {rows.map((r, i) => (
-        <div key={r.subreddit} className="rounded-2xl bg-slate-50 p-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <a href={`https://www.reddit.com/r/${r.subreddit}/about/rules`} target="_blank" rel="noreferrer" className="text-[15px] font-semibold text-slate-900 hover:underline" title="Open the subreddit rules">r/{r.subreddit}</a>
-            {r.muted_reason && r.muted !== false && <Badge tone="orange">{r.muted_reason}</Badge>}
-            <span className="text-[13px] text-slate-500">{r.stats.seen} seen · {r.stats.drafted} drafted · {r.stats.posted} posted · {r.stats.rejected} rejected · scanned {ago(r.last_scanned_at)}</span>
-            <span className="ml-auto flex items-center gap-2">
-              {r.muted_reason && r.muted !== false && <Button size="sm" onClick={() => set(i, { muted: false, muted_reason: null })}>Unmute</Button>}
-              <Toggle checked={r.enabled} onChange={(v) => set(i, { enabled: v })} label="Watch" />
-              <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} aria-label={`Remove r/${r.subreddit}`} onClick={() => { setRows((x) => x.filter((_, j) => j !== i)); setDirty(true); }} />
-            </span>
+      <Panel className="space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="max-w-2xl">
+            <h3 className="text-[15px] font-semibold text-slate-900">Kinetic finds the subreddits</h3>
+            <p className="mt-0.5 text-[13px] text-slate-600">
+              Every scan also searches all of Reddit for what people write when they need you. Subreddits where good posts keep turning up are added here.
+              Ones that never have a fit are retired. Remove any you don't want and Kinetic will not add it again.
+            </p>
           </div>
-          <div className="mt-3 grid gap-3 sm:grid-cols-[200px_1fr]">
-            <Field label="Links and promotion">
-              <Select value={r.promo_policy} onChange={(e) => set(i, { promo_policy: e.target.value })}>
-                {Object.entries(POLICIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </Select>
-            </Field>
-            <Field label="Rules to respect" hint="Drafts follow these. Paste the important rules from the subreddit's sidebar.">
-              <Textarea rows={2} value={r.rules} placeholder="No self-promotion. No links in comments. Be specific." onChange={(e) => set(i, { rules: e.target.value })} />
-            </Field>
-          </div>
+          <span className="flex gap-2">
+            <Button icon={<Sparkles className="size-4" />} loading={rediscover.isPending} onClick={() => rediscover.mutate()}>Look for more now</Button>
+            <Button variant="primary" disabled={!dirty} loading={save.isPending} onClick={() => save.mutate(rows)}>Save</Button>
+          </span>
         </div>
-      ))}
+        <div>
+          <div className="mb-1.5 text-[12px] font-medium uppercase tracking-wide text-slate-400">What Kinetic searches for</div>
+          {planning ? <p className="text-[13px] text-slate-500">Planning where to look. This takes a minute after a project is created.</p> : (
+            <div className="flex flex-wrap gap-1.5">{project.search_queries.map((q) => <span key={q} className="rounded-full bg-white px-2.5 py-1 text-[13px] text-slate-700">"{q}"</span>)}</div>
+          )}
+        </div>
+      </Panel>
+
+      {!rows.length && <Panel><EmptyState icon={<Loader2 className="size-5 animate-spin" />} title="Finding subreddits" description="Kinetic is planning where your buyers ask for help. Subreddits appear here shortly." /></Panel>}
+      <div className="space-y-2">
+        {rows.map((r, i) => {
+          const src = SOURCES[r.source] ?? SOURCES.you!;
+          const muted = !!r.muted_reason && r.muted !== false;
+          return (
+            <div key={r.subreddit} className={cx('rounded-2xl bg-slate-50 px-4 py-3', (muted || !r.enabled) && 'opacity-70')}>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <a href={`https://www.reddit.com/r/${r.subreddit}/`} target="_blank" rel="noreferrer" className="text-[15px] font-semibold text-slate-900 hover:underline">r/{r.subreddit}</a>
+                <Badge tone={src.tone}>{src.label}</Badge>
+                {muted && <Badge tone="orange">{r.muted_reason}</Badge>}
+                {r.promo_policy !== 'unknown' && <Badge>{POLICIES[r.promo_policy]}</Badge>}
+                <span className="text-[13px] text-slate-500">{r.stats.seen} seen · {r.stats.drafted} drafted · {r.stats.posted} posted</span>
+                <span className="ml-auto flex items-center gap-2">
+                  {muted && <Button size="sm" onClick={() => set(i, { muted: false, muted_reason: null })}>Bring back</Button>}
+                  <Button size="sm" variant="ghost" onClick={() => setOpen(open === r.subreddit ? null : r.subreddit)}>{open === r.subreddit ? 'Close' : 'Rules'}</Button>
+                  <Toggle checked={r.enabled} onChange={(v) => set(i, { enabled: v })} label="Watch" />
+                  <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} aria-label={`Remove r/${r.subreddit}`} title="Remove. Kinetic will not add it again." onClick={() => { setRows((x) => x.filter((_, j) => j !== i)); setDirty(true); }} />
+                </span>
+              </div>
+              {open === r.subreddit && (
+                <div className="mt-3 grid gap-3 sm:grid-cols-[200px_1fr]">
+                  <Field label="Links and promotion">
+                    <Select value={r.promo_policy} onChange={(e) => set(i, { promo_policy: e.target.value })}>
+                      {Object.entries(POLICIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                    </Select>
+                  </Field>
+                  <Field label="Rules to respect" hint={<>Drafts follow these. <a className="underline" href={`https://www.reddit.com/r/${r.subreddit}/about/rules`} target="_blank" rel="noreferrer">Open the rules</a></>}>
+                    <Textarea rows={2} value={r.rules} placeholder="No self-promotion. No links in comments." onChange={(e) => set(i, { rules: e.target.value })} />
+                  </Field>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-[13px] text-slate-500">
+        <span>Know one Kinetic missed?</span>
+        <Input className="h-8 w-56" value={adding} placeholder="subreddit name" onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
+        <Button size="sm" icon={<Plus className="size-3.5" />} onClick={add}>Add</Button>
+      </div>
     </div>
   );
 }
@@ -516,7 +560,7 @@ function Setup({ project, d }: { project: Project; d: Overview }) {
 
 // ---- accounts ----
 
-function Accounts({ d, project }: { d: Overview; project: Project }) {
+function Accounts({ d, project, onSetup }: { d: Overview; project: Project; onSetup: () => void }) {
   const qc = useQueryClient();
   const { toast } = useUi();
   const patch = useMutation({
@@ -550,10 +594,11 @@ function Accounts({ d, project }: { d: Overview; project: Project }) {
         <h3 className="text-[15px] font-semibold text-slate-900">Add an account</h3>
         <ol className="list-decimal space-y-1 pl-4">
           <li>In Chrome, add a new profile for the account.</li>
-          <li>Install the Kinetic Companion there and pair it from <Link to="/automations" className="font-medium text-slate-900 underline">Automations</Link>.</li>
+          <li>Install the Kinetic Companion there and pair it.</li>
           <li>Log in to Reddit in that profile.</li>
           <li>Run a scan. The account appears here.</li>
         </ol>
+        <Button className="mt-2" variant="primary" onClick={onSetup}>Show me how</Button>
         <p className="pt-2">Use established accounts with a real history in your subreddits. Many subreddits hide comments from new or low-karma accounts.</p>
         <p>Kinetic never posts and never puts two of your accounts in the same thread.</p>
       </Panel>
@@ -568,20 +613,17 @@ function NewProject({ d, onClose, onCreated }: { d: Overview; onClose: () => voi
   const { toast } = useUi();
   const [name, setName] = useState('');
   const [offers, setOffers] = useState(d.defaults.offers);
-  const [subs, setSubs] = useState('automation, n8n, AI_Agents, smallbusiness, Entrepreneur, SaaS, nocode');
   const create = useMutation({
-    mutationFn: () => api.post('/api/reddit/projects', { name, offers, subreddits: subs.split(/[\s,]+/).filter(Boolean) }),
-    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['reddit'] }); onCreated(r.data.id); onClose(); toast('Project created. Check each subreddit\'s rules, then scan.'); },
+    mutationFn: () => api.post('/api/reddit/projects', { name, offers }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['reddit'] }); onCreated(r.data.id); onClose(); toast('Project created. Kinetic is finding where to look.'); },
     onError: (e) => toast(errorMessage(e), 'error'),
   });
-  const valid = useMemo(() => name.trim().length > 0, [name]);
   return (
-    <Modal open onClose={onClose} title="New Reddit project" description="One project per offer. Each has its own subreddits, writing style and queue."
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!valid} loading={create.isPending} onClick={() => create.mutate()}>Create project</Button></>}>
+    <Modal open onClose={onClose} title="New Reddit project" description="Tell Kinetic what you offer. It finds the subreddits and the conversations itself, and keeps finding more."
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!name.trim() || !offers.trim()} loading={create.isPending} onClick={() => create.mutate()}>Create project</Button></>}>
       <div className="space-y-4">
         <Field label="Name"><Input autoFocus value={name} placeholder="AI automation agency" onChange={(e) => setName(e.target.value)} /></Field>
-        <Field label="What you offer"><Textarea rows={3} value={offers} onChange={(e) => setOffers(e.target.value)} /></Field>
-        <Field label="Subreddits" hint="You can change these later."><Input value={subs} onChange={(e) => setSubs(e.target.value)} /></Field>
+        <Field label="What you offer" hint="Plain words, the way you would tell a friend."><Textarea rows={4} value={offers} onChange={(e) => setOffers(e.target.value)} /></Field>
       </div>
     </Modal>
   );

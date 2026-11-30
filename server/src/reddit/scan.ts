@@ -34,7 +34,7 @@ function insertTask(ctx: Ctx, workspaceId: number, kind: string, now: Date, o: {
 /** Subreddits to read for a workspace's active projects, each with how far back to go. */
 function subredditsToScan(ctx: Ctx, workspaceId: number, now: Date, onlyProjectId?: number) {
   const rows = ctx.db.all(`SELECT s.subreddit, s.last_scanned_at, p.lookback_days FROM reddit_project_subreddits s JOIN reddit_projects p ON p.id = s.project_id
-    WHERE p.workspace_id = ? AND p.active = 1 AND s.enabled = 1 AND s.muted_reason IS NULL ${onlyProjectId ? 'AND p.id = ?' : ''}`, onlyProjectId ? [workspaceId, onlyProjectId] : [workspaceId]);
+    WHERE p.workspace_id = ? AND p.active = 1 AND s.enabled = 1 AND s.removed = 0 AND s.muted_reason IS NULL ${onlyProjectId ? 'AND p.id = ?' : ''}`, onlyProjectId ? [workspaceId, onlyProjectId] : [workspaceId]);
   const out = new Map<string, Date>();
   for (const r of rows) {
     const key = String(r.subreddit).toLowerCase();
@@ -48,12 +48,30 @@ function subredditsToScan(ctx: Ctx, workspaceId: number, now: Date, onlyProjectI
   return out;
 }
 
-/** Starts a scan of every subreddit the workspace's active projects watch (or one project's). */
+/** Searches across all of Reddit, per project: the phrases people use when they need what it offers. */
+function searchesToRun(ctx: Ctx, workspaceId: number, now: Date, onlyProjectId?: number) {
+  const projects = ctx.db.all(`SELECT id, search_queries, lookback_days, last_scan_at FROM reddit_projects WHERE workspace_id = ? AND active = 1 ${onlyProjectId ? 'AND id = ?' : ''}`, onlyProjectId ? [workspaceId, onlyProjectId] : [workspaceId]);
+  const out: { projectId: number; query: string; since: Date }[] = [];
+  for (const p of projects) {
+    let queries: string[] = [];
+    try { queries = JSON.parse(p.search_queries || '[]'); } catch { /* none */ }
+    const lookback = new Date(now.getTime() - Number(p.lookback_days || 7) * 86_400_000);
+    for (const query of queries.slice(0, MAX_SEARCHES)) out.push({ projectId: p.id, query, since: lookback });
+  }
+  return out;
+}
+
+/** Searches per project per scan (one results page each). */
+export const MAX_SEARCHES = 8;
+
+/** Starts a scan: every watched subreddit's new posts, plus each project's searches across Reddit. */
 export function startScan(ctx: Ctx, workspaceId: number, now: Date, onlyProjectId?: number): number | null {
   if (ctx.db.get(`SELECT id FROM reddit_scans WHERE workspace_id = ? AND status = 'running'`, [workspaceId])) return null;
   const subs = subredditsToScan(ctx, workspaceId, now, onlyProjectId);
-  if (!subs.size) return null;
+  const searches = searchesToRun(ctx, workspaceId, now, onlyProjectId);
+  if (!subs.size && !searches.length) return null;
   const scanId = ctx.db.insert('reddit_scans', { workspace_id: workspaceId, status: 'running', subreddits: JSON.stringify([...subs.keys()]), started_at: now.toISOString() });
+  for (const s of searches) insertTask(ctx, workspaceId, 'reddit.search_posts', now, { scanId, params: { query: s.query, since: s.since.toISOString(), projectId: s.projectId, maxPages: 1 } });
   for (const [subreddit, since] of subs) insertTask(ctx, workspaceId, 'reddit.scan_subreddit', now, { scanId, params: { subreddit, since: since.toISOString(), maxPages: MAX_PAGES } });
   return scanId;
 }
@@ -95,9 +113,11 @@ export function ingestRedditRecords(ctx: Ctx, t: TaskRow, records: Rec[], now: D
     if (r.type === 'post') {
       const postId = String(r.postId ?? '');
       if (!/^t3_/.test(postId)) continue;
+      const searchProject = Number(t.params.projectId ?? 0) || null;
       const existing = ctx.db.get('SELECT id FROM reddit_posts WHERE workspace_id = ? AND post_id = ?', [t.workspace_id, postId]);
       if (existing) {
-        ctx.db.run('UPDATE reddit_posts SET comment_count = ?, score = ? WHERE id = ?', [Number(r.comments ?? 0), Number(r.score ?? 0), existing.id]);
+        ctx.db.run('UPDATE reddit_posts SET comment_count = MAX(comment_count, ?), score = MAX(score, ?) WHERE id = ?', [Number(r.comments ?? 0), Number(r.score ?? 0), existing.id]);
+        if (searchProject) offerToProject(ctx, t.workspace_id, searchProject, existing.id, (r.postedAt as string) ?? null, now);
         continue;
       }
       const id = ctx.db.insert('reddit_posts', {
@@ -107,6 +127,7 @@ export function ingestRedditRecords(ctx: Ctx, t: TaskRow, records: Rec[], now: D
       });
       fresh++;
       offerToProjects(ctx, t.workspace_id, id, String(r.subreddit ?? ''), (r.postedAt as string) ?? null, now);
+      if (searchProject) offerToProject(ctx, t.workspace_id, searchProject, id, (r.postedAt as string) ?? null, now);
     } else if (r.type === 'thread') {
       const rowId = Number(t.params.postRowId ?? 0);
       const post = ctx.db.get('SELECT * FROM reddit_posts WHERE id = ? AND workspace_id = ?', [rowId, t.workspace_id]);
@@ -131,13 +152,24 @@ export function ingestRedditRecords(ctx: Ctx, t: TaskRow, records: Rec[], now: D
 /** A new post becomes a triage item for every active project that watches its subreddit and whose lookback covers it. */
 function offerToProjects(ctx: Ctx, workspaceId: number, postRowId: number, subreddit: string, postedAt: string | null, now: Date) {
   const projects = ctx.db.all(`SELECT p.id, p.lookback_days FROM reddit_projects p JOIN reddit_project_subreddits s ON s.project_id = p.id
-    WHERE p.workspace_id = ? AND p.active = 1 AND s.enabled = 1 AND s.subreddit = ?`, [workspaceId, subreddit]);
+    WHERE p.workspace_id = ? AND p.active = 1 AND s.enabled = 1 AND s.removed = 0 AND s.subreddit = ?`, [workspaceId, subreddit]);
   const iso = now.toISOString();
   for (const p of projects) {
     if (postedAt && Date.parse(postedAt) < now.getTime() - Number(p.lookback_days || 7) * 86_400_000) continue;
     ctx.db.run(`INSERT OR IGNORE INTO reddit_opportunities (workspace_id, project_id, post_id, status, created_at, updated_at) VALUES (?, ?, ?, 'triage', ?, ?)`,
       [workspaceId, p.id, postRowId, iso, iso]);
   }
+}
+
+/** A post a project's own search found (whatever subreddit it is in, unless the team removed that subreddit). */
+function offerToProject(ctx: Ctx, workspaceId: number, projectId: number, postRowId: number, postedAt: string | null, now: Date) {
+  const p = ctx.db.get('SELECT id, lookback_days, active FROM reddit_projects WHERE id = ? AND workspace_id = ?', [projectId, workspaceId]);
+  if (!p?.active) return;
+  if (postedAt && Date.parse(postedAt) < now.getTime() - Number(p.lookback_days || 7) * 86_400_000) return;
+  const sub = ctx.db.get('SELECT subreddit FROM reddit_posts WHERE id = ?', [postRowId])?.subreddit;
+  if (sub && ctx.db.get('SELECT 1 FROM reddit_project_subreddits WHERE project_id = ? AND subreddit = ? AND (removed = 1 OR muted_reason IS NOT NULL)', [projectId, sub])) return;
+  const iso = now.toISOString();
+  ctx.db.run(`INSERT OR IGNORE INTO reddit_opportunities (workspace_id, project_id, post_id, status, created_at, updated_at) VALUES (?, ?, ?, 'triage', ?, ?)`, [workspaceId, projectId, postRowId, iso, iso]);
 }
 
 /** Records which Reddit account a browser is logged in to, and keeps the account list current. */
@@ -157,8 +189,8 @@ export function noteIdentity(ctx: Ctx, workspaceId: number, deviceId: number, us
 export function onRedditTaskComplete(ctx: Ctx, t: TaskRow, deviceId: number, status: string, result: Rec | null, error: string | null, now: Date) {
   const iso = now.toISOString();
   if (result && 'redditUser' in result) noteIdentity(ctx, t.workspace_id, deviceId, (result.redditUser as string) || null, now);
-  if (t.kind === 'reddit.scan_subreddit' && status !== 'pending') {
-    if (status === 'done') ctx.db.run(`UPDATE reddit_project_subreddits SET last_scanned_at = ? WHERE subreddit = ? AND project_id IN (SELECT id FROM reddit_projects WHERE workspace_id = ?)`, [iso, String(t.params.subreddit), t.workspace_id]);
+  if ((t.kind === 'reddit.scan_subreddit' || t.kind === 'reddit.search_posts') && status !== 'pending') {
+    if (status === 'done' && t.kind === 'reddit.scan_subreddit') ctx.db.run(`UPDATE reddit_project_subreddits SET last_scanned_at = ? WHERE subreddit = ? AND project_id IN (SELECT id FROM reddit_projects WHERE workspace_id = ?)`, [iso, String(t.params.subreddit), t.workspace_id]);
     finishScanIfDone(ctx, t.reddit_scan_id as number | null, now, error);
   }
   if (t.kind === 'reddit.read_thread' && status === 'failed') {

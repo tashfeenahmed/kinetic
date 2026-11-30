@@ -37,11 +37,12 @@ declare namespace chrome {
   }
 
   namespace tabs {
-    interface Tab { id?: number; url?: string; status?: string; active: boolean; windowId: number; pendingUrl?: string }
+    interface Tab { id?: number; url?: string; status?: string; active: boolean; windowId: number; pendingUrl?: string; discarded?: boolean }
     function get(tabId: number): Promise<Tab>;
     function query(q: { url?: string | string[]; active?: boolean; currentWindow?: boolean }): Promise<Tab[]>;
     function create(p: { url: string; active?: boolean; pinned?: boolean }): Promise<Tab>;
-    function update(tabId: number, p: { url?: string; active?: boolean }): Promise<Tab>;
+    function update(tabId: number, p: { url?: string; active?: boolean; autoDiscardable?: boolean }): Promise<Tab>;
+    function reload(tabId: number): Promise<void>;
     function sendMessage<T = any>(tabId: number, message: unknown): Promise<T>;
     const onUpdated: {
       addListener(cb: (tabId: number, change: { status?: string; url?: string }, tab: Tab) => void): void;

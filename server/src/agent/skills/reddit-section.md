@@ -14,12 +14,15 @@ happens in a paired browser: scans wait until one is online.
 paired/online browsers (and who each is logged in as), the latest scan, `ai_ready`, reject reasons, defaults.
 
 ## Projects (one per offer / brand)
-- Create: `POST /api/reddit/projects` `{ "name": "Agency", "offers": "We build AI agents and n8n workflows for small teams", "keywords": ["n8n", "automate", "AI agent"], "style": "…", "subreddits": ["automation", "n8n", "smallbusiness"] }`
-  Omitted `offers`, `keywords`, `style` get good defaults (see `defaults` in the overview). Other fields:
+- Create: `POST /api/reddit/projects` `{ "name": "Agency", "offers": "We build AI agents and n8n workflows for small teams" }`.
+  Do not ask the user for subreddits: Kinetic plans search phrases and starting subreddits itself, searches all of Reddit on every scan,
+  adds subreddits where good posts keep turning up (source "found"), retires ones with no fits, and never re-adds ones the user removed.
+  Optional: `keywords`, `style`, `subreddits` (added as the user's own). Other fields:
   `lookback_days` (7), `scan_every_hours` (6), `min_score` (60), `daily_draft_cap` (10), `per_subreddit_daily_cap` (2), `active`.
 - Update: `PATCH /api/reddit/projects/{id}` with any of those fields. Delete: `DELETE /api/reddit/projects/{id}`.
-- Subreddits (replaces the list): `PUT /api/reddit/projects/{id}/subreddits` `{ "subreddits": [{ "subreddit": "automation", "enabled": true, "rules": "No links in comments", "promo_policy": "no_links" }] }`
-  `promo_policy`: unknown | no_links | links_ok | no_promotion. `"muted": false` unmutes a subreddit Kinetic muted after many rejects.
+- Subreddits (replaces the list; ones left out are removed and remembered): `PUT /api/reddit/projects/{id}/subreddits` `{ "subreddits": [{ "subreddit": "automation", "enabled": true, "rules": "No links in comments", "promo_policy": "no_links" }] }`
+  `promo_policy`: unknown | no_links | links_ok | no_promotion. `"muted": false` brings back a subreddit Kinetic muted or retired.
+- Re-plan now (new searches, more subreddits, learning from accepted posts): `POST /api/reddit/projects/{id}/discover`.
 - Accounts that post for the project: `PUT /api/reddit/projects/{id}/accounts` `{ "account_ids": [1, 2] }` (empty = any account).
 
 ## Scans

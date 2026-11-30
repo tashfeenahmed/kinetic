@@ -33,7 +33,7 @@ export function loadProject(ctx: Ctx, workspaceId: number, id: number): Row | un
 }
 
 export function projectJson(ctx: Ctx, p: Row) {
-  const subs = ctx.db.all('SELECT * FROM reddit_project_subreddits WHERE project_id = ? ORDER BY subreddit', [p.id]);
+  const subs = ctx.db.all('SELECT * FROM reddit_project_subreddits WHERE project_id = ? AND removed = 0 ORDER BY muted_reason IS NOT NULL, enabled DESC, subreddit', [p.id]);
   const accounts = ctx.db.all('SELECT account_id FROM reddit_project_accounts WHERE project_id = ?', [p.id]).map((r) => r.account_id as number);
   const counts = Object.fromEntries(ctx.db.all('SELECT status, COUNT(*) n FROM reddit_opportunities WHERE project_id = ? GROUP BY status', [p.id]).map((r) => [r.status, r.n]));
   // The 9:1 balance: of the replies posted, how many said what we do.
@@ -45,6 +45,7 @@ export function projectJson(ctx: Ctx, p: Row) {
     id: p.id as number, name: p.name as string, offers: p.offers as string, keywords: json<string[]>(p.keywords, []), style: p.style as string,
     lookback_days: p.lookback_days, scan_every_hours: p.scan_every_hours, min_score: p.min_score, daily_draft_cap: p.daily_draft_cap,
     per_subreddit_daily_cap: p.per_subreddit_daily_cap, active: !!p.active, last_scan_at: p.last_scan_at ?? null,
+    search_queries: json<string[]>(p.search_queries, []), discovered_at: p.discovered_at ?? null,
     subreddits: subs.map((s) => ({ ...subredditJson(s), stats: (({ seen = 0, drafted = 0, posted = 0, rejected = 0 }) => ({ seen, drafted, posted, rejected }))(subStats.get(String(s.subreddit).toLowerCase()) ?? {}) })),
     account_ids: accounts, counts, balance,
   };
@@ -52,7 +53,7 @@ export function projectJson(ctx: Ctx, p: Row) {
 
 export const subredditJson = (s: Row) => ({
   subreddit: s.subreddit as string, enabled: !!s.enabled, rules: s.rules as string, promo_policy: s.promo_policy as string,
-  muted_reason: s.muted_reason ?? null, last_scanned_at: s.last_scanned_at ?? null,
+  muted_reason: s.muted_reason ?? null, last_scanned_at: s.last_scanned_at ?? null, source: s.source as string, added_at: s.added_at ?? null,
 });
 
 export const cleanSubreddit = (s: string) => s.trim().replace(/^https?:\/\/[^/]*reddit\.com/i, '').replace(/^\/?r\//i, '').replace(/[/?#].*$/, '').trim();

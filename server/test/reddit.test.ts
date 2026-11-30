@@ -76,6 +76,9 @@ describe('Reddit section', () => {
     postedAt: new Date(env.ctx.now().getTime() - hoursAgo * 3_600_000).toISOString(), comments: 2, score: 4, postType: 'text', body: `Details for ${id}`, flair: '', locked: false,
   });
 
+  /** Marks every project as already planned (these tests are not about discovery). */
+  const planned = () => env.ctx.db.run(`UPDATE reddit_projects SET discovered_at = ?`, [env.ctx.now().toISOString()]);
+
   /** Polls as the browser, expects a task of `kind`, posts `records`, completes it. */
   async function runTask(ext: any, kind: string, records: any[], result: Record<string, unknown> = {}) {
     const poll = (await ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body;
@@ -91,6 +94,7 @@ describe('Reddit section', () => {
     const proj = (await env.api('POST', '/api/reddit/projects', { name: 'Agency', subreddits: ['r/automation', 'https://www.reddit.com/r/smallbusiness/'] })).body.data;
     expect(proj.subreddits.map((s: any) => s.subreddit)).toEqual(['automation', 'smallbusiness']);
     expect(proj.style).toMatch(/2 to 5 short sentences/);
+    planned();
 
     await redditTick(env.ctx);
     const scan = (await env.api('GET', '/api/reddit/overview')).body.data.scan;
@@ -163,6 +167,7 @@ describe('Reddit section', () => {
     const a = await pairExtension(env);
     const one = (await env.api('POST', '/api/reddit/projects', { name: 'One', subreddits: ['automation'] })).body.data;
     const two = (await env.api('POST', '/api/reddit/projects', { name: 'Two', subreddits: ['automation'] })).body.data;
+    planned();
     await redditTick(env.ctx);
     await runTask(a.ext, 'reddit.scan_subreddit', [post('q1', 'Need an AI agent for support tickets', 'kim', 3), post('q2', 'Workflow for CRM sync?', 'jo', 2)], { redditUser: 'helper_one' });
     // Both projects triage both posts as worth reading (q2 is newest).
@@ -201,6 +206,7 @@ describe('Reddit section', () => {
   it('learns from rejects and mutes a subreddit the team keeps rejecting', async () => {
     const a = await pairExtension(env);
     const p = (await env.api('POST', '/api/reddit/projects', { name: 'P', subreddits: ['memes'], daily_draft_cap: 20, per_subreddit_daily_cap: 20 })).body.data;
+    planned();
     await redditTick(env.ctx);
     await runTask(a.ext, 'reddit.scan_subreddit', Array.from({ length: 6 }, (_, i) => post(`m${i}`, `Automation meme ${i}`, `u${i}`, i + 1, 'memes')), { redditUser: 'acct' });
     // Seed six drafted items directly, then reject them all.
@@ -222,5 +228,47 @@ describe('Reddit section', () => {
     await runTask(a.ext, 'reddit.scan_subreddit', [], {});
     await redditTick(env.ctx);
     expect(aiBodies.at(-1).messages[1].content).toContain('Automation meme 0 (Not what we offer: jokes, not needs)');
+  });
+
+  it('discovers subreddits and searches by itself, adds where good posts turn up, and never re-adds removed ones', async () => {
+    const a = await pairExtension(env);
+    const p = (await env.api('POST', '/api/reddit/projects', { name: 'Agency', offers: 'We build AI agents and n8n workflows for small teams' })).body.data;
+    expect(p.subreddits).toEqual([]);
+    answers.push(JSON.stringify({ queries: ['automate invoices', 'looking for n8n developer'], subreddits: ['r/n8n', 'automation', 'smallbusiness'] }));
+    await redditTick(env.ctx);
+    let proj = (await env.api('GET', '/api/reddit/overview')).body.data.projects[0];
+    expect(proj.search_queries).toEqual(['automate invoices', 'looking for n8n developer']);
+    expect(proj.subreddits.map((x: any) => [x.subreddit, x.source])).toEqual([['automation', 'suggested'], ['n8n', 'suggested'], ['smallbusiness', 'suggested']]);
+    expect(aiBodies[0].messages[1].content).toContain('We build AI agents and n8n workflows');
+
+    // The scan reads the subreddits and runs both searches across Reddit.
+    const kinds: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const task = (await a.ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body.task;
+      kinds.push(task.kind);
+      const records = task.kind === 'reddit.search_posts' && task.params.query === 'automate invoices'
+        ? [post('s1', 'Need to automate invoices from email', 'ana', 3, 'Bookkeeping'), post('s2', 'Any way to automate invoices into Xero?', 'ben', 5, 'Bookkeeping')] : [];
+      if (records.length) await a.ext('POST', `/api/companion/tasks/${task.id}/results`, { records });
+      await a.ext('POST', `/api/companion/tasks/${task.id}/complete`, { status: 'done', result: {} });
+    }
+    expect(kinds.filter((k) => k === 'reddit.search_posts')).toHaveLength(2);
+    expect(kinds.filter((k) => k === 'reddit.scan_subreddit')).toHaveLength(3);
+    // Search finds go to the project even though r/Bookkeeping is not watched; two good ones there add it.
+    answers.push(JSON.stringify({ items: [{ i: 0, score: 82, intent: 'asking_for_help', reason: 'r' }, { i: 1, score: 80, intent: 'asking_for_help', reason: 'r' }] }));
+    await redditTick(env.ctx);
+    await redditTick(env.ctx);
+    proj = (await env.api('GET', '/api/reddit/overview')).body.data.projects[0];
+    expect(proj.subreddits.find((x: any) => x.subreddit === 'Bookkeeping')).toMatchObject({ source: 'found', enabled: true });
+
+    // Removing a subreddit is remembered: the next plan is told, and it is not added back.
+    const keep = proj.subreddits.filter((x: any) => x.subreddit !== 'smallbusiness').map((x: any) => ({ subreddit: x.subreddit }));
+    proj = (await env.api('PUT', `/api/reddit/projects/${p.id}/subreddits`, { subreddits: keep })).body.data;
+    expect(proj.subreddits.map((x: any) => x.subreddit)).not.toContain('smallbusiness');
+    answers.push(JSON.stringify({ queries: ['automate invoices'], subreddits: ['smallbusiness', 'Accounting'] }));
+    const re = await env.api('POST', `/api/reddit/projects/${p.id}/discover`);
+    expect(re.status, JSON.stringify(re.body)).toBe(200);
+    expect(aiBodies.at(-1).messages[1].content).toContain('The team removed these, never suggest them: smallbusiness');
+    expect(re.body.data.subreddits.map((x: any) => x.subreddit)).toContain('Accounting');
+    expect(re.body.data.subreddits.map((x: any) => x.subreddit)).not.toContain('smallbusiness');
   });
 });

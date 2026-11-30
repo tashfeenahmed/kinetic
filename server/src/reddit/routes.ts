@@ -6,7 +6,7 @@ import type { Row } from '../db/db.ts';
 import { auth, bool, canWrite, defineRoutes, HttpError, idParam, notFound, pageQuery, paginate, parse } from '../http.ts';
 import { aiReady } from '../agent/llm.ts';
 import { cancelScan, onlineDevices, queueFill, startScan } from './scan.ts';
-import { draftOne, maybeMute, pickAccount } from './pipeline.ts';
+import { discover, draftOne, maybeMute, pickAccount } from './pipeline.ts';
 import { cleanSubreddit, DEFAULT_KEYWORDS, DEFAULT_OFFERS, DEFAULT_STYLE, loadProject, projectJson, REJECT_REASONS, threadOf } from './store.ts';
 
 const conflict = (message: string) => new HttpError(409, { error: 'conflict', message });
@@ -94,7 +94,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     active: bool,
   };
   const createBody = z.object({ ...projectFields, subreddits: z.array(z.string().min(1).max(60)).max(100).default([]) }).partial().required({ name: true });
-  r.post('/api/reddit/projects', 'Create a Reddit project (what it offers, keywords, writing style, subreddits). Omitted fields get sensible defaults', (req) => {
+  r.post('/api/reddit/projects', 'Create a Reddit project from what it offers. Kinetic plans the searches and finds the subreddits itself; subreddits given here are added as yours', (req) => {
     const a = canWrite(req);
     const b = parse(createBody, req.body);
     const id = db.tx(() => {
@@ -104,7 +104,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
         ...(b.min_score !== undefined ? { min_score: b.min_score } : {}), ...(b.daily_draft_cap ? { daily_draft_cap: b.daily_draft_cap } : {}),
         ...(b.per_subreddit_daily_cap ? { per_subreddit_daily_cap: b.per_subreddit_daily_cap } : {}), active: b.active === false ? 0 : 1,
       });
-      for (const s of new Set((b.subreddits ?? []).map(cleanSubreddit).filter(Boolean))) db.run('INSERT OR IGNORE INTO reddit_project_subreddits (project_id, subreddit) VALUES (?, ?)', [pid, s]);
+      for (const s of new Set((b.subreddits ?? []).map(cleanSubreddit).filter(Boolean))) db.run(`INSERT OR IGNORE INTO reddit_project_subreddits (project_id, subreddit, source, added_at) VALUES (?, ?, 'you', ?)`, [pid, s, now().toISOString()]);
       return pid;
     });
     return { data: projectJson(ctx, getProject(a.workspaceId, id)) };
@@ -130,27 +130,37 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
   });
 
   const subsBody = z.object({ subreddits: z.array(subredditInput).max(100) });
-  r.put('/api/reddit/projects/:id/subreddits', 'Set the subreddits a project watches, with rules notes and link/promotion policy; muted=false unmutes', (req) => {
+  r.put('/api/reddit/projects/:id/subreddits', 'Set a project\'s subreddits (rules notes, link/promotion policy, on/off; muted=false brings back a muted or retired one). Ones left out are removed and never re-added by discovery', (req) => {
     const a = canWrite(req);
     const p = getProject(a.workspaceId, idParam(req));
     const b = parse(subsBody, req.body);
+    const iso = now().toISOString();
     db.tx(() => {
       const keep = new Set<string>();
       for (const s of b.subreddits) {
         const name = cleanSubreddit(s.subreddit);
         if (!name || keep.has(name.toLowerCase())) continue;
         keep.add(name.toLowerCase());
-        db.run(`INSERT INTO reddit_project_subreddits (project_id, subreddit, enabled, rules, promo_policy) VALUES (?, ?, ?, ?, ?)
-          ON CONFLICT(project_id, subreddit) DO UPDATE SET enabled = excluded.enabled, rules = excluded.rules, promo_policy = excluded.promo_policy`,
-        [p.id, name, s.enabled ? 1 : 0, s.rules, s.promo_policy]);
+        db.run(`INSERT INTO reddit_project_subreddits (project_id, subreddit, enabled, rules, promo_policy, source, added_at) VALUES (?, ?, ?, ?, ?, 'you', ?)
+          ON CONFLICT(project_id, subreddit) DO UPDATE SET enabled = excluded.enabled, rules = excluded.rules, promo_policy = excluded.promo_policy,
+            source = CASE WHEN reddit_project_subreddits.removed = 1 THEN 'you' ELSE reddit_project_subreddits.source END, removed = 0`,
+        [p.id, name, s.enabled ? 1 : 0, s.rules, s.promo_policy, iso]);
         if (s.muted === false) db.run('UPDATE reddit_project_subreddits SET muted_reason = NULL WHERE project_id = ? AND subreddit = ?', [p.id, name]);
       }
-      for (const row of db.all('SELECT subreddit FROM reddit_project_subreddits WHERE project_id = ?', [p.id])) {
-        if (!keep.has(String(row.subreddit).toLowerCase())) db.run('DELETE FROM reddit_project_subreddits WHERE project_id = ? AND subreddit = ?', [p.id, row.subreddit]);
+      for (const row of db.all('SELECT subreddit FROM reddit_project_subreddits WHERE project_id = ? AND removed = 0', [p.id])) {
+        if (!keep.has(String(row.subreddit).toLowerCase())) db.run('UPDATE reddit_project_subreddits SET removed = 1, enabled = 0 WHERE project_id = ? AND subreddit = ?', [p.id, row.subreddit]);
       }
     });
     return { data: projectJson(ctx, getProject(a.workspaceId, p.id)) };
   }, { body: subsBody });
+
+  r.post('/api/reddit/projects/:id/discover', 'Re-plan where to look now: new searches across Reddit and more subreddits, learning from what was accepted', async (req) => {
+    const a = canWrite(req);
+    const p = getProject(a.workspaceId, idParam(req));
+    if (!ctx.gtm || !aiReady(ctx.gtm.settings)) throw new HttpError(422, { error: 'validation_error', message: 'Set OPENROUTER_API_KEY on the Integrations page so Kinetic can plan where to look.' });
+    try { await discover(ctx, p, now(), true); } catch (e: any) { throw new HttpError(422, { error: 'discovery_failed', message: e.message }); }
+    return { data: projectJson(ctx, getProject(a.workspaceId, p.id)) };
+  });
 
   const accountsBody = z.object({ account_ids: z.array(z.coerce.number().int().positive()).max(50) });
   r.put('/api/reddit/projects/:id/accounts', 'Choose which Reddit accounts post for a project (none chosen = any account)', (req) => {
@@ -167,12 +177,14 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
   }, { body: accountsBody });
 
   // ---- scans ----
-  r.post('/api/reddit/projects/:id/scan', 'Scan a project\'s subreddits now (runs in a browser with the Companion extension)', (req) => {
+  r.post('/api/reddit/projects/:id/scan', 'Scan a project now: its subreddits and its searches across Reddit (runs in a browser with the Companion extension)', async (req) => {
     const a = canWrite(req);
     const p = getProject(a.workspaceId, idParam(req));
     if (db.get(`SELECT id FROM reddit_scans WHERE workspace_id = ? AND status = 'running'`, [a.workspaceId])) throw conflict('A scan is already running.');
+    // A brand-new project plans where to look first.
+    if (!p.discovered_at && ctx.gtm && aiReady(ctx.gtm.settings)) await discover(ctx, p, now()).catch(() => {});
     const id = startScan(ctx, a.workspaceId, now(), p.id);
-    if (!id) throw new HttpError(422, { error: 'validation_error', message: 'Add at least one subreddit to this project first.' });
+    if (!id) throw new HttpError(422, { error: 'validation_error', message: 'Kinetic is still planning where to look for this project. Try again in a minute.' });
     return { data: { scan_id: id, browsers_online: onlineDevices(ctx, a.workspaceId, now()).length } };
   });
 

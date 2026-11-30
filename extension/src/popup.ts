@@ -8,7 +8,7 @@ const KIND_LABELS: Record<string, string> = {
   'linkedin.visit': 'Visiting a profile', 'linkedin.connect': 'Sending an invitation', 'linkedin.message': 'Sending a message',
   'linkedin.check_connections': 'Checking new connections', 'linkedin.check_inbox': 'Checking the LinkedIn inbox', 'linkedin.comment': 'Posting an approved comment',
   'whatsapp.message_sender': 'Sending a WhatsApp message',
-  'reddit.scan_subreddit': 'Reading new Reddit posts', 'reddit.read_thread': 'Reading a Reddit thread', 'reddit.fill_reply': 'Filling a Reddit reply for you',
+  'reddit.scan_subreddit': 'Reading new Reddit posts', 'reddit.search_posts': 'Searching Reddit', 'reddit.read_thread': 'Reading a Reddit thread', 'reddit.fill_reply': 'Filling a Reddit reply for you',
 };
 const label = (kind: string) => KIND_LABELS[kind] ?? kind.replace(/^[a-z_]+\./, '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 

@@ -7,7 +7,7 @@ import type { Ctx } from '../context.ts';
 import type { Row } from '../db/db.ts';
 import { aiReady } from '../agent/llm.ts';
 import { scheduleScans, queueThreadRead } from './scan.ts';
-import { closing, draftReply, opening, sameClosing, sameOpening, triagePosts, type ProjectBrief } from './ai.ts';
+import { closing, draftReply, opening, planDiscovery, sameClosing, sameOpening, triagePosts, type ProjectBrief } from './ai.ts';
 import { ourUsernames, threadOf, REJECT_REASONS } from './store.ts';
 
 const TRIAGE_BATCH = 25;
@@ -25,14 +25,18 @@ export async function redditTick(ctx: Ctx): Promise<void> {
   ticking.add(ctx);
   try {
     const now = ctx.now();
-    scheduleScans(ctx, now);
     const projects = ctx.db.all(`SELECT * FROM reddit_projects WHERE active = 1`);
-    if (!ctx.gtm || !aiReady(ctx.gtm.settings)) {
+    const ai = !!ctx.gtm && aiReady(ctx.gtm.settings);
+    // Discovery first, so a new project has subreddits and searches before its first scan.
+    if (ai) for (const p of projects) await discover(ctx, p, now).catch((e) => ctx.log.warn({ project: p.id, err: e?.message }, 'reddit discovery failed'));
+    for (const p of projects) { addFoundSubreddits(ctx, p, now); retireQuietSubreddits(ctx, p); }
+    scheduleScans(ctx, now);
+    if (!ai) {
       // Without a model, posts wait in triage; the page says what to set up.
       for (const p of projects) prefilter(ctx, p, now);
       return;
     }
-    for (const p of projects) {
+    for (const p of ctx.db.all(`SELECT * FROM reddit_projects WHERE active = 1`)) {
       prefilter(ctx, p, now);
       await triage(ctx, p, now);
       queueReads(ctx, p, now);
@@ -236,5 +240,59 @@ export function maybeMute(ctx: Ctx, projectId: number, subreddit: string) {
   if (s.total >= 6 && s.rejected / s.total >= 0.85) {
     ctx.db.run(`UPDATE reddit_project_subreddits SET muted_reason = ? WHERE project_id = ? AND subreddit = ? AND muted_reason IS NULL`,
       [`Muted: ${s.rejected} of the last ${s.total} drafts here were rejected`, projectId, subreddit]);
+  }
+}
+
+// ---- discovery: Kinetic finds the subreddits, remembers them and keeps adding ----
+
+/** Subreddits watched by a project at most (the rest of Reddit is covered by searches). */
+export const MAX_WATCHED = 25;
+const REPLAN_MS = 7 * 86_400_000;
+
+const watched = (ctx: Ctx, projectId: number) => ctx.db.all('SELECT * FROM reddit_project_subreddits WHERE project_id = ?', [projectId]);
+
+/** New projects get searches and starting subreddits from the model; every week the plan is refreshed with what worked. */
+export async function discover(ctx: Ctx, p: Row, now: Date, force = false) {
+  if (!force && p.discovered_at && now.getTime() - Date.parse(p.discovered_at) < REPLAN_MS) return;
+  const rows = watched(ctx, p.id);
+  const productive = ctx.db.all(`SELECT r.subreddit, COUNT(*) n FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
+    WHERE o.project_id = ? AND o.status IN ('accepted','posted') GROUP BY lower(r.subreddit) ORDER BY n DESC LIMIT 10`, [p.id]).map((r) => r.subreddit as string);
+  const plan = await planDiscovery(ctx.gtm!.settings, briefOf(ctx, p), {
+    watching: rows.filter((r) => !r.removed).map((r) => r.subreddit), removed: rows.filter((r) => r.removed).map((r) => r.subreddit), productive,
+  });
+  const iso = now.toISOString();
+  ctx.db.tx(() => {
+    if (plan.queries.length) ctx.db.update('reddit_projects', p.id, { search_queries: JSON.stringify(plan.queries) });
+    ctx.db.update('reddit_projects', p.id, { discovered_at: iso });
+    let room = MAX_WATCHED - rows.filter((r) => !r.removed && r.enabled).length;
+    for (const sub of plan.subreddits) {
+      if (room <= 0) break;
+      const r = ctx.db.run(`INSERT OR IGNORE INTO reddit_project_subreddits (project_id, subreddit, source, added_at) VALUES (?, ?, 'suggested', ?)`, [p.id, sub, iso]);
+      if (r.changes) room--;
+    }
+  });
+}
+
+/** A subreddit where a project's searches keep finding good posts becomes a watched one. */
+export function addFoundSubreddits(ctx: Ctx, p: Row, now: Date) {
+  const rows = ctx.db.all(`SELECT r.subreddit, COUNT(*) n FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
+    WHERE o.project_id = ? AND o.status IN ('reading','drafting','new','accepted','posted')
+      AND NOT EXISTS (SELECT 1 FROM reddit_project_subreddits s WHERE s.project_id = o.project_id AND s.subreddit = r.subreddit)
+    GROUP BY lower(r.subreddit) HAVING n >= 2 ORDER BY n DESC`, [p.id]);
+  let room = MAX_WATCHED - watched(ctx, p.id).filter((r) => !r.removed && r.enabled).length;
+  for (const r of rows) {
+    if (room-- <= 0) break;
+    ctx.db.run(`INSERT OR IGNORE INTO reddit_project_subreddits (project_id, subreddit, source, added_at) VALUES (?, ?, 'found', ?)`, [p.id, r.subreddit, now.toISOString()]);
+  }
+}
+
+/** Subreddits Kinetic added that keep producing nothing worth a reply are retired (a person can bring them back). */
+export function retireQuietSubreddits(ctx: Ctx, p: Row) {
+  const rows = ctx.db.all(`SELECT s.subreddit, COUNT(o.id) seen, SUM(CASE WHEN o.status IN ('reading','drafting','new','accepted','posted') THEN 1 ELSE 0 END) good
+    FROM reddit_project_subreddits s LEFT JOIN reddit_posts r ON r.subreddit = s.subreddit AND r.workspace_id = ?
+    LEFT JOIN reddit_opportunities o ON o.post_id = r.id AND o.project_id = s.project_id
+    WHERE s.project_id = ? AND s.source != 'you' AND s.removed = 0 AND s.muted_reason IS NULL GROUP BY s.subreddit`, [p.workspace_id, p.id]);
+  for (const r of rows) {
+    if (r.seen >= 40 && !r.good) ctx.db.run('UPDATE reddit_project_subreddits SET muted_reason = ? WHERE project_id = ? AND subreddit = ?', [`Retired: none of the last ${r.seen} posts fit`, p.id, r.subreddit]);
   }
 }

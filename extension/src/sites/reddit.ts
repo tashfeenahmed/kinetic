@@ -5,7 +5,7 @@
  * box and a person clicks Comment.
  */
 import type { Rec } from '../../../server/src/companion/protocol.ts';
-import { isChallengePage, parseListingHtml, parseThreadHtml, type RedditPost } from '../../../server/src/companion/parsers/redditHtml.ts';
+import { isChallengePage, parseListingHtml, parseSearchHtml, parseThreadHtml, type RedditPost } from '../../../server/src/companion/parsers/redditHtml.ts';
 import { humanClick, waitFor } from '../lib/dom.ts';
 import { humanDelay, sleep } from '../lib/pacing.ts';
 import { registerSite, type Handler, type TaskCtx } from '../lib/runner.ts';
@@ -69,6 +69,18 @@ const handlers: Record<string, Handler> = {
       return fresh.length === posts.length;
     });
     await ctx.complete({ status: 'done', result: { redditUser } });
+  },
+
+  /** Kinetic's Reddit section: a search across all of Reddit for a phrase people use when they need the offer. */
+  'reddit.search_posts': async (ctx) => {
+    const q = str(ctx.task.params.query);
+    if (!q) throw new Error('No search phrase given');
+    const since = Date.parse(str(ctx.task.params.since)) || Date.now() - 7 * 86_400_000;
+    const { status, html } = await page(`/search/?q=${encodeURIComponent(q)}&type=posts&sort=new&t=week`);
+    if (status >= 400) throw new Error(`Reddit search failed (HTTP ${status})`);
+    const posts = parseSearchHtml(html).filter((p) => !p.postedAt || Date.parse(p.postedAt) >= since);
+    if (posts.length) await ctx.results(posts.map((p) => ({ type: 'post', ...p })));
+    await ctx.complete({ status: 'done', result: { redditUser: await whoAmI() } });
   },
 
   /** Kinetic's Reddit section: a thread with its comments, to decide who to answer. */

@@ -17,6 +17,9 @@ CREATE TABLE reddit_projects (
   daily_draft_cap INTEGER NOT NULL DEFAULT 10,
   per_subreddit_daily_cap INTEGER NOT NULL DEFAULT 2,
   active INTEGER NOT NULL DEFAULT 1,
+  -- JSON array of phrases Kinetic searches all of Reddit for (planned by the model, refreshed weekly).
+  search_queries TEXT NOT NULL DEFAULT '[]',
+  discovered_at TEXT,
   last_scan_at TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -32,6 +35,11 @@ CREATE TABLE reddit_project_subreddits (
   -- unknown | no_links | links_ok | no_promotion
   promo_policy TEXT NOT NULL DEFAULT 'unknown',
   muted_reason TEXT,
+  -- you | suggested (by the model) | found (good posts kept turning up there in searches)
+  source TEXT NOT NULL DEFAULT 'you',
+  -- Removed by a person: never added back by discovery.
+  removed INTEGER NOT NULL DEFAULT 0,
+  added_at TEXT,
   last_scanned_at TEXT,
   PRIMARY KEY (project_id, subreddit)
 );

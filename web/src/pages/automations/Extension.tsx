@@ -5,6 +5,7 @@ import { api, errorMessage } from '../../lib/api.ts';
 import { fmtRelative } from '../../lib/format.ts';
 import { Alert, Badge, Button, Card, CopyText, EmptyState, Loading, cx, useUi } from '../../components/ui.tsx';
 import { useCompanionStatus, type Device } from './shared.tsx';
+import { CompanionGuide } from './CompanionGuide.tsx';
 
 /** Install + pairing page for the Kinetic Companion browser extension. */
 export function Extension() {
@@ -12,6 +13,7 @@ export function Extension() {
   const qc = useQueryClient();
   const { toast } = useUi();
   const [code, setCode] = useState<{ code: string; expires_at: string; kinetic_url: string } | null>(null);
+  const [guide, setGuide] = useState(false);
   const [now, setNow] = useState(Date.now());
   useEffect(() => { if (!code) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [code]);
   const left = code ? Math.max(0, Math.round((Date.parse(code.expires_at) - now) / 1000)) : 0;
@@ -28,8 +30,9 @@ export function Extension() {
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
+      <CompanionGuide open={guide} onClose={() => setGuide(false)} />
       <div className="space-y-6">
-        <Card title="Install Kinetic Companion" description="A Chrome extension that runs your automations inside your own logged-in browser, at human pace. Kinetic never sees your LinkedIn password or cookies.">
+        <Card title="Install Kinetic Companion" description="A Chrome extension that runs your automations inside your own logged-in browser, at human pace. Kinetic never sees your LinkedIn password or cookies." actions={<Button variant="primary" onClick={() => setGuide(true)}>Show me step by step</Button>}>
           <ol className="space-y-4 text-[13.5px]">
             <Step n={1} title="Download the extension">
               {s.extension.available

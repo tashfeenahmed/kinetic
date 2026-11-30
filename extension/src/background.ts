@@ -167,8 +167,11 @@ async function ensureTab(task: TaskPayload): Promise<number> {
   const known = s.tabs?.[task.site];
   let tab = known != null ? await chrome.tabs.get(known).catch(() => null) : null;
   if (tab && !onSite(tab.url ?? tab.pendingUrl, task.site)) tab = null;
+  if (tab?.discarded) { await chrome.tabs.reload(tab.id!); await waitForLoad(tab.id!); }
   if (!tab) {
+    // A pinned tab in the background: it never takes focus, and Chrome's Memory Saver must not discard it mid-task.
     tab = await chrome.tabs.create({ url, active: false, pinned: true });
+    await chrome.tabs.update(tab.id!, { autoDiscardable: false }).catch(() => {});
     await setLocal({ tabs: { ...(s.tabs ?? {}), [task.site]: tab.id! } });
     await waitForLoad(tab.id!);
   } else if (!(anyPage && onSite(tab.url, task.site))) {

@@ -178,3 +178,25 @@ function overlap(x: string, y: string): boolean {
   for (const w of wa) if (wb.has(w)) both++;
   return both / Math.min(wa.size, wb.size) >= 0.7;
 }
+
+const DISCOVER_TOOL = fnTool('submit', 'Plan where and how to find people who need the offer on Reddit.', {
+  queries: { type: 'array', items: { type: 'string' }, description: '6-10 short search phrases (2-6 words) that people write in a Reddit post when they NEED this, in their words, not ours: e.g. "automate invoices", "looking for n8n developer", "hire someone to build". No brand names unless the offer is about them.' },
+  subreddits: { type: 'array', items: { type: 'string' }, description: '8-15 active subreddits (names only, no r/) where these people ask for help or recommendations. Mix niche communities with business ones. No NSFW, no meme subreddits.' },
+}, ['queries', 'subreddits']);
+
+/** Plans discovery: the searches to run across Reddit and the subreddits to start watching. */
+export async function planDiscovery(settings: Settings, brief: ProjectBrief, current: { watching: string[]; removed: string[]; productive: string[] }): Promise<{ queries: string[]; subreddits: string[] }> {
+  const args = await forcedCall(settings,
+    'You know Reddit well. You plan where a small services team should look for people who need what they offer, and what those people type when they ask.',
+    [
+      briefText(brief),
+      current.productive.length ? `Subreddits that produced good posts so far: ${current.productive.join(', ')}` : '',
+      current.watching.length ? `Already watching: ${current.watching.join(', ')}` : '',
+      current.removed.length ? `The team removed these, never suggest them: ${current.removed.join(', ')}` : '',
+      'Call submit.',
+    ].filter(Boolean).join('\n\n'), DISCOVER_TOOL);
+  const clean = (s: unknown) => String(s ?? '').trim();
+  const queries = [...new Set((Array.isArray(args?.queries) ? args.queries : []).map(clean).filter((q: string) => q.length >= 3 && q.length <= 80))].slice(0, 10) as string[];
+  const subreddits = [...new Set((Array.isArray(args?.subreddits) ? args.subreddits : []).map((x: unknown) => clean(x).replace(/^\/?r\//i, '').replace(/[^A-Za-z0-9_]/g, '')).filter((x: string) => x.length >= 2 && x.length <= 30))].slice(0, 15) as string[];
+  return { queries, subreddits };
+}

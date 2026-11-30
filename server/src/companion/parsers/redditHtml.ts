@@ -160,3 +160,43 @@ export function threadUrl(input: string): string {
   const id = /\/comments\/([a-z0-9]+)/i.exec(input)?.[1] ?? /^t3_([a-z0-9]+)$/i.exec(input)?.[1];
   return id ? `${BASE}/comments/${id}/` : input;
 }
+
+/**
+ * Reddit search results (www.reddit.com/search/?q=…&type=posts&sort=new): each result carries
+ * a tracking JSON with the post id, title, author and subreddit; the link, time and counts follow it.
+ */
+export function parseSearchHtml(html: string): RedditPost[] {
+  const out: RedditPost[] = [];
+  const seen = new Set<string>();
+  // Each result has several tracking marks; group them by post and read the HTML up to the next post.
+  const marks: { at: number; ctx: any }[] = [];
+  for (const m of html.matchAll(/data-faceplate-tracking-context="([^"]*)"[^>]*click-events="search\/click\/post"/g)) {
+    try { marks.push({ at: m.index!, ctx: JSON.parse(decodeEntities(m[1]!)) }); } catch { /* skip */ }
+  }
+  const firsts = marks.filter((m, i) => String(m.ctx?.post?.id ?? '') && marks.findIndex((x) => x.ctx?.post?.id === m.ctx?.post?.id) === i);
+  firsts.forEach((m, i) => {
+    const ctx = m.ctx;
+    const postId = String(ctx?.post?.id ?? '');
+    if (!/^t3_/.test(postId) || seen.has(postId) || ctx?.post?.nsfw) return;
+    seen.add(postId);
+    const seg = html.slice(m.at, firsts[i + 1]?.at ?? m.at + 12000);
+    const href = /data-testid="post-title"[^>]*href="([^"]+)"|href="([^"]+)"[^>]*data-testid="post-title"/.exec(seg);
+    const nums = [...seg.matchAll(/<faceplate-number[^>]*number="(\d+)"/g)].map((x) => int(x[1]));
+    out.push({
+      postId,
+      subreddit: String(ctx?.subreddit?.name ?? ''),
+      title: decodeEntities(String(ctx?.post?.title ?? '')).trim(),
+      author: String(ctx?.profile?.name ?? ''),
+      permalink: abs(decodeEntities(href?.[1] ?? href?.[2] ?? '')),
+      link: '',
+      postedAt: iso(/<faceplate-timeago[^>]*ts="([^"]+)"/.exec(seg)?.[1]),
+      score: nums[0] ?? 0,
+      comments: nums[1] ?? 0,
+      postType: '',
+      body: '',
+      flair: '',
+      locked: false,
+    });
+  });
+  return out.filter((p) => p.permalink && p.subreddit);
+}
