@@ -162,6 +162,8 @@ async function ensureTab(task: TaskPayload): Promise<number> {
   // "Open & fill" is for the person at this browser: a new tab in front, never the background one.
   if (task.kind === 'reddit.fill_reply') {
     const tab = await chrome.tabs.create({ url: pageFor(task), active: true });
+    // In the Kinetic group too (open, since you are looking at it).
+    await groupTab(tab.id!, 'quiet');
     if (tab.windowId != null) await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
     await waitForLoad(tab.id!);
     return tab.id!;
@@ -174,6 +176,7 @@ async function ensureTab(task: TaskPayload): Promise<number> {
   if (tab && !onSite(tab.url ?? tab.pendingUrl, task.site)) tab = null;
   if (tab?.discarded) { await chrome.tabs.reload(tab.id!); await waitForLoad(tab.id!); }
   // Tabs from older versions were pinned (pinned tabs can't join a group).
+  // Everything Kinetic does stays in its "Kinetic" tab group (tabs from older versions were pinned, which can't be grouped).
   if (tab && (tab.pinned || tab.groupId == null || tab.groupId < 0)) { await chrome.tabs.update(tab.id!, { pinned: false }).catch(() => {}); await groupTab(tab.id!, 'quiet'); }
   if (!tab) {
     // A background tab in a collapsed "Kinetic" tab group: easy to find, never takes focus,

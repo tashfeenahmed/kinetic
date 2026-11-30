@@ -150,6 +150,8 @@ ALTER TABLE companion_tasks ADD COLUMN pinned_device_id INTEGER REFERENCES compa
 ALTER TABLE companion_devices ADD COLUMN identities TEXT NOT NULL DEFAULT '{}';
 -- A site asked the person at this browser to do something (captcha, security check): {"site","message","url","since"}.
 ALTER TABLE companion_devices ADD COLUMN attention TEXT;
+-- Stable id the extension keeps for itself, so pairing the same browser again reuses its entry.
+ALTER TABLE companion_devices ADD COLUMN install_id TEXT;
 
 -- Reddit section settings shared by every project of a workspace.
 CREATE TABLE reddit_settings (

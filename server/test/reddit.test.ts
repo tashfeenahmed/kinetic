@@ -357,4 +357,18 @@ describe('Reddit section', () => {
     const queue = (await env.api('GET', `/api/reddit/projects/${p.id}/opportunities?status=new`)).body.data;
     expect(queue.map((o: any) => o.post.title)).toEqual(['My cat learned a trick']);
   });
+
+  it('pairing the same browser again keeps one entry (new token, old one revoked)', async () => {
+    const pair = async () => {
+      const code = (await env.api('POST', '/api/companion/pairing-code')).body.data.code;
+      return (await env.app.inject({ method: 'POST', url: '/api/companion/pair', payload: { code, name: 'Chrome on macOS', version: '0.2.4', install_id: 'abc-123' } })).json();
+    };
+    const first = await pair();
+    const second = await pair();
+    expect(second.device_id).toBe(first.device_id);
+    expect(env.ctx.db.all('SELECT id FROM companion_devices')).toHaveLength(1);
+    const call = (token: string) => env.app.inject({ method: 'POST', url: '/api/companion/heartbeat', headers: { authorization: `Bearer ${token}` }, payload: {} });
+    expect((await call(second.token)).statusCode).toBe(200);
+    expect((await call(first.token)).statusCode).toBe(401);
+  });
 });

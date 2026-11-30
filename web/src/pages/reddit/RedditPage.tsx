@@ -143,7 +143,6 @@ function ProjectsSidebar({ d, activeId, onAccounts, onNew }: { d: Overview; acti
         <span className="flex-1 truncate">Settings</span>
         {attention ? <AlertTriangle className="size-3.5 text-amber-600" /> : <span className="text-[11.5px] text-slate-400">{d.accounts.length}</span>}
       </Link>
-      <div className="mt-auto px-2 pt-4"><CompanionBadge d={d} compact /></div>
     </aside>
   );
 }

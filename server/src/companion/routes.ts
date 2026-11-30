@@ -101,7 +101,7 @@ export function companionRoutes(app: FastifyInstance, ctx: Ctx) {
     return { data: { code: `${raw.slice(0, 4)}-${raw.slice(4)}`, expires_at: expires, kinetic_url: ctx.config.publicUrl } };
   });
 
-  const pairBody = z.object({ code: z.string().min(4), name: z.string().max(80).optional(), version: z.string().max(40).optional() });
+  const pairBody = z.object({ code: z.string().min(4), name: z.string().max(80).optional(), version: z.string().max(40).optional(), install_id: z.string().max(80).optional() });
   cr.post('/api/companion/pair', 'Extension: exchange a pairing code for an API token', (req) => {
     const b = parse(pairBody, req.body);
     const code = b.code.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -112,7 +112,14 @@ export function companionRoutes(app: FastifyInstance, ctx: Ctx) {
     const out = db.tx(() => {
       db.run('UPDATE companion_pairing_codes SET used_at = ? WHERE code = ?', [now().toISOString(), code]);
       const tokenId = db.insert('api_tokens', { user_id: row.user_id, workspace_id: row.workspace_id, name: `Kinetic Companion · ${name}`, type: 'api-user', token_hash: sha256(plain), token_prefix: plain.slice(0, 10) });
-      const deviceId = db.insert('companion_devices', { workspace_id: row.workspace_id, user_id: row.user_id, api_token_id: tokenId, name, version: b.version ?? null, user_agent: String(req.headers['user-agent'] ?? '').slice(0, 300), last_seen_at: now().toISOString(), created_at: now().toISOString() });
+      // The same browser paired again (an update, a new code): keep its entry and history, swap the token.
+      const same = b.install_id ? db.get('SELECT id, api_token_id FROM companion_devices WHERE workspace_id = ? AND install_id = ?', [row.workspace_id, b.install_id]) : null;
+      if (same) {
+        if (same.api_token_id) db.run('DELETE FROM api_tokens WHERE id = ?', [same.api_token_id]);
+        db.update('companion_devices', same.id, { api_token_id: tokenId, version: b.version ?? null, user_agent: String(req.headers['user-agent'] ?? '').slice(0, 300), last_seen_at: now().toISOString() });
+        return { deviceId: same.id as number };
+      }
+      const deviceId = db.insert('companion_devices', { workspace_id: row.workspace_id, user_id: row.user_id, api_token_id: tokenId, name, version: b.version ?? null, install_id: b.install_id ?? null, user_agent: String(req.headers['user-agent'] ?? '').slice(0, 300), last_seen_at: now().toISOString(), created_at: now().toISOString() });
       return { deviceId };
     });
     const ws = db.get<{ name: string }>('SELECT name FROM workspaces WHERE id = ?', [row.workspace_id]);

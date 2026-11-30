@@ -47,6 +47,15 @@ async function allowServer(server: string): Promise<void> {
   if (!ok) throw new Error('Permission to reach your Kinetic server was declined.');
 }
 
+/** A random id this extension keeps for itself, so pairing again updates the same browser in Kinetic. */
+async function installId(): Promise<string> {
+  const s = await chrome.storage.local.get('installId') as { installId?: string };
+  if (s.installId) return s.installId;
+  const id = crypto.randomUUID();
+  await chrome.storage.local.set({ installId: id });
+  return id;
+}
+
 async function pairWithCode() {
   const server = normalizeServerUrl(url.value);
   const c = code.value.trim().toUpperCase();
@@ -54,7 +63,7 @@ async function pairWithCode() {
   try {
     await allowServer(server);
     const r = await kinetic<{ token: string; device_id: number; workspace_name: string; kinetic_url?: string }>(
-      '/api/companion/pair', { code: c, name: browserName(), version: chrome.runtime.getManifest().version }, { serverUrl: server, token: null },
+      '/api/companion/pair', { code: c, name: browserName(), version: chrome.runtime.getManifest().version, install_id: await installId() }, { serverUrl: server, token: null },
     );
     await setLocal({ pairing: { serverUrl: server, token: r.token, deviceId: r.device_id, workspaceName: r.workspace_name }, paused: false });
     code.value = '';
