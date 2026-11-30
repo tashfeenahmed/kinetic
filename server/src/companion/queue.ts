@@ -13,6 +13,7 @@ import {
 import { loadTask, ingestJobRecords, refreshRun, loadJob, type TaskRow } from './jobs.ts';
 import { onCampaignTaskComplete, onConnections, onInbox, loadCampaign } from './campaigns.ts';
 import { runServerTask } from './sources.ts';
+import { ingestRedditRecords, isRedditSectionTask, onRedditTaskComplete } from '../reddit/scan.ts';
 import { sendUrl } from './whatsapp.ts';
 import { parse } from './parsers/index.ts';
 import { PARSER_IDS, SITE_HOME, type CompleteBody, type PollResponse, type Rec, type ResultsBatch, type ResultsResponse, type SafetyBody, type Site, type TaskPayload, type ParserId } from './protocol.ts';
@@ -72,8 +73,10 @@ export function leaseTask(ctx: Ctx, device: Device, now: Date, opts: { sites?: S
       LEFT JOIN companion_jobs j ON j.id = t.job_id
       LEFT JOIN li_campaigns c ON c.id = t.campaign_id
     WHERE t.workspace_id = ? AND t.status = 'pending' AND t.runner = 'extension' AND (t.not_before IS NULL OR t.not_before <= ?)
-      AND ((t.job_id IS NOT NULL AND j.status IN ('running', 'queued')) OR (t.campaign_id IS NOT NULL AND c.status = 'active'))
-    ORDER BY t.priority DESC, t.id LIMIT 300`, [device.workspace_id, iso]);
+      AND ((t.job_id IS NOT NULL AND j.status IN ('running', 'queued')) OR (t.campaign_id IS NOT NULL AND c.status = 'active')
+        OR (t.job_id IS NULL AND t.campaign_id IS NULL AND t.kind LIKE 'reddit.%'))
+      AND (t.pinned_device_id IS NULL OR t.pinned_device_id = ?)
+    ORDER BY t.priority DESC, t.id LIMIT 300`, [device.workspace_id, iso, device.id]);
 
   const hours = inWorkingHours(s, now);
   const hourCapHit = actionsLastHour(ctx.db, device.workspace_id, now) >= s.max_actions_per_hour;
@@ -88,7 +91,9 @@ export function leaseTask(ctx: Ctx, device: Device, now: Date, opts: { sites?: S
     if (pausedUntil && Date.parse(pausedUntil) > now.getTime()) { skip(`${t.site} is paused after a safety stop`, new Date(pausedUntil)); continue; }
     if (opts.sites && !opts.sites.includes(t.site)) { skip(`not logged in to ${t.site} in this browser`, null); continue; }
     const isAction = !!t.action && !isScrapeBucket(t.action);
-    if (!hours && (isAction || !s.scrape_outside_hours)) { skip('outside working hours', nextWorkingStart(s, now)); continue; }
+    // "Open & fill" is started by a person in Kinetic, so it runs straight away.
+    const userStarted = t.kind === 'reddit.fill_reply';
+    if (!hours && !userStarted && (isAction || !s.scrape_outside_hours)) { skip('outside working hours', nextWorkingStart(s, now)); continue; }
     if (t.action) {
       if (!remaining.has(t.action)) remaining.set(t.action, usage(ctx.db, device.workspace_id, s, t.action, now).remaining);
       if (remaining.get(t.action)! <= 0) { skip(`${s.limits[t.action] ? t.action : 'limit'} limit reached for today`, nextDayStart(s, now)); continue; }
@@ -199,6 +204,7 @@ export async function resultsTask(ctx: Ctx, t: TaskRow, device: Device, batch: R
   if (t.campaign_id && t.kind === 'linkedin.check_connections') fresh = onConnections(ctx, t.campaign_id, records, now);
   else if (t.campaign_id && t.kind === 'linkedin.check_inbox') fresh = onInbox(ctx, t.campaign_id, records, now);
   else if (t.job_id) fresh = (await ingestJobRecords(ctx, t, records, now)).fresh.length;
+  else if (isRedditSectionTask(t)) fresh = ingestRedditRecords(ctx, t, records, now);
 
   const after = { ...t, results_count: t.results_count + records.length };
   const budgetLeft = t.action && isScrapeBucket(t.action) ? budgetFor(ctx, after, s, now) : Number.MAX_SAFE_INTEGER;
@@ -238,6 +244,10 @@ export function completeTask(ctx: Ctx, t: TaskRow, device: Device, body: Complet
     if (t.kind === 'linkedin.comment') {
       ctx.db.run(`UPDATE companion_approvals SET status = ? WHERE task_id = ?`, [body.status === 'done' ? 'posted' : 'failed', t.id]);
     }
+  }
+  if (isRedditSectionTask(t)) {
+    const status = ctx.db.get<{ status: string }>('SELECT status FROM companion_tasks WHERE id = ?', [t.id])!.status;
+    onRedditTaskComplete(ctx, t, device.id, status, body.result ?? null, body.error ?? null, now);
   }
   ctx.db.run('UPDATE companion_devices SET current_task_id = NULL, next_action_at = ? WHERE id = ?', [
     actions > 0 ? new Date(now.getTime() + randomDelaySec(s.delays.action_min_sec, s.delays.action_max_sec) * 1000).toISOString() : device.next_action_at, device.id,

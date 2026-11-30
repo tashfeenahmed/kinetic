@@ -50,6 +50,10 @@ declare namespace chrome {
     const onRemoved: { addListener(cb: (tabId: number) => void): void };
   }
 
+  namespace windows {
+    function update(windowId: number, p: { focused?: boolean }): Promise<unknown>;
+  }
+
   namespace scripting {
     function executeScript(d: { target: { tabId: number }; files: string[]; world?: 'ISOLATED' | 'MAIN' }): Promise<unknown[]>;
   }

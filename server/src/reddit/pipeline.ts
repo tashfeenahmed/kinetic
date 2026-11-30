@@ -1,0 +1,240 @@
+/**
+ * The Reddit section's background pass (every minute):
+ *   scan due projects → triage new posts → read the best threads → draft replies.
+ * Every post is judged once per project. Nothing is posted: drafts wait for a person.
+ */
+import type { Ctx } from '../context.ts';
+import type { Row } from '../db/db.ts';
+import { aiReady } from '../agent/llm.ts';
+import { scheduleScans, queueThreadRead } from './scan.ts';
+import { closing, draftReply, opening, sameClosing, sameOpening, triagePosts, type ProjectBrief } from './ai.ts';
+import { ourUsernames, threadOf, REJECT_REASONS } from './store.ts';
+
+const TRIAGE_BATCH = 25;
+const TRIAGE_BATCHES_PER_TICK = 4;
+const DRAFTS_PER_TICK = 4;
+/** Triage lets a little more through than the final bar; the full thread decides. */
+const TRIAGE_MARGIN = 15;
+/** A thread read this long ago is read again before drafting. */
+const THREAD_FRESH_MS = 6 * 3_600_000;
+
+const ticking = new WeakSet<Ctx>();
+
+export async function redditTick(ctx: Ctx): Promise<void> {
+  if (ticking.has(ctx)) return;
+  ticking.add(ctx);
+  try {
+    const now = ctx.now();
+    scheduleScans(ctx, now);
+    const projects = ctx.db.all(`SELECT * FROM reddit_projects WHERE active = 1`);
+    if (!ctx.gtm || !aiReady(ctx.gtm.settings)) {
+      // Without a model, posts wait in triage; the page says what to set up.
+      for (const p of projects) prefilter(ctx, p, now);
+      return;
+    }
+    for (const p of projects) {
+      prefilter(ctx, p, now);
+      await triage(ctx, p, now);
+      queueReads(ctx, p, now);
+      await drafts(ctx, p, now);
+    }
+  } finally {
+    ticking.delete(ctx);
+  }
+}
+
+const normTitle = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+function skip(ctx: Ctx, oppId: number, reason: string, now: Date) {
+  ctx.db.run(`UPDATE reddit_opportunities SET status = 'skipped', skip_reason = ?, updated_at = ? WHERE id = ?`, [reason, now.toISOString(), oppId]);
+}
+
+/** Cheap checks before any model call: age, deleted authors, our own posts, repeats and cross-posts. */
+export function prefilter(ctx: Ctx, p: Row, now: Date) {
+  const ours = ourUsernames(ctx, p.workspace_id);
+  const rows = ctx.db.all(`SELECT o.id, r.title, r.author, r.posted_at, r.id AS post_row FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
+    WHERE o.project_id = ? AND o.status = 'triage' AND o.skip_reason IS NULL`, [p.id]);
+  const oldest = now.getTime() - Number(p.lookback_days || 7) * 86_400_000;
+  for (const r of rows) {
+    const author = String(r.author || '');
+    if (!author || author === '[deleted]') { skip(ctx, r.id, 'The author deleted their account', now); continue; }
+    if (ours.has(author.toLowerCase())) { skip(ctx, r.id, 'Posted by one of your accounts', now); continue; }
+    if (r.posted_at && Date.parse(r.posted_at) < oldest) { skip(ctx, r.id, `Older than ${p.lookback_days} days`, now); continue; }
+    // The same question posted again (or cross-posted) is shown once: the first one seen stays.
+    const twins = ctx.db.all(`SELECT o.id, r.title FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
+      WHERE o.project_id = ? AND o.id < ? AND o.status != 'skipped' AND (lower(r.author) = lower(?) OR r.title = ?)`, [p.id, r.id, author, r.title]);
+    if (twins.some((t) => normTitle(t.title) === normTitle(r.title))) { skip(ctx, r.id, 'Same question as one already in the queue', now); continue; }
+  }
+}
+
+export function briefOf(ctx: Ctx, p: Row): ProjectBrief {
+  const accepted = ctx.db.all(`SELECT r.title FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id WHERE o.project_id = ? AND o.status IN ('accepted','posted') ORDER BY o.decided_at DESC LIMIT 10`, [p.id]).map((x) => x.title as string);
+  const rejected = ctx.db.all(`SELECT r.title, o.reject_reason, o.reject_note FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
+    WHERE o.project_id = ? AND o.status = 'rejected' AND o.reject_reason != 'bad_draft' ORDER BY o.decided_at DESC LIMIT 12`, [p.id])
+    .map((x) => ({ title: x.title as string, reason: [REJECT_REASONS[x.reject_reason] ?? x.reject_reason, x.reject_note].filter(Boolean).join(': ') }));
+  let keywords: string[] = [];
+  try { keywords = JSON.parse(p.keywords || '[]'); } catch { /* none */ }
+  return { name: p.name, offers: p.offers, keywords, style: p.style, accepted, rejected };
+}
+
+async function triage(ctx: Ctx, p: Row, now: Date) {
+  const brief = briefOf(ctx, p);
+  for (let b = 0; b < TRIAGE_BATCHES_PER_TICK; b++) {
+    const rows = ctx.db.all(`SELECT o.id, r.subreddit, r.title, r.body, r.posted_at, r.comment_count FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
+      WHERE o.project_id = ? AND o.status = 'triage' ORDER BY r.posted_at DESC LIMIT ?`, [p.id, TRIAGE_BATCH]);
+    if (!rows.length) return;
+    let results;
+    try {
+      results = await triagePosts(ctx.gtm!.settings, brief, rows.map((r, i) => ({
+        i, subreddit: r.subreddit, title: r.title, body: r.body, comments: r.comment_count,
+        ageHours: r.posted_at ? Math.max(0, Math.round((now.getTime() - Date.parse(r.posted_at)) / 3_600_000)) : 0,
+      })));
+    } catch (e: any) {
+      ctx.log.warn({ project: p.id, err: e?.message }, 'reddit triage failed');
+      return;
+    }
+    const byI = new Map(results.map((r) => [r.i, r]));
+    const iso = now.toISOString();
+    ctx.db.tx(() => {
+      rows.forEach((r, i) => {
+        const res = byI.get(i);
+        if (!res) return; // left for the next pass
+        const keep = res.score >= Number(p.min_score) - TRIAGE_MARGIN && !['showcase', 'self_promotion'].includes(res.intent);
+        ctx.db.run(`UPDATE reddit_opportunities SET status = ?, score = ?, intent = ?, reason = ?, updated_at = ? WHERE id = ?`,
+          [keep ? 'reading' : 'not_relevant', res.score, res.intent, res.reason, iso, r.id]);
+      });
+    });
+  }
+}
+
+/** Start of "today" for caps (UTC). */
+const dayStart = (now: Date) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
+
+function draftedToday(ctx: Ctx, projectId: number, now: Date, subreddit?: string): number {
+  return ctx.db.get<{ n: number }>(`SELECT COUNT(*) n FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
+    WHERE o.project_id = ? AND o.drafted_at >= ? ${subreddit ? 'AND r.subreddit = ?' : ''}`, subreddit ? [projectId, dayStart(now), subreddit] : [projectId, dayStart(now)])!.n;
+}
+
+/** Best triaged posts get their thread read, within the project's daily caps. */
+function queueReads(ctx: Ctx, p: Row, now: Date) {
+  // Reads already under way count against today's cap too.
+  const openRead = `EXISTS (SELECT 1 FROM companion_tasks t WHERE t.kind = 'reddit.read_thread' AND t.status IN ('pending','leased') AND json_extract(t.params, '$.postRowId') = o.post_id)`;
+  const inFlight = ctx.db.get<{ n: number }>(`SELECT COUNT(*) n FROM reddit_opportunities o WHERE o.project_id = ? AND (o.status = 'drafting' OR (o.status = 'reading' AND ${openRead}))`, [p.id])!.n;
+  let room = Number(p.daily_draft_cap) - draftedToday(ctx, p.id, now) - inFlight;
+  if (room <= 0) return;
+  const rows = ctx.db.all(`SELECT o.id AS opp_id, o.post_id, r.subreddit, r.permalink, r.thread, r.thread_read_at FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
+    WHERE o.project_id = ? AND o.status = 'reading' AND NOT ${openRead} ORDER BY o.score DESC, r.posted_at DESC LIMIT 50`, [p.id]);
+  const perSub = new Map<string, number>();
+  for (const r of rows) {
+    if (room <= 0) break;
+    const sub = String(r.subreddit).toLowerCase();
+    if (!perSub.has(sub)) {
+      const flying = ctx.db.get<{ n: number }>(`SELECT COUNT(*) n FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
+        WHERE o.project_id = ? AND r.subreddit = ? AND (o.status = 'drafting' OR (o.status = 'reading' AND ${openRead}))`, [p.id, r.subreddit])!.n;
+      perSub.set(sub, draftedToday(ctx, p.id, now, r.subreddit) + flying);
+    }
+    if (perSub.get(sub)! >= Number(p.per_subreddit_daily_cap)) continue;
+    perSub.set(sub, perSub.get(sub)! + 1);
+    room--;
+    const fresh = r.thread && r.thread_read_at && now.getTime() - Date.parse(r.thread_read_at) < THREAD_FRESH_MS;
+    if (fresh) ctx.db.run(`UPDATE reddit_opportunities SET status = 'drafting', updated_at = ? WHERE id = ?`, [now.toISOString(), r.opp_id]);
+    else queueThreadRead(ctx, { id: r.post_id, permalink: r.permalink, workspace_id: p.workspace_id }, now);
+  }
+}
+
+/** Another of our accounts is in the thread, or another project already took it. */
+function threadTaken(ctx: Ctx, opp: Row, thread: ReturnType<typeof threadOf>): string | null {
+  const ours = ourUsernames(ctx, opp.workspace_id);
+  const mine = thread?.comments.find((c) => ours.has(c.author.toLowerCase()));
+  if (mine) return `u/${mine.author} (one of your accounts) already replied in this thread`;
+  const other = ctx.db.get(`SELECT p.name FROM reddit_opportunities o JOIN reddit_projects p ON p.id = o.project_id
+    WHERE o.post_id = ? AND o.id != ? AND o.status IN ('accepted','posted')`, [opp.post_id, opp.id]);
+  if (other) return `Project "${other.name}" is already replying in this thread`;
+  return null;
+}
+
+/** Picks the account to post from: linked to the project, logged in somewhere, under today's cap, with history in the subreddit first. */
+export function pickAccount(ctx: Ctx, p: Row, subreddit: string, now: Date): Row | null {
+  const linked = ctx.db.all('SELECT account_id FROM reddit_project_accounts WHERE project_id = ?', [p.id]).map((r) => r.account_id as number);
+  const accounts = ctx.db.all(`SELECT * FROM reddit_accounts WHERE workspace_id = ? AND active = 1 ${linked.length ? `AND id IN (${linked.map(() => '?').join(',')})` : ''}`, [p.workspace_id, ...linked]);
+  const scored = accounts.map((a) => {
+    const today = ctx.db.get<{ n: number }>(`SELECT COUNT(*) n FROM reddit_opportunities WHERE account_id = ? AND status IN ('accepted','posted') AND decided_at >= ?`, [a.id, dayStart(now)])!.n;
+    const inSub = ctx.db.get<{ n: number }>(`SELECT COUNT(*) n FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id WHERE o.account_id = ? AND o.status = 'posted' AND r.subreddit = ?`, [a.id, subreddit])!.n;
+    return { a, today, inSub, room: Number(a.daily_cap) - today };
+  });
+  scored.sort((x, y) => Number(y.room > 0) - Number(x.room > 0) || y.inSub - x.inSub || x.today - y.today);
+  return scored[0]?.a ?? null;
+}
+
+/** Recent drafts of the project (point + opening), newest first. */
+function recentDrafts(ctx: Ctx, projectId: number) {
+  return ctx.db.all(`SELECT id, angle, draft, mentions_us FROM reddit_opportunities WHERE project_id = ? AND draft IS NOT NULL AND status != 'not_relevant' ORDER BY drafted_at DESC LIMIT 20`, [projectId])
+    .map((r) => ({ id: r.id as number, angle: String(r.angle || ''), opening: opening(String(r.draft || '')), closing: closing(String(r.draft || '')), draft: String(r.draft || ''), mentions: !!r.mentions_us }));
+}
+
+export async function draftOne(ctx: Ctx, p: Row, oppId: number, now: Date, hint?: string): Promise<Row> {
+  const opp = ctx.db.get('SELECT * FROM reddit_opportunities WHERE id = ?', [oppId])!;
+  const post = ctx.db.get('SELECT * FROM reddit_posts WHERE id = ?', [opp.post_id])!;
+  const thread = threadOf(post);
+  const iso = now.toISOString();
+  if (!thread) throw new Error('The thread has not been read yet');
+  const taken = threadTaken(ctx, opp, thread);
+  if (taken) {
+    skip(ctx, opp.id, taken, now);
+    return ctx.db.get('SELECT * FROM reddit_opportunities WHERE id = ?', [opp.id])!;
+  }
+  const sub = ctx.db.get('SELECT * FROM reddit_project_subreddits WHERE project_id = ? AND subreddit = ?', [p.id, post.subreddit]);
+  const recent = recentDrafts(ctx, p.id).filter((r) => r.id !== opp.id);
+  // The 9:1 balance: at most one reply in ten says what we do.
+  const noMention = recent.slice(0, 9).some((r) => r.mentions);
+  const badDrafts = ctx.db.all(`SELECT draft, reject_note FROM reddit_opportunities WHERE project_id = ? AND status = 'rejected' AND reject_reason = 'bad_draft' AND draft IS NOT NULL ORDER BY decided_at DESC LIMIT 5`, [p.id])
+    .map((r) => ({ draft: String(r.draft), note: String(r.reject_note || '') }));
+  const input = {
+    brief: briefOf(ctx, p), subreddit: post.subreddit, rules: sub?.rules ?? '', promoPolicy: sub?.promo_policy ?? 'unknown', thread, permalink: post.permalink,
+    ourUsernames: [...ourUsernames(ctx, p.workspace_id)], recent, badDrafts, hint, noMention,
+  };
+  let res = await draftReply(ctx.gtm!.settings, input);
+  // One redraft when it opens like a recent reply.
+  const twinStart = res.relevant ? recent.find((r) => sameOpening(r.draft, res.draft)) : undefined;
+  const twinEnd = res.relevant ? recent.find((r) => sameClosing(r.draft, res.draft)) : undefined;
+  if (twinStart || twinEnd || (noMention && res.mentionsUs)) {
+    const fix = [
+      twinStart && `Do not open like "${twinStart.opening}". Start differently, with something specific to this thread.`,
+      twinEnd && `Do not end like "${twinEnd.closing}". End differently, or simply stop after the useful part.`,
+      noMention && res.mentionsUs && 'Remove any mention of what we do.',
+    ].filter(Boolean).join(' ');
+    res = await draftReply(ctx.gtm!.settings, { ...input, hint: [hint, fix].filter(Boolean).join(' ') });
+  }
+
+  const good = res.relevant && res.score >= Number(p.min_score) && !!res.draft;
+  const target = res.replyTo === 'post' ? null : thread.comments.find((c) => c.commentId === res.replyTo) ?? null;
+  const account = good ? (opp.account_id ? ctx.db.get('SELECT * FROM reddit_accounts WHERE id = ?', [opp.account_id]) : pickAccount(ctx, p, post.subreddit, now)) : null;
+  ctx.db.update('reddit_opportunities', opp.id, {
+    status: good ? 'new' : 'not_relevant', score: res.score, reason: [res.reason, res.whyThisPerson].filter(Boolean).join(' '),
+    reply_to: res.replyTo, reply_to_author: target?.author ?? thread.post.author, reply_to_permalink: target?.permalink || post.permalink,
+    draft: res.draft || null, angle: res.angle || null, mentions_us: res.mentionsUs ? 1 : 0, account_id: account?.id ?? opp.account_id ?? null, drafted_at: iso, error: null, updated_at: iso,
+  });
+  return ctx.db.get('SELECT * FROM reddit_opportunities WHERE id = ?', [opp.id])!;
+}
+
+async function drafts(ctx: Ctx, p: Row, now: Date) {
+  const rows = ctx.db.all(`SELECT o.id FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
+    WHERE o.project_id = ? AND o.status = 'drafting' AND r.thread IS NOT NULL ORDER BY o.score DESC LIMIT ?`, [p.id, DRAFTS_PER_TICK]);
+  for (const r of rows) {
+    try {
+      await draftOne(ctx, p, r.id, now);
+    } catch (e: any) {
+      ctx.db.run(`UPDATE reddit_opportunities SET status = 'failed', error = ?, updated_at = ? WHERE id = ?`, [String(e?.message ?? e).slice(0, 300), now.toISOString(), r.id]);
+    }
+  }
+}
+
+/** After a reject: a subreddit the team keeps rejecting is muted for the project (they can unmute it). */
+export function maybeMute(ctx: Ctx, projectId: number, subreddit: string) {
+  const s = ctx.db.get<{ total: number; rejected: number }>(`SELECT COUNT(*) total, SUM(CASE WHEN o.status = 'rejected' AND o.reject_reason != 'bad_draft' THEN 1 ELSE 0 END) rejected
+    FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id WHERE o.project_id = ? AND r.subreddit = ? AND o.status IN ('accepted','posted','rejected')`, [projectId, subreddit])!;
+  if (s.total >= 6 && s.rejected / s.total >= 0.85) {
+    ctx.db.run(`UPDATE reddit_project_subreddits SET muted_reason = ? WHERE project_id = ? AND subreddit = ? AND muted_reason IS NULL`,
+      [`Muted: ${s.rejected} of the last ${s.total} drafts here were rejected`, projectId, subreddit]);
+  }
+}

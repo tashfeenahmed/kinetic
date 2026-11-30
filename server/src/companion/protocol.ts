@@ -4,7 +4,7 @@
  */
 
 export type Site = 'linkedin' | 'instagram' | 'x' | 'facebook' | 'whatsapp' | 'reddit' | 'github';
-export const EXTENSION_SITES: Site[] = ['linkedin', 'instagram', 'x', 'facebook', 'whatsapp'];
+export const EXTENSION_SITES: Site[] = ['linkedin', 'instagram', 'x', 'facebook', 'whatsapp', 'reddit'];
 
 /** Home URL per site; the extension opens (or reuses) a tab here before running a task. */
 export const SITE_HOME: Record<Site, string> = {

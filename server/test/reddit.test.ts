@@ -1,0 +1,226 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { makeEnv, type TestEnv } from './helpers.ts';
+import { advance, openSettings, pairExtension } from './companion-helpers.ts';
+import { parseListingHtml, parseThreadHtml, isChallengePage } from '../src/companion/parsers/redditHtml.ts';
+import { redditTick } from '../src/reddit/pipeline.ts';
+import { sameClosing, sameOpening } from '../src/reddit/ai.ts';
+
+// Synthetic pages in the shape www.reddit.com serves (no real posts or users).
+const postTag = (id: string, o: { title: string; author: string; sub?: string; at: string; comments?: number }) =>
+  `<shreddit-post class="block" permalink="/r/${o.sub ?? 'automation'}/comments/${id}/slug/" content-href="https://www.reddit.com/r/${o.sub ?? 'automation'}/comments/${id}/slug/" comment-count="${o.comments ?? 2}" created-timestamp="${o.at}" domain="self.${o.sub ?? 'automation'}" id="t3_${id}" post-title="${o.title.replace(/&/g, '&amp;')}" post-type="text" score="5" subreddit-prefixed-name="r/${o.sub ?? 'automation'}" author="${o.author}" subreddit-name="${o.sub ?? 'automation'}">
+  <shreddit-post-text-body slot="text-body"><a slot="text-body"><div><div id="t3_${id}-post-rtjson-content" class="md"><p>Body of ${id} &amp; more.</p><p>Second line.</p></div></div></a></shreddit-post-text-body></shreddit-post>`;
+const listing = (posts: string[], after?: string) => `<html><head><title>r/automation</title></head><body>${posts.join('\n')}
+  ${after ? `<faceplate-partial slot="load-after" id="partial-more-posts-x" loading="programmatic" src="/svc/shreddit/community-more-posts/new/?after=${after}&amp;name=automation"></faceplate-partial>` : ''}</body></html>`;
+const comment = (id: string, author: string, body: string, parent?: string, depth = 0) =>
+  `<shreddit-comment created="2026-11-29T10:00:00.000000+0000" author="${author}" thingId="t1_${id}" depth="${depth}" ${parent ? `parentId="t1_${parent}"` : ''} permalink="/r/automation/comments/abc/comment/${id}/" score="3" postId="t3_abc">
+  <div slot="comment" id="t1_${id}-comment-rtjson-content"><div id="t1_${id}-post-rtjson-content"><p>${body}</p></div></div></shreddit-comment>`;
+
+describe('Reddit page parsers', () => {
+  it('reads posts, previews and the next page from a feed', () => {
+    const r = parseListingHtml(listing([postTag('abc', { title: 'Need help automating invoices & quotes', author: 'pat', at: '2026-11-29T09:00:00.000000+0000' })], 'dDNf'));
+    expect(r.posts).toHaveLength(1);
+    expect(r.posts[0]).toMatchObject({ postId: 't3_abc', subreddit: 'automation', title: 'Need help automating invoices & quotes', author: 'pat', comments: 2, postedAt: '2026-11-29T09:00:00.000Z' });
+    expect(r.posts[0]!.permalink).toBe('https://www.reddit.com/r/automation/comments/abc/slug/');
+    expect(r.posts[0]!.body).toBe('Body of abc & more.\n\nSecond line.');
+    expect(r.nextUrl).toBe('https://www.reddit.com/svc/shreddit/community-more-posts/new/?after=dDNf&name=automation');
+  });
+
+  it('reads a thread with nested comments', () => {
+    const html = listing([postTag('abc', { title: 'Q', author: 'pat', at: '2026-11-29T09:00:00.000000+0000' })]) + comment('c1', 'sam', 'Try n8n.') + comment('c2', 'pat', 'Which nodes?', 'c1', 1);
+    const t = parseThreadHtml(html);
+    expect(t.post?.postId).toBe('t3_abc');
+    expect(t.comments).toEqual([
+      expect.objectContaining({ commentId: 't1_c1', parentId: null, author: 'sam', depth: 0, body: 'Try n8n.' }),
+      expect.objectContaining({ commentId: 't1_c2', parentId: 't1_c1', author: 'pat', depth: 1, body: 'Which nodes?' }),
+    ]);
+  });
+
+  it('spots the "prove your humanity" page', () => {
+    expect(isChallengePage('<html><head><title>Reddit - Prove your humanity</title></head></html>')).toBe(true);
+    expect(isChallengePage(listing([postTag('abc', { title: 'Q', author: 'pat', at: '2026-11-29T09:00:00Z' })]))).toBe(false);
+  });
+
+  it('notices drafts that open the same way', () => {
+    expect(sameOpening('Honestly the easiest way is a small n8n flow that watches your inbox', 'honestly, the easiest way is a small Zapier flow')).toBe(true);
+    expect(sameOpening('Honestly the easiest way is n8n', 'You could export the CSV nightly and diff it')).toBe(false);
+    expect(sameClosing('Use batches. We build this kind of thing for small teams if you want a second set of eyes.', 'Check memory. We build this kind of pipeline for small teams if you want a second pair of eyes.')).toBe(true);
+  });
+});
+
+describe('Reddit section', () => {
+  let env: TestEnv;
+  let answers: string[];
+  let aiBodies: any[];
+  beforeEach(async () => {
+    answers = [];
+    aiBodies = [];
+    env = await makeEnv({
+      now: new Date('2026-11-30T12:00:00Z'),
+      fetch: (async (url: any, init: any) => {
+        if (String(url).endsWith('/chat/completions')) {
+          aiBodies.push(JSON.parse(init.body));
+          const next = answers.shift();
+          if (!next) return new Response(JSON.stringify({ error: { message: 'no answer queued' } }), { status: 500 });
+          return new Response(JSON.stringify({ choices: [{ message: { content: next } }], usage: {} }), { status: 200 });
+        }
+        return new Response('ok', { status: 200 });
+      }) as any,
+    });
+    env.ctx.gtm!.settings.set('OPENROUTER_API_KEY', 'sk-or-test');
+    await openSettings(env);
+  });
+  afterEach(() => env.close());
+
+  const post = (id: string, title: string, author: string, hoursAgo: number, sub = 'automation') => ({
+    type: 'post', postId: `t3_${id}`, subreddit: sub, title, author, permalink: `https://www.reddit.com/r/${sub}/comments/${id}/slug/`, link: '',
+    postedAt: new Date(env.ctx.now().getTime() - hoursAgo * 3_600_000).toISOString(), comments: 2, score: 4, postType: 'text', body: `Details for ${id}`, flair: '', locked: false,
+  });
+
+  /** Polls as the browser, expects a task of `kind`, posts `records`, completes it. */
+  async function runTask(ext: any, kind: string, records: any[], result: Record<string, unknown> = {}) {
+    const poll = (await ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body;
+    expect(poll.task?.kind, JSON.stringify(poll)).toBe(kind);
+    if (records.length) expect((await ext('POST', `/api/companion/tasks/${poll.task.id}/results`, { records })).status).toBe(200);
+    expect((await ext('POST', `/api/companion/tasks/${poll.task.id}/complete`, { status: 'done', result })).status).toBe(200);
+    return poll.task;
+  }
+
+  it('scans in the browser, triages, reads the thread, drafts, and fills the reply in the right browser', async () => {
+    const a = await pairExtension(env, 'Chrome: helper account');
+    const b = await pairExtension(env, 'Chrome: other');
+    const proj = (await env.api('POST', '/api/reddit/projects', { name: 'Agency', subreddits: ['r/automation', 'https://www.reddit.com/r/smallbusiness/'] })).body.data;
+    expect(proj.subreddits.map((s: any) => s.subreddit)).toEqual(['automation', 'smallbusiness']);
+    expect(proj.style).toMatch(/2 to 5 short sentences/);
+
+    await redditTick(env.ctx);
+    const scan = (await env.api('GET', '/api/reddit/overview')).body.data.scan;
+    expect(scan).toMatchObject({ status: 'running', subreddits: ['automation', 'smallbusiness'] });
+
+    const t1 = await runTask(a.ext, 'reddit.scan_subreddit', [
+      post('p1', 'Looking for someone to automate our quoting with AI', 'pat', 5),
+      post('p2', 'I built a cool dashboard (showcase)', 'lee', 3),
+      post('p3', 'Ancient question', 'old', 24 * 9),
+      post('p4', 'Gone', '[deleted]', 2),
+    ], { redditUser: 'kinetic_helper' });
+    expect(t1.params).toMatchObject({ subreddit: 'automation', maxPages: 8 });
+    // The same person asks the same thing in another subreddit: shown once.
+    await runTask(b.ext, 'reddit.scan_subreddit', [post('p5', 'Looking for someone to automate our quoting with AI', 'pat', 4, 'smallbusiness')], { redditUser: null });
+
+    const ov = (await env.api('GET', '/api/reddit/overview')).body.data;
+    expect(ov.scan).toMatchObject({ status: 'done', posts_new: 5 });
+    expect(ov.accounts.map((x: any) => x.username)).toEqual(['kinetic_helper']);
+    expect(ov.accounts[0].device.name).toBe('Chrome: helper account');
+
+    // Triage: newest first (p2, p4 skipped before the model, p5 is a repeat, p1).
+    answers.push(JSON.stringify({ items: [{ i: 0, score: 12, intent: 'showcase', reason: 'Showing their own work.' }, { i: 1, score: 88, intent: 'hiring', reason: 'Wants someone to build an AI quoting flow.' }] }));
+    await redditTick(env.ctx);
+    const working = (await env.api('GET', `/api/reddit/projects/${proj.id}/opportunities?status=working,skipped,not_relevant&per_page=50`)).body.data;
+    const by = (id: string) => working.find((o: any) => o.post.permalink.includes(`/${id}/`));
+    expect(by('p1').status).toBe('reading');
+    expect(by('p2').status).toBe('not_relevant');
+    expect(by('p3')).toBeUndefined(); // older than the 7-day lookback: never queued
+    expect(by('p4')).toMatchObject({ status: 'skipped', skip_reason: 'The author deleted their account' });
+    expect(by('p5')).toMatchObject({ status: 'skipped', skip_reason: 'Same question as one already in the queue' });
+    expect(aiBodies[0].messages[1].content).toContain('Looking for someone to automate our quoting with AI');
+
+    // Thread read in a browser, then the draft.
+    await runTask(a.ext, 'reddit.read_thread', [{ type: 'thread', post: { title: 'Looking for someone to automate our quoting with AI', body: 'We quote by hand from emails.', author: 'pat', locked: false, comments: 1 },
+      comments: [{ commentId: 't1_c1', parentId: null, author: 'sam', depth: 0, permalink: 'https://www.reddit.com/r/automation/comments/p1/comment/c1/', postedAt: null, score: 2, body: 'Same problem here, how many quotes a day?' }] }]);
+    answers.push(JSON.stringify({ relevant: true, score: 84, reason: 'Clear need, nobody answered with a plan.', reply_to: 'post', why_this_person: 'The poster owns the problem.', draft: 'Parse the quote emails first — then the pricing step is easy.', angle: 'Start from parsing the emails', mentions_us: false }));
+    await redditTick(env.ctx);
+    const queue = (await env.api('GET', `/api/reddit/projects/${proj.id}/opportunities`)).body.data;
+    expect(queue).toHaveLength(1);
+    expect(queue[0]).toMatchObject({ status: 'new', score: 84, reply_to: 'post', reply_to_author: 'pat', account: { username: 'kinetic_helper' } });
+    expect(queue[0].draft).toBe('Parse the quote emails first, then the pricing step is easy.');
+    const draftPrompt = aiBodies[1].messages[1].content as string;
+    expect(draftPrompt).toContain('u/kinetic_helper');
+    expect(draftPrompt).toContain('assume no links and no pitch');
+
+    // Open & fill goes only to the browser logged in as the account, even outside working hours.
+    await env.api('PUT', '/api/automations/settings', { working_hours: { enabled: true, days: ['monday'], start: '09:00', end: '10:00', timezone: 'UTC' } });
+    const fill = await env.api('POST', `/api/reddit/opportunities/${queue[0].id}/fill`);
+    expect(fill.status, JSON.stringify(fill.body)).toBe(200);
+    expect(fill.body.data).toMatchObject({ status: 'accepted', browser: 'Chrome: helper account' });
+    expect((await b.ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body.task).toBeNull();
+    const ft = (await a.ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body.task;
+    expect(ft).toMatchObject({ kind: 'reddit.fill_reply', target: { url: 'https://www.reddit.com/r/automation/comments/p1/slug/' }, params: { replyTo: 'post', username: 'kinetic_helper' } });
+    expect(ft.params.text).toBe('Parse the quote emails first, then the pricing step is easy.');
+    await a.ext('POST', `/api/companion/tasks/${ft.id}/complete`, { status: 'done', result: { redditUser: 'kinetic_helper', filled: true, postedUrl: 'https://www.reddit.com/r/automation/comments/p1/comment/mine/' } });
+    const posted = (await env.api('GET', `/api/reddit/projects/${proj.id}/opportunities?status=posted`)).body.data;
+    expect(posted[0]).toMatchObject({ status: 'posted', posted_url: 'https://www.reddit.com/r/automation/comments/p1/comment/mine/' });
+
+    // A later scan that sees the same posts adds nothing new.
+    advance(env, 7 * 3_600_000);
+    await a.ext('POST', '/api/companion/heartbeat', {});
+    await env.api('PUT', '/api/automations/settings', { working_hours: { enabled: false } });
+    await redditTick(env.ctx);
+    await runTask(a.ext, 'reddit.scan_subreddit', [post('p1', 'Looking for someone to automate our quoting with AI', 'pat', 12)], { redditUser: 'kinetic_helper' });
+    const counts = (await env.api('GET', '/api/reddit/overview')).body.data.projects[0].counts;
+    expect(Object.values(counts).reduce((n: number, v: any) => n + v, 0)).toBe(4);
+  });
+
+  it('keeps our accounts out of threads they are already in, and never puts two projects in one thread', async () => {
+    const a = await pairExtension(env);
+    const one = (await env.api('POST', '/api/reddit/projects', { name: 'One', subreddits: ['automation'] })).body.data;
+    const two = (await env.api('POST', '/api/reddit/projects', { name: 'Two', subreddits: ['automation'] })).body.data;
+    await redditTick(env.ctx);
+    await runTask(a.ext, 'reddit.scan_subreddit', [post('q1', 'Need an AI agent for support tickets', 'kim', 3), post('q2', 'Workflow for CRM sync?', 'jo', 2)], { redditUser: 'helper_one' });
+    // Both projects triage both posts as worth reading (q2 is newest).
+    for (let i = 0; i < 2; i++) answers.push(JSON.stringify({ items: [{ i: 0, score: 80, intent: 'asking_for_help', reason: 'r' }, { i: 1, score: 80, intent: 'asking_for_help', reason: 'r' }] }));
+    await redditTick(env.ctx);
+    // q2's thread already has a comment from our own account.
+    const reads = env.ctx.db.all(`SELECT * FROM companion_tasks WHERE kind = 'reddit.read_thread' AND status = 'pending'`);
+    expect(reads).toHaveLength(2);
+    const thread = (author: string) => ({ type: 'thread', post: { title: 't', body: 'b', author: 'x', locked: false, comments: 1 }, comments: [{ commentId: 't1_z', parentId: null, author, depth: 0, permalink: '', postedAt: null, score: 1, body: 'hi' }] });
+    for (let i = 0; i < 2; i++) {
+      const poll = (await a.ext('POST', '/api/companion/poll', { sites: ['reddit'] })).body.task;
+      const isQ2 = String(poll.target.url).includes('/q2/');
+      await a.ext('POST', `/api/companion/tasks/${poll.id}/results`, { records: [thread(isQ2 ? 'Helper_One' : 'someone')] });
+      await a.ext('POST', `/api/companion/tasks/${poll.id}/complete`, { status: 'done' });
+    }
+    const draft = (text: string) => JSON.stringify({ relevant: true, score: 80, reason: 'r', reply_to: 'post', draft: text, angle: 'a', mentions_us: true });
+    answers.push(draft('First project reply about ticket routing.'), draft('Second project reply about triage rules.'));
+    await redditTick(env.ctx);
+
+    const q = (pid: number) => env.api('GET', `/api/reddit/projects/${pid}/opportunities?status=new,skipped&per_page=50`).then((r) => r.body.data);
+    const oneItems = await q(one.id);
+    expect(oneItems.find((o: any) => o.post.title.startsWith('Workflow'))).toMatchObject({ status: 'skipped', skip_reason: 'u/Helper_One (one of your accounts) already replied in this thread' });
+    const oneQ1 = oneItems.find((o: any) => o.post.title.startsWith('Need'));
+    const twoQ1 = (await q(two.id)).find((o: any) => o.post.title.startsWith('Need'));
+    expect(oneQ1.status).toBe('new');
+    expect(twoQ1.status).toBe('new');
+
+    expect((await env.api('POST', `/api/reddit/opportunities/${oneQ1.id}/accept`)).status).toBe(200);
+    const twoAfter = (await q(two.id)).find((o: any) => o.id === twoQ1.id);
+    expect(twoAfter).toMatchObject({ status: 'skipped', skip_reason: 'Project "One" is replying in this thread' });
+    const refused = await env.api('POST', `/api/reddit/opportunities/${twoQ1.id}/accept`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.message).toMatch(/Only one of your accounts should reply in a thread/);
+  });
+
+  it('learns from rejects and mutes a subreddit the team keeps rejecting', async () => {
+    const a = await pairExtension(env);
+    const p = (await env.api('POST', '/api/reddit/projects', { name: 'P', subreddits: ['memes'], daily_draft_cap: 20, per_subreddit_daily_cap: 20 })).body.data;
+    await redditTick(env.ctx);
+    await runTask(a.ext, 'reddit.scan_subreddit', Array.from({ length: 6 }, (_, i) => post(`m${i}`, `Automation meme ${i}`, `u${i}`, i + 1, 'memes')), { redditUser: 'acct' });
+    // Seed six drafted items directly, then reject them all.
+    env.ctx.db.run(`UPDATE reddit_opportunities SET status = 'new', draft = 'x', score = 70 WHERE project_id = ?`, [p.id]);
+    const items = (await env.api('GET', `/api/reddit/projects/${p.id}/opportunities?per_page=50`)).body.data;
+    for (const o of items) expect((await env.api('POST', `/api/reddit/opportunities/${o.id}/reject`, { reason: 'not_relevant', note: 'jokes, not needs' })).status).toBe(200);
+    const sub = (await env.api('GET', '/api/reddit/overview')).body.data.projects[0].subreddits[0];
+    expect(sub.muted_reason).toBe('Muted: 6 of the last 6 drafts here were rejected');
+    expect(sub.stats).toMatchObject({ seen: 6, rejected: 6 });
+    // Muted subreddits are not scanned; the rejects reach the next triage prompt as examples.
+    advance(env, 7 * 3_600_000);
+    await a.ext('POST', '/api/companion/heartbeat', {});
+    await redditTick(env.ctx);
+    expect((await env.api('GET', '/api/reddit/overview')).body.data.scan.status).toBe('done');
+    await env.api('PUT', `/api/reddit/projects/${p.id}/subreddits`, { subreddits: [{ subreddit: 'memes', muted: false }, { subreddit: 'automation' }] });
+    await redditTick(env.ctx);
+    await runTask(a.ext, 'reddit.scan_subreddit', [post('n1', 'Looking for a Zapier expert', 'zz', 1)], {});
+    answers.push(JSON.stringify({ items: [{ i: 0, score: 75, intent: 'hiring', reason: 'r' }] }));
+    await runTask(a.ext, 'reddit.scan_subreddit', [], {});
+    await redditTick(env.ctx);
+    expect(aiBodies.at(-1).messages[1].content).toContain('Automation meme 0 (Not what we offer: jokes, not needs)');
+  });
+});

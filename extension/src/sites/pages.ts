@@ -52,10 +52,12 @@ export function pageFor(task: TaskPayload): string {
       return trim(str(p.event_url));
     case 'facebook.page_scraper':
       return url;
+    case 'reddit.fill_reply':
+      return url || task.openUrl;
     case 'whatsapp.message_sender':
       return str(p.text) ? `${task.openUrl}&text=${encodeURIComponent(str(p.text))}` : task.openUrl;
     default:
-      return task.site === 'linkedin' || task.site === 'instagram' ? SITE_HOME[task.site] : task.openUrl || SITE_HOME[task.site];
+      return task.site === 'linkedin' || task.site === 'instagram' || task.site === 'reddit' ? SITE_HOME[task.site] : task.openUrl || SITE_HOME[task.site];
   }
 }
 
@@ -77,5 +79,7 @@ export function anyPageOnSite(task: TaskPayload): boolean {
   if (['linkedin.visit', 'linkedin.profile_visitor', 'linkedin.connect', 'linkedin.auto_connect', 'linkedin.message', 'linkedin.message_sender', 'linkedin.auto_follow'].includes(task.kind)) return false;
   if (task.kind === 'linkedin.profile_scraper' && task.params?.visit) return false;
   if (task.site === 'whatsapp') return false; // every message opens its own chat URL
+  // Reddit reads pages with fetch from any reddit.com tab; Open & fill opens its own tab.
+  if (task.site === 'reddit') return task.kind !== 'reddit.fill_reply';
   return task.site === 'linkedin' || task.site === 'instagram';
 }

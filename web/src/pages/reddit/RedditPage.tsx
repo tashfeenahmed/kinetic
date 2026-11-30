@@ -1,0 +1,588 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Check, ChevronDown, ChevronUp, Copy, ExternalLink, Loader2, MessagesSquare, MousePointerClick, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, X,
+} from 'lucide-react';
+import { api, errorMessage } from '../../lib/api.ts';
+import { Page, PageHeader } from '../../components/Layout.tsx';
+import { Alert, Badge, Button, EmptyState, Field, Input, Loading, Menu, Modal, Pagination, Select, Tabs, Textarea, Toggle, cx, useUi } from '../../components/ui.tsx';
+
+// ---- types (mirror server/src/reddit/routes.ts) ----
+
+interface SubredditRow {
+  subreddit: string; enabled: boolean; rules: string; promo_policy: string; muted_reason: string | null; last_scanned_at: string | null;
+  stats: { seen: number; drafted: number; posted: number; rejected: number };
+}
+interface Project {
+  id: number; name: string; offers: string; keywords: string[]; style: string; lookback_days: number; scan_every_hours: number; min_score: number;
+  daily_draft_cap: number; per_subreddit_daily_cap: number; active: boolean; last_scan_at: string | null; subreddits: SubredditRow[];
+  account_ids: number[]; counts: Record<string, number>; balance: { posted: number; mentions: number };
+}
+interface Account { id: number; username: string; daily_cap: number; active: boolean; notes: string; last_seen_at: string | null; posted: number; device: { id: number; name: string; online: boolean } | null }
+interface Overview {
+  projects: Project[]; accounts: Account[]; browsers: { paired: number; online: { id: number; name: string; reddit_user: string | null }[] };
+  scan: { id: number; status: string; subreddits: string[]; posts_seen: number; posts_new: number; error: string | null; started_at: string; finished_at: string | null } | null;
+  ai_ready: boolean; reject_reasons: Record<string, string>; defaults: { offers: string; style: string; keywords: string[] };
+}
+interface Opp {
+  id: number; status: string; score: number | null; intent: string | null; reason: string | null; skip_reason: string | null; reject_reason: string | null; reject_note: string | null; error: string | null;
+  draft: string | null; angle: string | null; mentions_us: boolean; reply_to: string; reply_to_author: string; reply_to_permalink: string; reply_to_text: string | null;
+  account: { id: number; username: string } | null; fill: { status: string; error: string | null } | null; posted_url: string | null; decided_at: string | null; posted_at: string | null;
+  post: { subreddit: string; title: string; body: string; author: string; permalink: string; posted_at: string | null; comments: number; score: number };
+}
+
+const POLICIES: Record<string, string> = { unknown: 'Rules not checked', no_links: 'No links', links_ok: 'Links allowed', no_promotion: 'No promotion' };
+
+function ago(iso: string | null | undefined): string {
+  if (!iso) return 'never';
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60_000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h}h ago` : `${Math.round(h / 24)} days ago`;
+}
+
+/** A shaded panel (the page separates areas with background shades, not lines). */
+const Panel = ({ children, className }: { children: ReactNode; className?: string }) => <div className={cx('rounded-2xl bg-slate-50 p-4 sm:p-5', className)}>{children}</div>;
+
+function useOverview() {
+  return useQuery({ queryKey: ['reddit'], queryFn: () => api.get('/api/reddit/overview').then((r) => r.data as Overview), refetchInterval: (q) => (q.state.data?.scan?.status === 'running' ? 4000 : 20000) });
+}
+
+export function RedditPage() {
+  const ov = useOverview();
+  const qc = useQueryClient();
+  const { toast } = useUi();
+  const [projectId, setProjectId] = useState<number | null>(() => Number(localStorage.getItem('reddit.project')) || null);
+  const [tab, setTab] = useState('review');
+  const [creating, setCreating] = useState(false);
+  const project = ov.data?.projects.find((p) => p.id === projectId) ?? ov.data?.projects[0] ?? null;
+  useEffect(() => { if (project) localStorage.setItem('reddit.project', String(project.id)); }, [project?.id]);
+
+  const scan = useMutation({
+    mutationFn: () => api.post(`/api/reddit/projects/${project!.id}/scan`),
+    onSuccess: (r) => { toast(r.data.browsers_online ? 'Scan started' : 'Scan queued. It starts when a browser with the Companion is online.'); qc.invalidateQueries({ queryKey: ['reddit'] }); },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const stop = useMutation({
+    mutationFn: (id: number) => api.post(`/api/reddit/scans/${id}/stop`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['reddit'] }),
+  });
+
+  if (ov.isLoading || !ov.data) return <Page><Loading /></Page>;
+  const d = ov.data;
+  const running = d.scan?.status === 'running' ? d.scan : null;
+
+  return (
+    <Page>
+      <PageHeader
+        title="Reddit"
+        subtitle="Find people asking for what you do. Reply by hand."
+        actions={project && (
+          <>
+            {d.projects.length > 1 && (
+              <Select aria-label="Project" value={project.id} onChange={(e) => setProjectId(Number(e.target.value))} className="w-48">
+                {d.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </Select>
+            )}
+            <Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New project</Button>
+            {running
+              ? <Button icon={<Square className="size-3.5" />} onClick={() => stop.mutate(running.id)}>Stop scan</Button>
+              : <Button variant="primary" icon={<RefreshCw className="size-4" />} loading={scan.isPending} onClick={() => scan.mutate()}>Scan now</Button>}
+          </>
+        )}
+      />
+
+      {!d.projects.length ? (
+        <Panel>
+          <EmptyState icon={<MessagesSquare className="size-5" />} title="Find conversations worth joining"
+            description="A project watches the subreddits you choose, finds posts from the last week where someone needs what you offer, and drafts a natural reply for you to post."
+            action={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>Create a project</Button>} />
+        </Panel>
+      ) : project && (
+        <>
+          <StatusStrip d={d} project={project} />
+          <Tabs className="mb-5 mt-6" value={tab} onChange={setTab} items={[
+            { id: 'review', label: 'Review', count: project.counts.new ?? 0 },
+            { id: 'accepted', label: 'To post', count: project.counts.accepted ?? 0 },
+            { id: 'posted', label: 'Posted', count: project.counts.posted ?? 0 },
+            { id: 'history', label: 'Rejected & skipped' },
+            { id: 'subreddits', label: 'Subreddits', count: project.subreddits.length },
+            { id: 'setup', label: 'Offer & style' },
+            { id: 'accounts', label: 'Accounts', count: d.accounts.length },
+          ]} />
+          {tab === 'review' && <Queue project={project} d={d} statuses="new" empty="Nothing to review right now. New drafts appear here after each scan." />}
+          {tab === 'accepted' && <Queue project={project} d={d} statuses="accepted" empty="Accepted replies wait here until you post them." />}
+          {tab === 'posted' && <Posted project={project} />}
+          {tab === 'history' && <History project={project} />}
+          {tab === 'subreddits' && <Subreddits project={project} />}
+          {tab === 'setup' && <Setup project={project} d={d} />}
+          {tab === 'accounts' && <Accounts d={d} project={project} />}
+        </>
+      )}
+      {creating && <NewProject d={d} onClose={() => setCreating(false)} onCreated={(id) => { setProjectId(id); setTab('subreddits'); }} />}
+    </Page>
+  );
+}
+
+function StatusStrip({ d, project }: { d: Overview; project: Project }) {
+  const running = d.scan?.status === 'running';
+  const working = (project.counts.triage ?? 0) + (project.counts.reading ?? 0) + (project.counts.drafting ?? 0);
+  const users = d.browsers.online.map((b) => b.reddit_user).filter(Boolean);
+  return (
+    <div className="space-y-3">
+      {!d.ai_ready && <Alert tone="yellow" title="AI is not set up">Kinetic needs a model to judge posts and draft replies. Add an OpenRouter key on the <Link className="font-medium underline" to="/integrations">Integrations</Link> page.</Alert>}
+      {!d.browsers.paired && (
+        <Alert tone="blue" title="Connect a browser to read Reddit">
+          Reddit only shows its pages to real, logged-in browsers. Install the Kinetic Companion in Chrome, pair it, and log in to Reddit there.
+          Use one Chrome profile per Reddit account. <Link className="font-medium underline" to="/automations">Set up the Companion</Link>
+        </Alert>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Fact label="Browsers online" value={d.browsers.online.length ? `${d.browsers.online.length} of ${d.browsers.paired}` : `0 of ${d.browsers.paired}`}
+          sub={users.length ? users.map((u) => `u/${u}`).join(', ') : d.browsers.online.length ? 'Not logged in to Reddit yet' : 'Scans wait for one'} warn={!d.browsers.online.length} />
+        <Fact label="Last scan" value={running ? 'Running' : ago(project.last_scan_at)}
+          sub={running ? `${d.scan!.posts_new} new posts so far` : d.scan?.error ? d.scan.error : `Every ${project.scan_every_hours}h, last ${project.lookback_days} days`}
+          icon={running ? <Loader2 className="size-4 animate-spin text-slate-400" /> : undefined} warn={!!d.scan?.error && !running} />
+        <Fact label="Being judged" value={String(working)} sub={working ? 'Reading threads and drafting' : 'Up to date'} />
+        <Fact label="Mentions you" value={project.balance.posted ? `${Math.round((project.balance.mentions / project.balance.posted) * 100)}%` : '0%'}
+          sub={`${project.balance.mentions} of ${project.balance.posted} posted replies. Keep it near 10%.`} warn={project.balance.posted >= 5 && project.balance.mentions / project.balance.posted > 0.2} />
+      </div>
+    </div>
+  );
+}
+
+function Fact({ label, value, sub, icon, warn }: { label: string; value: string; sub?: string; icon?: ReactNode; warn?: boolean }) {
+  return (
+    <div className="rounded-2xl bg-slate-50 px-4 py-3">
+      <div className="text-[13px] text-slate-500">{label}</div>
+      <div className={cx('mt-0.5 flex items-center gap-2 text-xl font-semibold tracking-tight', warn ? 'text-amber-700' : 'text-slate-900')}>{icon}{value}</div>
+      {sub && <div className="mt-0.5 truncate text-xs text-slate-500" title={sub}>{sub}</div>}
+    </div>
+  );
+}
+
+// ---- the queue ----
+
+function useOpps(projectId: number, statuses: string, page = 1) {
+  return useQuery({
+    queryKey: ['reddit-opps', projectId, statuses, page],
+    queryFn: () => api.get(`/api/reddit/projects/${projectId}/opportunities`, { status: statuses, page, per_page: 20 }) as Promise<{ data: Opp[]; meta: any }>,
+    refetchInterval: 15000,
+  });
+}
+
+function Queue({ project, d, statuses, empty }: { project: Project; d: Overview; statuses: string; empty: string }) {
+  const [page, setPage] = useState(1);
+  const q = useOpps(project.id, statuses, page);
+  if (q.isLoading) return <Loading />;
+  const items = q.data?.data ?? [];
+  if (!items.length) return <Panel><EmptyState icon={<MessagesSquare className="size-5" />} title="All clear" description={empty} /></Panel>;
+  return (
+    <div className="space-y-4">
+      {items.map((o) => <OppCard key={o.id} o={o} project={project} d={d} />)}
+      <Pagination meta={q.data?.meta} onPage={setPage} />
+    </div>
+  );
+}
+
+function OppCard({ o, project, d }: { o: Opp; project: Project; d: Overview }) {
+  const qc = useQueryClient();
+  const { toast } = useUi();
+  const [draft, setDraft] = useState(o.draft ?? '');
+  const [showPost, setShowPost] = useState(false);
+  const [hint, setHint] = useState('');
+  const [redrafting, setRedrafting] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
+  const [postedUrl, setPostedUrl] = useState('');
+  useEffect(() => setDraft(o.draft ?? ''), [o.draft]);
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['reddit-opps', project.id] }); qc.invalidateQueries({ queryKey: ['reddit'] }); };
+  const act = useMutation({
+    mutationFn: ({ path, body }: { path: string; body?: unknown }) => api.post(`/api/reddit/opportunities/${o.id}/${path}`, body ?? {}),
+    onSuccess: (r, v) => {
+      refresh();
+      if (v.path === 'fill') toast(r.data.browser_online ? `Opening the thread in ${r.data.browser}. Check the reply, then click Comment.` : `Queued for ${r.data.browser}. It opens when that browser is online.`);
+      if (v.path === 'redraft') { setRedrafting(false); setHint(''); }
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const save = useMutation({
+    mutationFn: (body: { draft?: string; account_id?: number | null }) => api.patch(`/api/reddit/opportunities/${o.id}`, body),
+    onSuccess: refresh,
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const saveDraft = () => { if (draft.trim() && draft !== o.draft) save.mutate({ draft }); };
+  const copyOpen = async () => {
+    await navigator.clipboard.writeText(draft).catch(() => {});
+    window.open(o.reply_to_permalink, '_blank', 'noopener');
+    toast('Reply copied. Paste it on Reddit.');
+  };
+  const accounts = d.accounts.filter((a) => a.active && (!project.account_ids.length || project.account_ids.includes(a.id)));
+  const toPost = o.status === 'accepted';
+  const busy = act.isPending;
+  const fill = o.fill;
+
+  return (
+    <article className="rounded-2xl bg-slate-50 p-4 sm:p-5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-slate-500">
+        <a href={`https://www.reddit.com/r/${o.post.subreddit}/`} target="_blank" rel="noreferrer" className="font-medium text-slate-700 hover:underline">r/{o.post.subreddit}</a>
+        <span>{ago(o.post.posted_at)}</span>
+        <span>{o.post.comments} comment{o.post.comments === 1 ? '' : 's'}</span>
+        {o.score != null && <Badge tone={o.score >= 80 ? 'green' : o.score >= 65 ? 'blue' : 'gray'}>Fit {o.score}</Badge>}
+        {o.intent && o.intent !== 'other' && <Badge>{o.intent.replace(/_/g, ' ')}</Badge>}
+      </div>
+      <a href={o.post.permalink} target="_blank" rel="noreferrer" className="mt-1.5 flex items-start gap-1.5 text-[16px] font-semibold leading-snug text-slate-900 hover:text-brand-700">
+        {o.post.title}<ExternalLink className="mt-1 size-3.5 shrink-0 text-slate-400" />
+      </a>
+      {o.post.body && (
+        <div className="mt-1.5">
+          <p className={cx('whitespace-pre-line text-sm text-slate-600', !showPost && 'line-clamp-3')}>{o.post.body}</p>
+          {o.post.body.length > 220 && (
+            <button onClick={() => setShowPost((s) => !s)} className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800">
+              {showPost ? <>Less <ChevronUp className="size-3" /></> : <>More <ChevronDown className="size-3" /></>}
+            </button>
+          )}
+        </div>
+      )}
+      {o.reason && <p className="mt-2 text-[13px] text-slate-500"><Sparkles className="mr-1 inline size-3.5 text-slate-400" />{o.reason}</p>}
+
+      <div className="mt-4 rounded-xl bg-white p-3 sm:p-4">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[13px]">
+          <span className="text-slate-600">
+            Reply to <a href={o.reply_to_permalink} target="_blank" rel="noreferrer" className="font-medium text-slate-900 hover:underline">u/{o.reply_to_author}</a>
+            {o.reply_to === 'post' ? ' (the post)' : ' (their comment)'}
+          </span>
+          <label className="flex items-center gap-2 text-slate-500">
+            Post as
+            <Select aria-label="Post as" className="h-8 w-44 text-[13px]" value={o.account?.id ?? ''} onChange={(e) => save.mutate({ account_id: e.target.value ? Number(e.target.value) : null })}>
+              <option value="">{accounts.length ? 'Choose an account' : 'No accounts yet'}</option>
+              {accounts.map((a) => <option key={a.id} value={a.id}>u/{a.username}{a.device?.online ? '' : ' (offline)'}</option>)}
+            </Select>
+          </label>
+        </div>
+        {o.reply_to_text && <blockquote className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-[13px] text-slate-600">{o.reply_to_text}</blockquote>}
+        <Textarea aria-label="Draft reply" rows={Math.min(10, Math.max(3, Math.ceil(draft.length / 90)))} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={saveDraft} className="text-[14px] leading-relaxed" />
+        <div className="mt-1 flex items-center justify-between text-[11.5px] text-slate-400">
+          <span>{o.angle ? `Point: ${o.angle}` : ''}</span>
+          <span>{o.mentions_us ? 'Mentions you' : 'Purely helpful'}</span>
+        </div>
+        {fill && fill.status !== 'done' && fill.status !== 'cancelled' && (
+          <p className="mt-2 text-[13px] text-slate-500">{fill.status === 'failed' ? `Open & fill failed: ${fill.error ?? 'unknown error'}` : 'Open & fill is waiting for the browser.'}</p>
+        )}
+        {o.error && <p className="mt-2 text-[13px] text-amber-700">{o.error}</p>}
+      </div>
+
+      {redrafting && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Input autoFocus className="min-w-64 flex-1" placeholder="What to change, e.g. shorter, ask about their CRM first" value={hint} onChange={(e) => setHint(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') act.mutate({ path: 'redraft', body: { hint } }); }} />
+          <Button size="sm" variant="primary" loading={busy} onClick={() => act.mutate({ path: 'redraft', body: { hint } })}>Write again</Button>
+          <Button size="sm" variant="ghost" onClick={() => setRedrafting(false)}>Cancel</Button>
+        </div>
+      )}
+      {rejecting && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {Object.entries(d.reject_reasons).map(([k, label]) => (
+            <Button key={k} size="sm" onClick={() => { setRejecting(false); act.mutate({ path: 'reject', body: { reason: k } }); }}>{label}</Button>
+          ))}
+          <Button size="sm" variant="ghost" onClick={() => setRejecting(false)}>Cancel</Button>
+        </div>
+      )}
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Button variant="primary" size="sm" icon={<MousePointerClick className="size-3.5" />} disabled={busy || !draft.trim()} onClick={() => { saveDraft(); act.mutate({ path: 'fill' }); }}
+          title="Opens the thread in the account's browser and types the reply. You click Comment.">Open & fill</Button>
+        <Button size="sm" icon={<Copy className="size-3.5" />} onClick={copyOpen}>Copy & open</Button>
+        {!toPost && <Button size="sm" icon={<Check className="size-3.5" />} disabled={busy} onClick={() => { saveDraft(); act.mutate({ path: 'accept' }); }}>Accept</Button>}
+        {toPost && (
+          <span className="flex items-center gap-2">
+            <Input className="h-8 w-64 text-[13px]" placeholder="Link to your comment (optional)" value={postedUrl} onChange={(e) => setPostedUrl(e.target.value)} />
+            <Button size="sm" icon={<Check className="size-3.5" />} disabled={busy} onClick={() => act.mutate({ path: 'posted', body: postedUrl ? { url: postedUrl } : {} })}>Mark posted</Button>
+          </span>
+        )}
+        <span className="ml-auto flex items-center gap-1">
+          <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} disabled={busy} onClick={() => setRedrafting((v) => !v)}>Redraft</Button>
+          <Button size="sm" variant="ghost" icon={<X className="size-3.5" />} disabled={busy} onClick={() => setRejecting((v) => !v)}>Reject</Button>
+        </span>
+      </div>
+    </article>
+  );
+}
+
+function Posted({ project }: { project: Project }) {
+  const [page, setPage] = useState(1);
+  const q = useOpps(project.id, 'posted', page);
+  if (q.isLoading) return <Loading />;
+  const items = q.data?.data ?? [];
+  if (!items.length) return <Panel><EmptyState icon={<MessagesSquare className="size-5" />} title="Nothing posted yet" description="Replies you post appear here, with a link to your comment." /></Panel>;
+  return (
+    <div className="space-y-2">
+      {items.map((o) => (
+        <div key={o.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-4 py-3 text-sm">
+          <span className="w-28 shrink-0 text-slate-500">{ago(o.posted_at)}</span>
+          <span className="shrink-0 font-medium text-slate-700">r/{o.post.subreddit}</span>
+          <a href={o.post.permalink} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-slate-900 hover:underline">{o.post.title}</a>
+          <span className="text-slate-500">{o.account ? `u/${o.account.username}` : ''}</span>
+          {o.mentions_us && <Badge tone="purple">Mentions you</Badge>}
+          {o.posted_url && <a href={o.posted_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline">Your comment <ExternalLink className="size-3" /></a>}
+        </div>
+      ))}
+      <Pagination meta={q.data?.meta} onPage={setPage} />
+    </div>
+  );
+}
+
+function History({ project }: { project: Project }) {
+  const [which, setWhich] = useState('rejected');
+  const [page, setPage] = useState(1);
+  const q = useOpps(project.id, which, page);
+  const qc = useQueryClient();
+  const { toast } = useUi();
+  const reopen = useMutation({
+    mutationFn: (id: number) => api.post(`/api/reddit/opportunities/${id}/reopen`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['reddit-opps', project.id] }); qc.invalidateQueries({ queryKey: ['reddit'] }); toast('Moved back to review'); },
+  });
+  const items = q.data?.data ?? [];
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap gap-2">
+        {[['rejected', 'Rejected'], ['skipped', 'Skipped'], ['not_relevant', 'Not a fit'], ['failed', 'Failed']].map(([id, label]) => (
+          <button key={id} onClick={() => { setWhich(id!); setPage(1); }} className={cx('rounded-lg px-3 py-1.5 text-sm font-medium', which === id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:text-slate-900')}>
+            {label} <span className="opacity-70">{project.counts[id!] ?? 0}</span>
+          </button>
+        ))}
+      </div>
+      {q.isLoading ? <Loading /> : !items.length ? <Panel><EmptyState title="Nothing here" /></Panel> : (
+        <div className="space-y-2">
+          {items.map((o) => (
+            <div key={o.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-4 py-3 text-sm">
+              <span className="shrink-0 font-medium text-slate-700">r/{o.post.subreddit}</span>
+              <a href={o.post.permalink} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-slate-900 hover:underline">{o.post.title}</a>
+              <span className="max-w-md truncate text-slate-500" title={o.skip_reason ?? o.reason ?? ''}>
+                {which === 'rejected' ? [o.reject_reason?.replace(/_/g, ' '), o.reject_note].filter(Boolean).join(': ') : which === 'failed' ? o.error : o.skip_reason ?? o.reason}
+              </span>
+              {o.score != null && <span className="text-slate-400">Fit {o.score}</span>}
+              {which !== 'failed' && <Button size="sm" variant="ghost" icon={<RotateCcw className="size-3.5" />} onClick={() => reopen.mutate(o.id)}>Review again</Button>}
+            </div>
+          ))}
+          <Pagination meta={q.data?.meta} onPage={setPage} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---- subreddits ----
+
+function Subreddits({ project }: { project: Project }) {
+  const qc = useQueryClient();
+  const { toast } = useUi();
+  const [rows, setRows] = useState<(SubredditRow & { muted?: boolean })[]>(project.subreddits);
+  const [adding, setAdding] = useState('');
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => { setRows(project.subreddits); setDirty(false); }, [project.id, project.subreddits]);
+  const save = useMutation({
+    mutationFn: (list: typeof rows) => api.put(`/api/reddit/projects/${project.id}/subreddits`, { subreddits: list.map((r) => ({ subreddit: r.subreddit, enabled: r.enabled, rules: r.rules, promo_policy: r.promo_policy, ...(r.muted === false ? { muted: false } : {}) })) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['reddit'] }); setDirty(false); toast('Subreddits saved'); },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const set = (i: number, patch: Partial<SubredditRow & { muted?: boolean }>) => { setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x))); setDirty(true); };
+  const add = () => {
+    const names = adding.split(/[\s,]+/).map((s) => s.trim().replace(/^https?:\/\/[^/]*reddit\.com/i, '').replace(/^\/?r\//i, '').replace(/[/?#].*$/, '')).filter(Boolean);
+    const fresh = names.filter((n) => !rows.some((r) => r.subreddit.toLowerCase() === n.toLowerCase()));
+    if (!fresh.length) return;
+    setRows((r) => [...r, ...fresh.map((subreddit) => ({ subreddit, enabled: true, rules: '', promo_policy: 'unknown', muted_reason: null, last_scanned_at: null, stats: { seen: 0, drafted: 0, posted: 0, rejected: 0 } }))]);
+    setAdding('');
+    setDirty(true);
+  };
+  return (
+    <div className="space-y-4">
+      <Panel className="flex flex-wrap items-end gap-3">
+        <Field label="Add subreddits" hint="Names or links, separated by commas" className="min-w-64 flex-1">
+          <Input value={adding} placeholder="automation, n8n, smallbusiness" onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
+        </Field>
+        <Button icon={<Plus className="size-4" />} onClick={add}>Add</Button>
+        <Button variant="primary" disabled={!dirty} loading={save.isPending} onClick={() => save.mutate(rows)}>Save</Button>
+      </Panel>
+      {!rows.length && <Panel><EmptyState title="No subreddits yet" description="Add the communities where your buyers ask for help, like r/automation, r/n8n or r/smallbusiness." /></Panel>}
+      {rows.map((r, i) => (
+        <div key={r.subreddit} className="rounded-2xl bg-slate-50 p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <a href={`https://www.reddit.com/r/${r.subreddit}/about/rules`} target="_blank" rel="noreferrer" className="text-[15px] font-semibold text-slate-900 hover:underline" title="Open the subreddit rules">r/{r.subreddit}</a>
+            {r.muted_reason && r.muted !== false && <Badge tone="orange">{r.muted_reason}</Badge>}
+            <span className="text-[13px] text-slate-500">{r.stats.seen} seen · {r.stats.drafted} drafted · {r.stats.posted} posted · {r.stats.rejected} rejected · scanned {ago(r.last_scanned_at)}</span>
+            <span className="ml-auto flex items-center gap-2">
+              {r.muted_reason && r.muted !== false && <Button size="sm" onClick={() => set(i, { muted: false, muted_reason: null })}>Unmute</Button>}
+              <Toggle checked={r.enabled} onChange={(v) => set(i, { enabled: v })} label="Watch" />
+              <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} aria-label={`Remove r/${r.subreddit}`} onClick={() => { setRows((x) => x.filter((_, j) => j !== i)); setDirty(true); }} />
+            </span>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-[200px_1fr]">
+            <Field label="Links and promotion">
+              <Select value={r.promo_policy} onChange={(e) => set(i, { promo_policy: e.target.value })}>
+                {Object.entries(POLICIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </Select>
+            </Field>
+            <Field label="Rules to respect" hint="Drafts follow these. Paste the important rules from the subreddit's sidebar.">
+              <Textarea rows={2} value={r.rules} placeholder="No self-promotion. No links in comments. Be specific." onChange={(e) => set(i, { rules: e.target.value })} />
+            </Field>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---- project setup ----
+
+function Setup({ project, d }: { project: Project; d: Overview }) {
+  const qc = useQueryClient();
+  const { toast, confirm } = useUi();
+  const [f, setF] = useState(() => ({ ...project, keywordsText: project.keywords.join(', ') }));
+  useEffect(() => setF({ ...project, keywordsText: project.keywords.join(', ') }), [project.id]);
+  const save = useMutation({
+    mutationFn: async () => {
+      await api.patch(`/api/reddit/projects/${project.id}`, {
+        name: f.name, offers: f.offers, style: f.style, keywords: f.keywordsText.split(',').map((s) => s.trim()).filter(Boolean), active: f.active,
+        lookback_days: f.lookback_days, scan_every_hours: f.scan_every_hours, min_score: f.min_score, daily_draft_cap: f.daily_draft_cap, per_subreddit_daily_cap: f.per_subreddit_daily_cap,
+      });
+      await api.put(`/api/reddit/projects/${project.id}/accounts`, { account_ids: f.account_ids });
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['reddit'] }); toast('Saved'); },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const remove = async () => {
+    if (!(await confirm({ title: `Delete "${project.name}"?`, message: 'Its queue and history are deleted. Posts seen by other projects stay.', confirmLabel: 'Delete', danger: true }))) return;
+    await api.del(`/api/reddit/projects/${project.id}`).then(() => qc.invalidateQueries({ queryKey: ['reddit'] })).catch((e) => toast(errorMessage(e), 'error'));
+  };
+  const num = (k: keyof Project) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: Number(e.target.value) });
+  return (
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="space-y-4">
+        <Panel className="space-y-4">
+          <Field label="Project name"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+          <Field label="What you offer" hint="Plain words. Kinetic uses this to judge who needs you and to write replies.">
+            <Textarea rows={3} value={f.offers} onChange={(e) => setF({ ...f, offers: e.target.value })} />
+          </Field>
+          <Field label="Signals of a need" hint="Words and phrases, separated by commas. They guide the scoring.">
+            <Textarea rows={2} value={f.keywordsText} onChange={(e) => setF({ ...f, keywordsText: e.target.value })} />
+          </Field>
+        </Panel>
+        <Panel className="space-y-2">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-[15px] font-semibold text-slate-900">Writing style</h3>
+              <p className="text-[13px] text-slate-500">How every reply should sound. Write it like instructions to a person.</p>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => setF({ ...f, style: d.defaults.style })}>Use the default</Button>
+          </div>
+          <Textarea rows={10} value={f.style} onChange={(e) => setF({ ...f, style: e.target.value })} className="text-[13.5px] leading-relaxed" />
+        </Panel>
+      </div>
+      <div className="space-y-4">
+        <Panel className="space-y-3">
+          <Toggle checked={f.active} onChange={(v) => setF({ ...f, active: v })} label="Project on" description="Scans run on schedule while it is on." />
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Look back (days)"><Input type="number" min={1} max={30} value={f.lookback_days} onChange={num('lookback_days')} /></Field>
+            <Field label="Scan every (hours)"><Input type="number" min={1} max={72} value={f.scan_every_hours} onChange={num('scan_every_hours')} /></Field>
+            <Field label="Drafts per day"><Input type="number" min={1} max={100} value={f.daily_draft_cap} onChange={num('daily_draft_cap')} /></Field>
+            <Field label="Per subreddit per day"><Input type="number" min={1} max={50} value={f.per_subreddit_daily_cap} onChange={num('per_subreddit_daily_cap')} /></Field>
+          </div>
+          <Field label={`Minimum fit: ${f.min_score}`} hint="Higher means fewer, better drafts.">
+            <input type="range" min={30} max={95} step={5} value={f.min_score} onChange={num('min_score')} className="w-full accent-slate-900" />
+          </Field>
+        </Panel>
+        <Panel className="space-y-2">
+          <h3 className="text-[15px] font-semibold text-slate-900">Accounts for this project</h3>
+          <p className="text-[13px] text-slate-500">None chosen means any account.</p>
+          {!d.accounts.length && <p className="text-[13px] text-slate-500">No accounts yet. See the Accounts tab.</p>}
+          {d.accounts.map((a) => (
+            <label key={a.id} className="flex items-center gap-2 text-sm text-slate-700">
+              <input type="checkbox" className="accent-slate-900" checked={f.account_ids.includes(a.id)}
+                onChange={(e) => setF({ ...f, account_ids: e.target.checked ? [...f.account_ids, a.id] : f.account_ids.filter((x) => x !== a.id) })} />
+              u/{a.username}
+            </label>
+          ))}
+        </Panel>
+        <div className="flex items-center gap-2">
+          <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Save changes</Button>
+          <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={remove}>Delete project</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---- accounts ----
+
+function Accounts({ d, project }: { d: Overview; project: Project }) {
+  const qc = useQueryClient();
+  const { toast } = useUi();
+  const patch = useMutation({
+    mutationFn: ({ id, ...body }: { id: number; daily_cap?: number; active?: boolean }) => api.patch(`/api/reddit/accounts/${id}`, body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['reddit'] }),
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  return (
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="space-y-2">
+        {!d.accounts.length && <Panel><EmptyState icon={<MessagesSquare className="size-5" />} title="No Reddit accounts yet" description="Accounts appear here after the first scan in a browser that is logged in to Reddit." /></Panel>}
+        {d.accounts.map((a) => (
+          <div key={a.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl bg-slate-50 px-4 py-3 text-sm">
+            <a href={`https://www.reddit.com/user/${a.username}/`} target="_blank" rel="noreferrer" className="font-semibold text-slate-900 hover:underline">u/{a.username}</a>
+            <span className="flex items-center gap-1.5 text-slate-500">
+              <span className={cx('size-2 rounded-full', a.device?.online ? 'bg-emerald-500' : 'bg-slate-300')} />
+              {a.device ? a.device.name : 'No browser'}
+            </span>
+            <span className="text-slate-500">{a.posted} posted</span>
+            {project.account_ids.includes(a.id) && <Badge tone="blue">{project.name}</Badge>}
+            <span className="ml-auto flex items-center gap-3">
+              <label className="flex items-center gap-2 text-slate-500">Replies a day
+                <Input type="number" min={0} max={50} className="h-8 w-16" defaultValue={a.daily_cap} onBlur={(e) => Number(e.target.value) !== a.daily_cap && patch.mutate({ id: a.id, daily_cap: Number(e.target.value) })} />
+              </label>
+              <Toggle checked={a.active} onChange={(v) => patch.mutate({ id: a.id, active: v })} label="On" />
+            </span>
+          </div>
+        ))}
+      </div>
+      <Panel className="space-y-2 text-[13px] text-slate-600">
+        <h3 className="text-[15px] font-semibold text-slate-900">Add an account</h3>
+        <ol className="list-decimal space-y-1 pl-4">
+          <li>In Chrome, add a new profile for the account.</li>
+          <li>Install the Kinetic Companion there and pair it from <Link to="/automations" className="font-medium text-slate-900 underline">Automations</Link>.</li>
+          <li>Log in to Reddit in that profile.</li>
+          <li>Run a scan. The account appears here.</li>
+        </ol>
+        <p className="pt-2">Use established accounts with a real history in your subreddits. Many subreddits hide comments from new or low-karma accounts.</p>
+        <p>Kinetic never posts and never puts two of your accounts in the same thread.</p>
+      </Panel>
+    </div>
+  );
+}
+
+// ---- new project ----
+
+function NewProject({ d, onClose, onCreated }: { d: Overview; onClose: () => void; onCreated: (id: number) => void }) {
+  const qc = useQueryClient();
+  const { toast } = useUi();
+  const [name, setName] = useState('');
+  const [offers, setOffers] = useState(d.defaults.offers);
+  const [subs, setSubs] = useState('automation, n8n, AI_Agents, smallbusiness, Entrepreneur, SaaS, nocode');
+  const create = useMutation({
+    mutationFn: () => api.post('/api/reddit/projects', { name, offers, subreddits: subs.split(/[\s,]+/).filter(Boolean) }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['reddit'] }); onCreated(r.data.id); onClose(); toast('Project created. Check each subreddit\'s rules, then scan.'); },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const valid = useMemo(() => name.trim().length > 0, [name]);
+  return (
+    <Modal open onClose={onClose} title="New Reddit project" description="One project per offer. Each has its own subreddits, writing style and queue."
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!valid} loading={create.isPending} onClick={() => create.mutate()}>Create project</Button></>}>
+      <div className="space-y-4">
+        <Field label="Name"><Input autoFocus value={name} placeholder="AI automation agency" onChange={(e) => setName(e.target.value)} /></Field>
+        <Field label="What you offer"><Textarea rows={3} value={offers} onChange={(e) => setOffers(e.target.value)} /></Field>
+        <Field label="Subreddits" hint="You can change these later."><Input value={subs} onChange={(e) => setSubs(e.target.value)} /></Field>
+      </div>
+    </Modal>
+  );
+}

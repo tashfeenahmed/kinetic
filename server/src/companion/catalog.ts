@@ -272,12 +272,12 @@ export const PHANTOMS: Phantom[] = [
       aiInstructions],
     outputs: [{ key: 'phone', label: 'Phone' }, { key: 'name', label: 'Name' }, { key: 'status', label: 'Status' }, { key: 'detail', label: 'Detail' }, { key: 'sentText', label: 'Sent text' }, { key: 'at', label: 'At' }] },
 
-  // Reddit (server-side, public JSON — no extension needed)
-  { id: 'reddit.subreddit_posts', network: 'reddit', site: 'reddit', runner: 'server', category: 'data', label: 'Reddit Subreddit Posts', description: 'Posts from a subreddit (new, hot or top).', action: null, perTarget: false, dedupeKey: 'postUrl', watchable: true,
+  // Reddit: posts and threads are read in a logged-in browser (Reddit closed its public JSON to servers).
+  { id: 'reddit.subreddit_posts', network: 'reddit', site: 'reddit', runner: 'extension', category: 'data', label: 'Reddit Subreddit Posts', description: 'Posts from a subreddit (new, hot, top or rising), read in your browser.', action: null, perTarget: false, dedupeKey: 'postUrl', watchable: true,
     fields: [{ key: 'subreddit', label: 'Subreddit', type: 'text', required: true, placeholder: 'sales' },
       { key: 'sort', label: 'Sort', type: 'select', default: 'new', options: ['new', 'hot', 'top', 'rising'].map((v) => ({ value: v, label: v })) },
       { key: 'time', label: 'Top of', type: 'select', default: 'week', options: ['day', 'week', 'month', 'year', 'all'].map((v) => ({ value: v, label: v })) }, limit(100, 1000)], outputs: REDDIT_POST },
-  { id: 'reddit.post_commenters', network: 'reddit', site: 'reddit', runner: 'server', category: 'data', label: 'Reddit Post Commenters', description: 'Everyone who commented on a post, with their comment.', action: null, perTarget: true, dedupeKey: 'permalink', watchable: true,
+  { id: 'reddit.post_commenters', network: 'reddit', site: 'reddit', runner: 'extension', category: 'data', label: 'Reddit Post Commenters', description: 'Everyone who commented on a post, with their comment, read in your browser.', action: null, perTarget: true, dedupeKey: 'permalink', watchable: true,
     fields: [targets('Posts', 'https://www.reddit.com/r/…/comments/…')], outputs: REDDIT_COMMENT },
   { id: 'reddit.user_activity', network: 'reddit', site: 'reddit', runner: 'server', category: 'data', label: 'Reddit User Profile & Activity', description: 'Karma, age and recent posts/comments of users.', action: null, perTarget: true, dedupeKey: 'username', watchable: false,
     fields: [targets('Users', 'https://www.reddit.com/user/… or a username')], outputs: REDDIT_USER },

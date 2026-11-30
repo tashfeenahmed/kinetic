@@ -24,6 +24,7 @@ const entries = [
   { entry: 'sites/x.ts', out: 'sites/x.js', format: 'iife' },
   { entry: 'sites/facebook.ts', out: 'sites/facebook.js', format: 'iife' },
   { entry: 'sites/whatsapp.ts', out: 'sites/whatsapp.js', format: 'iife' },
+  { entry: 'sites/reddit.ts', out: 'sites/reddit.js', format: 'iife' },
   { entry: 'options.ts', out: 'options.js', format: 'iife' },
   { entry: 'popup.ts', out: 'popup.js', format: 'iife' },
 ];

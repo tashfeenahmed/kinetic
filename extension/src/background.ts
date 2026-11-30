@@ -20,6 +20,7 @@ const SITE_HOSTS: Record<string, string[]> = {
   x: ['x.com', 'twitter.com', 'mobile.x.com'],
   facebook: ['www.facebook.com', 'facebook.com', 'web.facebook.com'],
   whatsapp: ['web.whatsapp.com'],
+  reddit: ['www.reddit.com'],
 };
 
 // ---- lifecycle --------------------------------------------------------------------
@@ -153,6 +154,13 @@ function waitForLoad(tabId: number, timeoutMs = 45_000): Promise<void> {
 
 /** One background tab per site, owned by the extension (never the user's own tabs). */
 async function ensureTab(task: TaskPayload): Promise<number> {
+  // "Open & fill" is for the person at this browser: a new tab in front, never the background one.
+  if (task.kind === 'reddit.fill_reply') {
+    const tab = await chrome.tabs.create({ url: pageFor(task), active: true });
+    if (tab.windowId != null) await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    await waitForLoad(tab.id!);
+    return tab.id!;
+  }
   const s = await getLocal();
   const url = pageFor(task);
   const anyPage = anyPageOnSite(task);

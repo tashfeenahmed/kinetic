@@ -1,0 +1,193 @@
+/**
+ * Reddit scans run in the Companion extension (a logged-in browser): this file creates the
+ * tasks, stores what comes back and learns which Reddit account each browser is logged in to.
+ * Reddit answers a logged-in browser; its public JSON, RSS and API no longer serve servers.
+ */
+import type { Ctx } from '../context.ts';
+import type { Row } from '../db/db.ts';
+import type { Rec } from '../companion/protocol.ts';
+import type { TaskRow } from '../companion/jobs.ts';
+import { threadUrl } from '../companion/parsers/redditHtml.ts';
+
+const ONLINE_MS = 3 * 60_000;
+/** Pages read per subreddit per scan (about 25 posts a page). */
+export const MAX_PAGES = 8;
+
+export const isRedditSectionTask = (t: { kind: string; job_id?: unknown; campaign_id?: unknown }) =>
+  t.kind.startsWith('reddit.') && !t.job_id && !t.campaign_id;
+
+/** Browsers seen in the last few minutes (any of them can read Reddit). */
+export function onlineDevices(ctx: Ctx, workspaceId: number, now: Date): Row[] {
+  return ctx.db.all(`SELECT * FROM companion_devices WHERE workspace_id = ? AND paused = 0 AND last_seen_at >= ?`, [workspaceId, new Date(now.getTime() - ONLINE_MS).toISOString()]);
+}
+
+function insertTask(ctx: Ctx, workspaceId: number, kind: string, now: Date, o: { target?: Rec; params?: Rec; scanId?: number; opportunityId?: number; pinnedDeviceId?: number | null; priority?: number }) {
+  const iso = now.toISOString();
+  return ctx.db.insert('companion_tasks', {
+    workspace_id: workspaceId, kind, site: 'reddit', runner: 'extension', action: null,
+    target: JSON.stringify(o.target ?? {}), params: JSON.stringify(o.params ?? {}), status: 'pending', priority: o.priority ?? 0,
+    reddit_scan_id: o.scanId ?? null, reddit_opportunity_id: o.opportunityId ?? null, pinned_device_id: o.pinnedDeviceId ?? null,
+    created_at: iso, updated_at: iso,
+  });
+}
+
+/** Subreddits to read for a workspace's active projects, each with how far back to go. */
+function subredditsToScan(ctx: Ctx, workspaceId: number, now: Date, onlyProjectId?: number) {
+  const rows = ctx.db.all(`SELECT s.subreddit, s.last_scanned_at, p.lookback_days FROM reddit_project_subreddits s JOIN reddit_projects p ON p.id = s.project_id
+    WHERE p.workspace_id = ? AND p.active = 1 AND s.enabled = 1 AND s.muted_reason IS NULL ${onlyProjectId ? 'AND p.id = ?' : ''}`, onlyProjectId ? [workspaceId, onlyProjectId] : [workspaceId]);
+  const out = new Map<string, Date>();
+  for (const r of rows) {
+    const key = String(r.subreddit).toLowerCase();
+    const lookback = new Date(now.getTime() - Number(r.lookback_days || 7) * 86_400_000);
+    // After the first scan, read back to the last scan with an hour of overlap (dedupe drops repeats).
+    const sinceLast = r.last_scanned_at ? new Date(Date.parse(r.last_scanned_at) - 3_600_000) : lookback;
+    const since = sinceLast > lookback ? sinceLast : lookback;
+    const prev = out.get(key);
+    if (!prev || since < prev) out.set(key, since);
+  }
+  return out;
+}
+
+/** Starts a scan of every subreddit the workspace's active projects watch (or one project's). */
+export function startScan(ctx: Ctx, workspaceId: number, now: Date, onlyProjectId?: number): number | null {
+  if (ctx.db.get(`SELECT id FROM reddit_scans WHERE workspace_id = ? AND status = 'running'`, [workspaceId])) return null;
+  const subs = subredditsToScan(ctx, workspaceId, now, onlyProjectId);
+  if (!subs.size) return null;
+  const scanId = ctx.db.insert('reddit_scans', { workspace_id: workspaceId, status: 'running', subreddits: JSON.stringify([...subs.keys()]), started_at: now.toISOString() });
+  for (const [subreddit, since] of subs) insertTask(ctx, workspaceId, 'reddit.scan_subreddit', now, { scanId, params: { subreddit, since: since.toISOString(), maxPages: MAX_PAGES } });
+  return scanId;
+}
+
+/** Due when any active project's scan interval has passed and a browser is online to run it. */
+export function scheduleScans(ctx: Ctx, now: Date): number[] {
+  const started: number[] = [];
+  const workspaces = ctx.db.all(`SELECT workspace_id, MIN(COALESCE(last_scan_at, '1970-01-01') || '|' || scan_every_hours) AS k FROM reddit_projects WHERE active = 1 GROUP BY workspace_id`);
+  for (const w of workspaces) {
+    const due = ctx.db.all(`SELECT last_scan_at, scan_every_hours FROM reddit_projects WHERE workspace_id = ? AND active = 1`, [w.workspace_id])
+      .some((p) => !p.last_scan_at || Date.parse(p.last_scan_at) + Number(p.scan_every_hours || 6) * 3_600_000 <= now.getTime());
+    if (!due || !onlineDevices(ctx, w.workspace_id, now).length) continue;
+    const id = startScan(ctx, w.workspace_id, now);
+    if (id) started.push(id);
+  }
+  return started;
+}
+
+/** Queues a read of a post's thread (one at a time per post). */
+export function queueThreadRead(ctx: Ctx, post: Row, now: Date): number | null {
+  const open = ctx.db.get(`SELECT id FROM companion_tasks WHERE kind = 'reddit.read_thread' AND status IN ('pending','leased') AND workspace_id = ? AND json_extract(params, '$.postRowId') = ?`, [post.workspace_id, post.id]);
+  if (open) return null;
+  return insertTask(ctx, post.workspace_id, 'reddit.read_thread', now, { target: { url: threadUrl(post.permalink) }, params: { postRowId: post.id }, priority: 1 });
+}
+
+/** Queues "Open & fill" in the browser where the reply's account is logged in. */
+export function queueFill(ctx: Ctx, opp: Row, account: Row, url: string, now: Date): number {
+  return insertTask(ctx, opp.workspace_id, 'reddit.fill_reply', now, {
+    opportunityId: opp.id, pinnedDeviceId: account.device_id, priority: 10,
+    target: { url }, params: { text: opp.draft, replyTo: opp.reply_to || 'post', username: account.username },
+  });
+}
+
+/** Posts from a scan or a thread read: stored once per workspace, then offered to each project watching the subreddit. */
+export function ingestRedditRecords(ctx: Ctx, t: TaskRow, records: Rec[], now: Date): number {
+  let fresh = 0;
+  const iso = now.toISOString();
+  for (const r of records) {
+    if (r.type === 'post') {
+      const postId = String(r.postId ?? '');
+      if (!/^t3_/.test(postId)) continue;
+      const existing = ctx.db.get('SELECT id FROM reddit_posts WHERE workspace_id = ? AND post_id = ?', [t.workspace_id, postId]);
+      if (existing) {
+        ctx.db.run('UPDATE reddit_posts SET comment_count = ?, score = ? WHERE id = ?', [Number(r.comments ?? 0), Number(r.score ?? 0), existing.id]);
+        continue;
+      }
+      const id = ctx.db.insert('reddit_posts', {
+        workspace_id: t.workspace_id, post_id: postId, subreddit: String(r.subreddit ?? ''), title: String(r.title ?? '').slice(0, 500),
+        body: String(r.body ?? '').slice(0, 8000), author: String(r.author ?? ''), permalink: String(r.permalink ?? ''), posted_at: (r.postedAt as string) ?? null,
+        comment_count: Number(r.comments ?? 0), score: Number(r.score ?? 0), first_seen_at: iso,
+      });
+      fresh++;
+      offerToProjects(ctx, t.workspace_id, id, String(r.subreddit ?? ''), (r.postedAt as string) ?? null, now);
+    } else if (r.type === 'thread') {
+      const rowId = Number(t.params.postRowId ?? 0);
+      const post = ctx.db.get('SELECT * FROM reddit_posts WHERE id = ? AND workspace_id = ?', [rowId, t.workspace_id]);
+      if (!post) continue;
+      const p = (r.post ?? {}) as Rec;
+      const snapshot = {
+        post: { title: String(p.title ?? post.title), body: String(p.body ?? post.body), author: String(p.author ?? post.author), locked: !!p.locked, comments: Number(p.comments ?? post.comment_count) },
+        comments: (Array.isArray(r.comments) ? r.comments : []).slice(0, 200),
+      };
+      ctx.db.update('reddit_posts', post.id, {
+        thread: JSON.stringify(snapshot), thread_read_at: iso, body: snapshot.post.body.slice(0, 8000) || post.body, comment_count: snapshot.post.comments,
+      });
+      ctx.db.run(`UPDATE reddit_opportunities SET status = 'drafting', updated_at = ? WHERE post_id = ? AND status = 'reading'`, [iso, post.id]);
+      fresh++;
+    }
+  }
+  if (t.reddit_scan_id && fresh) ctx.db.run('UPDATE reddit_scans SET posts_new = posts_new + ? WHERE id = ?', [fresh, t.reddit_scan_id]);
+  if (t.reddit_scan_id) ctx.db.run('UPDATE reddit_scans SET posts_seen = posts_seen + ? WHERE id = ?', [records.filter((r) => r.type === 'post').length, t.reddit_scan_id]);
+  return fresh;
+}
+
+/** A new post becomes a triage item for every active project that watches its subreddit and whose lookback covers it. */
+function offerToProjects(ctx: Ctx, workspaceId: number, postRowId: number, subreddit: string, postedAt: string | null, now: Date) {
+  const projects = ctx.db.all(`SELECT p.id, p.lookback_days FROM reddit_projects p JOIN reddit_project_subreddits s ON s.project_id = p.id
+    WHERE p.workspace_id = ? AND p.active = 1 AND s.enabled = 1 AND s.subreddit = ?`, [workspaceId, subreddit]);
+  const iso = now.toISOString();
+  for (const p of projects) {
+    if (postedAt && Date.parse(postedAt) < now.getTime() - Number(p.lookback_days || 7) * 86_400_000) continue;
+    ctx.db.run(`INSERT OR IGNORE INTO reddit_opportunities (workspace_id, project_id, post_id, status, created_at, updated_at) VALUES (?, ?, ?, 'triage', ?, ?)`,
+      [workspaceId, p.id, postRowId, iso, iso]);
+  }
+}
+
+/** Records which Reddit account a browser is logged in to, and keeps the account list current. */
+export function noteIdentity(ctx: Ctx, workspaceId: number, deviceId: number, username: string | null, now: Date) {
+  const dev = ctx.db.get('SELECT identities FROM companion_devices WHERE id = ?', [deviceId]);
+  if (!dev) return;
+  const ids = (() => { try { return JSON.parse(dev.identities || '{}'); } catch { return {}; } })();
+  ids.reddit = username || null;
+  ctx.db.update('companion_devices', deviceId, { identities: JSON.stringify(ids) });
+  if (!username) return;
+  const acc = ctx.db.get('SELECT * FROM reddit_accounts WHERE workspace_id = ? AND username = ?', [workspaceId, username]);
+  if (acc) ctx.db.update('reddit_accounts', acc.id, { device_id: deviceId, last_seen_at: now.toISOString() });
+  else ctx.db.insert('reddit_accounts', { workspace_id: workspaceId, username, device_id: deviceId, last_seen_at: now.toISOString() });
+}
+
+/** After a Reddit task finishes: identity, scan bookkeeping and Open & fill outcomes. */
+export function onRedditTaskComplete(ctx: Ctx, t: TaskRow, deviceId: number, status: string, result: Rec | null, error: string | null, now: Date) {
+  const iso = now.toISOString();
+  if (result && 'redditUser' in result) noteIdentity(ctx, t.workspace_id, deviceId, (result.redditUser as string) || null, now);
+  if (t.kind === 'reddit.scan_subreddit' && status !== 'pending') {
+    if (status === 'done') ctx.db.run(`UPDATE reddit_project_subreddits SET last_scanned_at = ? WHERE subreddit = ? AND project_id IN (SELECT id FROM reddit_projects WHERE workspace_id = ?)`, [iso, String(t.params.subreddit), t.workspace_id]);
+    finishScanIfDone(ctx, t.reddit_scan_id as number | null, now, error);
+  }
+  if (t.kind === 'reddit.read_thread' && status === 'failed') {
+    ctx.db.run(`UPDATE reddit_opportunities SET status = 'failed', error = ?, updated_at = ? WHERE post_id = ? AND status = 'reading'`, [`Could not read the thread: ${error ?? 'unknown error'}`.slice(0, 300), iso, Number(t.params.postRowId ?? 0)]);
+  }
+  if (t.kind === 'reddit.fill_reply' && t.reddit_opportunity_id) {
+    const postedUrl = typeof result?.postedUrl === 'string' ? result.postedUrl : null;
+    if (postedUrl) {
+      ctx.db.run(`UPDATE reddit_opportunities SET status = 'posted', posted_url = ?, posted_at = ?, updated_at = ? WHERE id = ?`, [postedUrl, iso, iso, t.reddit_opportunity_id]);
+    } else if (status === 'failed') {
+      ctx.db.run(`UPDATE reddit_opportunities SET error = ?, updated_at = ? WHERE id = ?`, [`Open & fill failed: ${error ?? 'unknown error'}`.slice(0, 300), iso, t.reddit_opportunity_id]);
+    }
+  }
+}
+
+function finishScanIfDone(ctx: Ctx, scanId: number | null, now: Date, error: string | null) {
+  if (!scanId) return;
+  const open = ctx.db.get<{ n: number }>(`SELECT COUNT(*) n FROM companion_tasks WHERE reddit_scan_id = ? AND status IN ('pending','leased')`, [scanId])!.n;
+  if (open) return;
+  const failed = ctx.db.get<{ n: number }>(`SELECT COUNT(*) n FROM companion_tasks WHERE reddit_scan_id = ? AND status = 'failed'`, [scanId])!.n;
+  const total = ctx.db.get<{ n: number }>(`SELECT COUNT(*) n FROM companion_tasks WHERE reddit_scan_id = ?`, [scanId])!.n;
+  const iso = now.toISOString();
+  ctx.db.update('reddit_scans', scanId, { status: failed === total ? 'failed' : 'done', finished_at: iso, error: failed ? `${failed} of ${total} subreddits could not be read${error ? `: ${error}` : ''}`.slice(0, 500) : null });
+  const scan = ctx.db.get('SELECT workspace_id FROM reddit_scans WHERE id = ?', [scanId])!;
+  ctx.db.run('UPDATE reddit_projects SET last_scan_at = ? WHERE workspace_id = ? AND active = 1', [iso, scan.workspace_id]);
+}
+
+/** Stops a running scan (its pending reads are cancelled). */
+export function cancelScan(ctx: Ctx, scanId: number, now: Date) {
+  ctx.db.run(`UPDATE companion_tasks SET status = 'cancelled', updated_at = ? WHERE reddit_scan_id = ? AND status = 'pending'`, [now.toISOString(), scanId]);
+  finishScanIfDone(ctx, scanId, now, 'stopped');
+}

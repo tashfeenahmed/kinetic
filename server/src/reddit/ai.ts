@@ -1,0 +1,180 @@
+/**
+ * The two model steps of the Reddit section:
+ *  1. triage: many posts at once, title and preview only, "is this someone who needs what we offer?"
+ *  2. draft: one thread at a time, full post and comments: who to answer, and the reply itself.
+ * Past accepts and rejects are passed as examples, and recent drafts as things not to repeat.
+ */
+import type { Settings } from '../gtm/settings.ts';
+import { agentModel, chat, fnTool } from '../agent/llm.ts';
+import { DEFAULT_STYLE, type ThreadSnapshot } from './store.ts';
+
+export interface ProjectBrief {
+  name: string;
+  offers: string;
+  keywords: string[];
+  style: string;
+  /** Titles people accepted / rejected (with reason), newest first. */
+  accepted: string[];
+  rejected: { title: string; reason: string }[];
+}
+
+export interface TriageInput { i: number; subreddit: string; title: string; body: string; ageHours: number; comments: number }
+export interface TriageResult { i: number; score: number; intent: string; reason: string }
+
+const INTENTS = ['asking_for_help', 'hiring', 'recommendation', 'discussion', 'showcase', 'self_promotion', 'other'];
+
+function briefText(b: ProjectBrief): string {
+  const lines = [`What we offer: ${b.offers || '(not described)'}`];
+  if (b.keywords.length) lines.push(`Signals of a need: ${b.keywords.join(', ')}`);
+  if (b.accepted.length) lines.push(`Posts the team ACCEPTED before (good fits):\n${b.accepted.slice(0, 10).map((t) => `- ${t}`).join('\n')}`);
+  if (b.rejected.length) lines.push(`Posts the team REJECTED before (avoid similar):\n${b.rejected.slice(0, 12).map((r) => `- ${r.title} (${r.reason})`).join('\n')}`);
+  return lines.join('\n\n');
+}
+
+/** One generous output ceiling: models that think first spend part of it before answering. Length is set in the prompt. */
+const MAX_OUTPUT_TOKENS = 100_000;
+
+async function forcedCall(settings: Settings, system: string, user: string, tool: ReturnType<typeof fnTool>): Promise<any> {
+  const r = await chat(settings, {
+    model: agentModel(settings),
+    messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+    tools: [tool],
+    tool_choice: { type: 'function', function: { name: tool.function.name } },
+    max_tokens: MAX_OUTPUT_TOKENS,
+    temperature: 0.4,
+  });
+  const call = r.message.tool_calls?.find((c) => c.function.name === tool.function.name);
+  const raw = call?.function.arguments ?? r.message.content.match(/\{[\s\S]*\}/)?.[0] ?? '';
+  try { return JSON.parse(raw); } catch { throw new Error('The model did not return a usable answer'); }
+}
+
+const TRIAGE_TOOL = fnTool('submit', 'Score every post.', {
+  items: {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: {
+        i: { type: 'integer' },
+        score: { type: 'integer', description: '0-100: how likely this person needs what we offer and would welcome a helpful reply' },
+        intent: { type: 'string', enum: INTENTS },
+        reason: { type: 'string', description: 'one short sentence' },
+      },
+      required: ['i', 'score', 'intent', 'reason'],
+    },
+  },
+}, ['items']);
+
+/** Scores a batch of posts on title and preview. */
+export async function triagePosts(settings: Settings, brief: ProjectBrief, posts: TriageInput[]): Promise<TriageResult[]> {
+  if (!posts.length) return [];
+  const list = posts.map((p) => `[${p.i}] r/${p.subreddit} · ${p.ageHours}h old · ${p.comments} comments\nTitle: ${p.title}\n${p.body ? `Text: ${p.body.slice(0, 600)}` : ''}`).join('\n\n');
+  const args = await forcedCall(settings,
+    'You find Reddit posts where someone has a real, current need that a small services team could help with. High scores (70+) go to people asking for help, advice, a recommendation or someone to hire for work that matches the offer. Low scores go to news, opinions, people showing off their own project, other freelancers or agencies advertising, memes, and needs that do not match the offer. Use the team\'s past accepts and rejects to calibrate.',
+    `${briefText(brief)}\n\nPOSTS:\n${list}\n\nCall submit with a score for every post.`, TRIAGE_TOOL);
+  const items: any[] = Array.isArray(args?.items) ? args.items : [];
+  return items
+    .filter((x) => Number.isInteger(x?.i))
+    .map((x) => ({ i: x.i, score: Math.max(0, Math.min(100, Math.round(Number(x.score) || 0))), intent: INTENTS.includes(x.intent) ? x.intent : 'other', reason: String(x.reason ?? '').slice(0, 300) }));
+}
+
+const DRAFT_TOOL = fnTool('submit', 'Judge the thread and draft a reply.', {
+  relevant: { type: 'boolean', description: 'false when nobody here needs what we offer, it is already solved, or replying would be unwelcome' },
+  score: { type: 'integer', description: '0-100 fit, after reading the whole thread' },
+  reason: { type: 'string', description: 'one short sentence for the reviewer: why this is (or is not) worth a reply' },
+  reply_to: { type: 'string', description: '"post" to answer the original poster, or the id (t1_...) of the comment to answer' },
+  why_this_person: { type: 'string', description: 'one short sentence: why answer this person' },
+  draft: { type: 'string', description: 'the reply, ready to post' },
+  angle: { type: 'string', description: 'one line: the main point the reply makes' },
+  mentions_us: { type: 'boolean', description: 'true when the reply says that we build or offer this' },
+}, ['relevant', 'score', 'reason', 'reply_to', 'draft', 'angle', 'mentions_us']);
+
+export interface DraftInput {
+  brief: ProjectBrief;
+  subreddit: string;
+  rules: string;
+  promoPolicy: string;
+  thread: ThreadSnapshot;
+  permalink: string;
+  ourUsernames: string[];
+  /** Recent drafts of this project: {angle, opening}. */
+  recent: { angle: string; opening: string; closing?: string }[];
+  /** Drafts the team rejected as "not good", with notes. */
+  badDrafts: { draft: string; note: string }[];
+  /** Extra instruction from a "Redraft" request. */
+  hint?: string;
+  /** Too many recent replies mentioned us: this one must not (the 9:1 balance). */
+  noMention?: boolean;
+}
+
+export interface DraftResult { relevant: boolean; score: number; reason: string; replyTo: string; whyThisPerson: string; draft: string; angle: string; mentionsUs: boolean }
+
+const POLICY: Record<string, string> = {
+  no_links: 'This subreddit removes links: do not include any URL.',
+  no_promotion: 'This subreddit bans self-promotion: be purely helpful, do not mention what we do at all.',
+  links_ok: 'Links are allowed here, but only add one if they asked for a tool or resource.',
+  unknown: 'Rules on promotion are unknown: assume no links and no pitch.',
+};
+
+/** Reads one thread and drafts the reply (or says it is not worth one). */
+export async function draftReply(settings: Settings, d: DraftInput): Promise<DraftResult> {
+  const t = d.thread;
+  const comments = t.comments.slice(0, 60).map((c) => `${'  '.repeat(Math.min(c.depth, 4))}[${c.commentId}] u/${c.author}${c.parentId ? ` (reply to ${c.parentId})` : ''}: ${c.body.slice(0, 700)}`).join('\n');
+  const recent = d.recent.slice(0, 20).map((r) => `- ${r.angle} | opened with: "${r.opening}" | ended with: "${r.closing ?? ''}"`).join('\n');
+  const bad = d.badDrafts.slice(0, 5).map((b) => `- "${b.draft.slice(0, 300)}"${b.note ? ` (team note: ${b.note})` : ''}`).join('\n');
+  const user = [
+    briefText(d.brief),
+    `WRITING STYLE (follow exactly):\n${d.brief.style.trim() || DEFAULT_STYLE}`,
+    `SUBREDDIT r/${d.subreddit}. ${POLICY[d.promoPolicy] ?? POLICY.unknown}${d.rules.trim() ? `\nSubreddit rules and notes: ${d.rules.trim()}` : ''}`,
+    `THREAD ${d.permalink}\nPost by u/${t.post.author}${t.post.locked ? ' (LOCKED: replies are not possible)' : ''}\nTitle: ${t.post.title}\n${t.post.body.slice(0, 4000)}\n\nComments:\n${comments || '(none yet)'}`,
+    d.ourUsernames.length ? `Our own accounts (never reply to them; if one already commented, set relevant=false): ${d.ourUsernames.map((u) => `u/${u}`).join(', ')}` : '',
+    recent ? `Our recent replies elsewhere. Do NOT reuse these points, openings or closing lines; make this one specific to this thread:\n${recent}` : '',
+    bad ? `Drafts the team rejected as not good (avoid these patterns):\n${bad}` : '',
+    d.noMention ? 'Do NOT mention what we do, our services or that we build this. Recent replies already did; this one is purely helpful.' : '',
+    d.hint ? `The reviewer asks for this change: ${d.hint}` : '',
+    'Pick who to answer: the original poster, unless a commenter has the clearest unmet need or asked a direct follow-up. Then call submit.',
+  ].filter(Boolean).join('\n\n');
+  const args = await forcedCall(settings,
+    'You help a small team join Reddit conversations where they can genuinely help. You read the whole thread, decide whether a reply is welcome and useful, choose the one person to answer, and write the reply the way a helpful practitioner would, never like an ad. Replies are posted by a person, by hand.',
+    user, DRAFT_TOOL);
+  const replyTo = /^t1_[a-z0-9]+$/i.test(String(args.reply_to ?? '')) && t.comments.some((c) => c.commentId === args.reply_to) ? String(args.reply_to) : 'post';
+  return {
+    relevant: !!args.relevant && !t.post.locked,
+    score: Math.max(0, Math.min(100, Math.round(Number(args.score) || 0))),
+    reason: String(args.reason ?? '').slice(0, 400),
+    replyTo,
+    whyThisPerson: String(args.why_this_person ?? '').slice(0, 300),
+    draft: cleanDraft(String(args.draft ?? '')),
+    angle: String(args.angle ?? '').slice(0, 200),
+    mentionsUs: !!args.mentions_us,
+  };
+}
+
+/** House style the model sometimes slips on: em dashes and wrapping quotes. */
+export function cleanDraft(s: string): string {
+  return s.trim().replace(/^["“](.*)["”]$/s, '$1').replace(/\s*—\s*/g, ', ').replace(/\s*–\s*/g, ', ').trim();
+}
+
+/** Last words of a draft, for "don't end the same way" checks. */
+export const closing = (draft: string) => { const w = draft.replace(/\s+/g, ' ').trim().split(' '); return w.slice(-10).join(' '); };
+
+/** First words of a draft, for "don't open the same way" checks. */
+export const opening = (draft: string) => draft.replace(/\s+/g, ' ').trim().split(' ').slice(0, 10).join(' ');
+
+/** Near-duplicate openings (word overlap), used to ask for one redraft. */
+export function sameOpening(a: string, b: string): boolean {
+  return overlap(opening(a), opening(b));
+}
+
+/** Near-duplicate endings (the pitch line is where drafts repeat most). */
+export function sameClosing(a: string, b: string): boolean {
+  return overlap(closing(a), closing(b));
+}
+
+function overlap(x: string, y: string): boolean {
+  const wa = new Set(x.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(' ').filter(Boolean));
+  const wb = new Set(y.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(' ').filter(Boolean));
+  if (!wa.size || !wb.size) return false;
+  let both = 0;
+  for (const w of wa) if (wb.has(w)) both++;
+  return both / Math.min(wa.size, wb.size) >= 0.7;
+}

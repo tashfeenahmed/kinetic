@@ -16,6 +16,7 @@ import { refreshEmailProviders } from './emailProviders.ts';
 import { companionTick } from '../companion/worker.ts';
 import { ukStreamJob } from '../sourcing/funding/uk.ts';
 import { refreshHealth } from './health.ts';
+import { redditTick } from '../reddit/pipeline.ts';
 
 interface Job {
   name: string;
@@ -67,6 +68,7 @@ export function jobs(ctx: Ctx): Job[] {
     { name: 'companion', everyMs: 30_000 * k, run: companionTick },
     { name: 'funding-uk-stream', everyMs: 10 * 60_000 * k, run: ukStreamJob },
     { name: 'mailbox-health', everyMs: 60 * 60_000 * k, run: refreshHealth },
+    { name: 'reddit', everyMs: 60_000 * k, run: redditTick },
   ];
 }
 
