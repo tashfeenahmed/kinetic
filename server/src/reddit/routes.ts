@@ -393,7 +393,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     const mine = currentDoing(p.id);
     if (mine) now_.unshift({ browser: '', doing: mine.what, since: mine.since });
     const waiting = waitingReasons(p);
-    for (const t of stalled) waiting.unshift(`${label(t)} went offline while ${doing(t).replace(/^./, (c) => c.toLowerCase())}. It carries on when Chrome is back (or another browser takes it over within 20 minutes).`);
+    for (const t of stalled) waiting.unshift(`${label(t)} went offline while ${doing(t).replace(/^./, (c: string) => c.toLowerCase())}. It carries on when Chrome is back (or another browser takes it over within 20 minutes).`);
     return { data: { now: now_, queued, waiting, events } };
   });
 
