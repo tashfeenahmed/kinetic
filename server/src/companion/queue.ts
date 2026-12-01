@@ -63,7 +63,7 @@ function openUrlFor(t: TaskRow): string {
  * Hands the next eligible task to a device (or explains why not and when to come back).
  * `sites` narrows to sites the browser is logged in to.
  */
-export function leaseTask(ctx: Ctx, device: Device, now: Date, opts: { sites?: Site[] } = {}): PollResponse {
+export function leaseTask(ctx: Ctx, device: Device, now: Date, opts: { sites?: Site[]; kinds?: string[] } = {}): PollResponse {
   const s = loadSettings(ctx.db, device.workspace_id);
   if (s.paused) return { task: null, waitSeconds: 300, reason: 'All automations are paused', pausedAll: true };
   if (device.paused) return { task: null, waitSeconds: 300, reason: 'This browser is paused' };
@@ -91,6 +91,8 @@ export function leaseTask(ctx: Ctx, device: Device, now: Date, opts: { sites?: S
     const pausedUntil = device.site_pauses[t.site];
     if (pausedUntil && Date.parse(pausedUntil) > now.getTime()) { skip(`${t.site} is paused after a safety stop`, new Date(pausedUntil)); continue; }
     if (opts.sites && !opts.sites.includes(t.site)) { skip(`not logged in to ${t.site} in this browser`, null); continue; }
+    // While a background task runs, the browser asks only for tasks a person started.
+    if (opts.kinds && !opts.kinds.includes(t.kind)) continue;
     const isAction = !!t.action && !isScrapeBucket(t.action);
     // "Open & fill" is started by a person in Kinetic, so it runs straight away.
     const userStarted = t.kind === 'reddit.fill_reply';
@@ -108,7 +110,8 @@ export function leaseTask(ctx: Ctx, device: Device, now: Date, opts: { sites?: S
 
     ctx.db.run(`UPDATE companion_tasks SET status = 'leased', device_id = ?, lease_expires_at = ?, attempts = attempts + 1, updated_at = ? WHERE id = ?`,
       [device.id, new Date(now.getTime() + (isAction ? LEASE_MS.action : LEASE_MS.scrape)).toISOString(), iso, t.id]);
-    ctx.db.update('companion_devices', device.id, { current_task_id: t.id });
+    // Open & fill runs beside the background task, which stays the browser's current one.
+    if (!opts.kinds) ctx.db.update('companion_devices', device.id, { current_task_id: t.id });
     if (t.job_id) {
       const job = loadJob(ctx, t.job_id);
       ctx.db.update('companion_jobs', t.job_id, { status: 'running', progress: JSON.stringify({ ...job.progress, message: `Running in ${device.name}` }) });

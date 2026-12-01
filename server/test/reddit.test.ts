@@ -188,7 +188,11 @@ describe('Reddit section', () => {
     expect(fill.status, JSON.stringify(fill.body)).toBe(200);
     expect(fill.body.data).toMatchObject({ status: 'accepted' });
     expect((await pollTask(b.ext, null)).task).toBeNull();
-    const ft = (await pollTask(a.ext)).task;
+    // A browser busy with background work asks only for what a person started: the fill comes
+    // straight through and doesn't replace the browser's current task.
+    const devBefore = env.ctx.db.get('SELECT current_task_id FROM companion_devices ORDER BY last_seen_at DESC LIMIT 1');
+    const ft = (await a.ext('POST', '/api/companion/poll', { sites: ['reddit'], kinds: ['reddit.fill_reply'] })).body.task;
+    expect(env.ctx.db.get('SELECT current_task_id FROM companion_devices ORDER BY last_seen_at DESC LIMIT 1')).toEqual(devBefore);
     expect(ft).toMatchObject({ kind: 'reddit.fill_reply', target: { url: 'https://www.reddit.com/r/automation/comments/p1/slug/' }, params: { replyTo: 'post', username: 'kinetic_helper' } });
     expect(ft.params.text).toBe('Parse the quote emails first, then pricing is easy. I build these, DM me if you want it done.');
     await a.ext('POST', `/api/companion/tasks/${ft.id}/complete`, { status: 'done', result: { redditUser: 'kinetic_helper', filled: true, postedUrl: 'https://www.reddit.com/r/automation/comments/p1/comment/mine/' } });

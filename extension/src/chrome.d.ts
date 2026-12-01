@@ -66,6 +66,8 @@ declare namespace chrome {
 
   namespace scripting {
     function executeScript(d: { target: { tabId: number }; files: string[]; world?: 'ISOLATED' | 'MAIN' }): Promise<unknown[]>;
+    function registerContentScripts(s: { id: string; matches: string[]; js: string[]; runAt?: 'document_start' | 'document_end' | 'document_idle'; persistAcrossSessions?: boolean }[]): Promise<void>;
+    function unregisterContentScripts(f?: { ids?: string[] }): Promise<void>;
   }
 
   namespace notifications {

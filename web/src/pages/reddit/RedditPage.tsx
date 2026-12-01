@@ -438,7 +438,14 @@ function OppCard({ o, project, d }: { o: Opp; project: Project; d: Overview }) {
     mutationFn: ({ path, body }: { path: string; body?: unknown }) => api.post(`/api/reddit/opportunities/${o.id}/${path}`, body ?? {}),
     onSuccess: (r, v) => {
       refresh();
-      if (v.path === 'fill') toast(r.data.browser_online ? `Opening the thread in ${r.data.browser}. Check the reply, then click Comment.` : `Queued for ${r.data.browser}. It opens when that browser is online.`);
+      if (v.path === 'fill') {
+        // Wake the Companion in this browser now instead of on its next 30-second check.
+        window.postMessage({ kineticCompanion: 'wake' }, window.location.origin);
+        const here = !!document.documentElement.dataset.kineticCompanion;
+        toast(!r.data.browser_online ? `Queued for ${r.data.browser}. It opens when that browser is online.`
+          : here ? `Opening the thread in ${r.data.browser}. Check the reply, then click Comment.`
+          : `Opening in ${r.data.browser} within 30 seconds. Check the reply there, then click Comment.`);
+      }
       if (v.path === 'redraft') { setRedrafting(false); setHint(''); }
     },
     onError: (e) => toast(errorMessage(e), 'error'),

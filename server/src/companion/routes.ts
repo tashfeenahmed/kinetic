@@ -183,11 +183,11 @@ export function companionRoutes(app: FastifyInstance, ctx: Ctx) {
     return { ok: true };
   }, { body: solvedBody });
 
-  const pollBody = z.object({ sites: z.array(z.enum(EXTENSION_SITES as [Site, ...Site[]])).optional() });
+  const pollBody = z.object({ sites: z.array(z.enum(EXTENSION_SITES as [Site, ...Site[]])).optional(), kinds: z.array(z.string().max(60)).max(20).optional() });
   cr.post('/api/companion/poll', 'Extension: get the next task (respects limits, working hours and pacing)', (req) => {
     const d = deviceFor(req);
     const b = parse(pollBody, req.body ?? {});
-    return leaseTask(ctx, d, now(), { sites: b.sites });
+    return leaseTask(ctx, d, now(), { sites: b.sites, kinds: b.kinds });
   }, { body: pollBody });
 
   const progressBody = z.object({ message: z.string().max(500).optional(), done: z.number().optional(), total: z.number().optional(), cursor: z.any().optional() });

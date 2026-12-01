@@ -28,6 +28,26 @@ const SITE_HOSTS: Record<string, string[]> = {
 
 async function ensureAlarm() {
   await chrome.alarms.create(TICK, { periodInMinutes: 0.5 });
+  await registerBridge();
+}
+
+/**
+ * A small script on the paired Kinetic page lets a click there (Open & fill) wake this worker at
+ * once. Registered for the Kinetic origin only, which the person allowed when pairing.
+ */
+async function registerBridge() {
+  const s = await getLocal();
+  if (!s.pairing?.serverUrl) return;
+  let origin: string;
+  try { origin = new URL(s.pairing.serverUrl).origin; } catch { return; }
+  const matches = [`${origin}/*`];
+  if (!(await chrome.permissions.contains({ origins: matches }).catch(() => false))) return;
+  await chrome.scripting.unregisterContentScripts({ ids: ['kinetic-bridge'] }).catch(() => {});
+  await chrome.scripting.registerContentScripts([{ id: 'kinetic-bridge', matches, js: ['bridge.js'], runAt: 'document_idle', persistAcrossSessions: true }]).catch((e: Error) => console.warn('[kinetic] bridge', e.message));
+  // Kinetic tabs that are already open get it too.
+  for (const t of await chrome.tabs.query({ url: matches })) {
+    if (t.id != null) await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['bridge.js'] }).catch(() => {});
+  }
 }
 chrome.runtime.onInstalled.addListener((d) => {
   void ensureAlarm();
@@ -68,8 +88,8 @@ async function tick() {
     if (cur && Date.now() - cur.startedAt < STALE_MS) {
       // Still running? If the tab's content script lost it (reload/crash), free the slot.
       const alive = await chrome.tabs.sendMessage<{ busy?: boolean }>(cur.tabId, { type: 'kinetic:ping' }).catch(() => null);
-      if (alive?.busy) return;
-      if (Date.now() - cur.startedAt < 60_000) return; // just dispatched
+      // Something a person asked for (Open & fill) doesn't wait behind background reading.
+      if (alive?.busy || Date.now() - cur.startedAt < 60_000) { await pollAndRun(USER_STARTED); return; }
     }
     if (cur) {
       // Tell the tab to drop a task that outlived its lease (the server has handed it back already).
@@ -110,14 +130,17 @@ async function heartbeat(): Promise<HeartbeatState | null> {
   }
 }
 
-async function pollAndRun() {
+/** Tasks a person started in Kinetic: they run in their own tab, next to background work. */
+const USER_STARTED = ['reddit.fill_reply'];
+
+async function pollAndRun(kinds?: string[]) {
   const s = await getLocal();
   const paused = new Set(activeSitePauses(s));
   const sites = EXTENSION_SITES.filter((x) => !paused.has(x));
   if (!sites.length) return;
-  const r = await kinetic<PollResponse>('/api/companion/poll', { sites });
+  const r = await kinetic<PollResponse>('/api/companion/poll', kinds ? { sites, kinds } : { sites });
   if (!r.task) {
-    if (r.waitSeconds && r.waitSeconds < 30) await chrome.alarms.create(SOON, { when: Date.now() + Math.max(1, r.waitSeconds) * 1000 });
+    if (!kinds && r.waitSeconds && r.waitSeconds < 30) await chrome.alarms.create(SOON, { when: Date.now() + Math.max(1, r.waitSeconds) * 1000 });
     return;
   }
   await dispatch(r.task);
@@ -137,10 +160,12 @@ async function dispatch(task: TaskPayload) {
     await kinetic(`/api/companion/tasks/${task.id}/complete`, { status: 'failed', error: `Could not start on ${task.site}: ${(e as Error).message}` }).catch(() => {});
     return;
   }
-  await setCurrent({ id: task.id, kind: task.kind, site: task.site, tabId, startedAt: Date.now(), label: task.kind });
+  // A person's own task has its own tab and doesn't take the background slot.
+  const side = USER_STARTED.includes(task.kind);
+  if (!side) await setCurrent({ id: task.id, kind: task.kind, site: task.site, tabId, startedAt: Date.now(), label: task.kind });
   const ack = await chrome.tabs.sendMessage<{ accepted: boolean; reason?: string }>(tabId, { type: 'kinetic:run', task }).catch((e: Error) => ({ accepted: false, reason: e.message }));
   if (!ack?.accepted) {
-    await setCurrent(null);
+    if (!side) await setCurrent(null);
     await kinetic(`/api/companion/tasks/${task.id}/complete`, { status: 'failed', error: `The ${task.site} page did not accept the task (${ack?.reason ?? 'no response'})` }).catch(() => {});
   }
 }
