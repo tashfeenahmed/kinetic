@@ -200,7 +200,7 @@ describe('Reddit section', () => {
     expect(posted[0]).toMatchObject({ status: 'posted', posted_url: 'https://www.reddit.com/r/automation/comments/p1/comment/mine/' });
 
     // A later scan that sees the same posts adds nothing new.
-    advance(env, 7 * 3_600_000);
+    advance(env, 25 * 3_600_000);
     await a.ext('POST', '/api/companion/heartbeat', {});
     await env.api('PUT', '/api/automations/settings', { working_hours: { enabled: false } });
     await redditTick(env.ctx);
@@ -263,7 +263,7 @@ describe('Reddit section', () => {
     expect(sub.muted_reason).toBe('Muted: 6 of the last 6 drafts here were rejected');
     expect(sub.stats).toMatchObject({ seen: 6, rejected: 6 });
     // Muted subreddits are not scanned; the rejects reach the next triage prompt as examples.
-    advance(env, 7 * 3_600_000);
+    advance(env, 25 * 3_600_000);
     await a.ext('POST', '/api/companion/heartbeat', {});
     await redditTick(env.ctx);
     expect((await env.api('GET', '/api/reddit/overview')).body.data.scan.status).toBe('done');
