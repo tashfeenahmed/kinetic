@@ -9,6 +9,11 @@ import { aiReady } from '../agent/llm.ts';
 import { checkAccounts, scheduleScans, queueThreadRead, startScan } from './scan.ts';
 import { closing, draftReply, opening, planDiscovery, sameClosing, sameOpening, triagePosts, type ProjectBrief } from './ai.ts';
 import { logEvent, ourUsernames, redditSettings, threadOf, REJECT_REASONS } from './store.ts';
+import { showing } from './live.ts';
+import { agentModel } from '../agent/llm.ts';
+
+/** The model's short name for status lines ("anthropic/claude-haiku-5.5" -> "claude-haiku-5.5"). */
+const modelName = (ctx: Ctx, workspaceId: number) => { const m = redditSettings(ctx, workspaceId).model || (ctx.gtm ? agentModel(ctx.gtm.settings) : ''); return m.split('/').pop() || 'the model'; };
 
 const TRIAGE_BATCH = 15;
 const TRIAGE_BATCHES_PER_TICK = 6;
@@ -103,10 +108,10 @@ async function triage(ctx: Ctx, p: Row, now: Date) {
       FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
       WHERE o.project_id = ? AND o.status = 'triage' ORDER BY watched DESC, hits DESC, r.posted_at DESC LIMIT ?`, [...like, p.id, TRIAGE_BATCH]);
     if (!rows.length) return;
-    const judge = (list: Row[]) => triagePosts(ctx.gtm!.settings, brief, list.map((r, i) => ({
+    const judge = (list: Row[]) => showing(p.id, `Judging ${list.length} new post${list.length === 1 ? '' : 's'} with ${modelName(ctx, p.workspace_id)}`, () => triagePosts(ctx.gtm!.settings, brief, list.map((r, i) => ({
       i, subreddit: r.subreddit, title: r.title, body: r.body, comments: r.comment_count,
       ageHours: r.posted_at ? Math.max(0, Math.round((now.getTime() - Date.parse(r.posted_at)) / 3_600_000)) : 0,
-    })), model);
+    })), model));
     // A model that fumbles a batch gets two smaller ones; a post it still can't judge is left for the next pass.
     const done: { row: Row; res: { score: number; intent: string; reason: string } }[] = [];
     const run = async (list: Row[], depth: number): Promise<void> => {
@@ -138,9 +143,10 @@ async function triage(ctx: Ctx, p: Row, now: Date) {
 /** Start of "today" for caps (UTC). */
 const dayStart = (now: Date) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
 
+/** Drafts written today that reached the review queue (threads read and judged not worth a reply don't use up the day). */
 function draftedToday(ctx: Ctx, projectId: number, now: Date, subreddit?: string): number {
   return ctx.db.get<{ n: number }>(`SELECT COUNT(*) n FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id
-    WHERE o.project_id = ? AND o.drafted_at >= ? ${subreddit ? 'AND r.subreddit = ?' : ''}`, subreddit ? [projectId, dayStart(now), subreddit] : [projectId, dayStart(now)])!.n;
+    WHERE o.project_id = ? AND o.drafted_at >= ? AND o.status IN ('new','accepted','posted','rejected') ${subreddit ? 'AND r.subreddit = ?' : ''}`, subreddit ? [projectId, dayStart(now), subreddit] : [projectId, dayStart(now)])!.n;
 }
 
 /** Best triaged posts get their thread read, within the project's daily caps. */
@@ -221,7 +227,7 @@ export async function draftOne(ctx: Ctx, p: Row, oppId: number, now: Date, hint?
     brief: briefOf(ctx, p), subreddit: post.subreddit, rules: sub?.rules ?? '', promoPolicy: sub?.promo_policy ?? 'unknown', thread, permalink: post.permalink,
     ourUsernames: [...ourUsernames(ctx, p.workspace_id)], recent, badDrafts, hint, noMention, forced: !!opp.forced, model: redditSettings(ctx, p.workspace_id).model,
   };
-  let res = await draftReply(ctx.gtm!.settings, input);
+  let res = await showing(p.id, `Reading "${String(post.title).slice(0, 60)}" in r/${post.subreddit} and writing a reply (${modelName(ctx, p.workspace_id)})`, () => draftReply(ctx.gtm!.settings, input));
   // One redraft when it opens like a recent reply.
   const twinStart = res.relevant ? recent.find((r) => sameOpening(r.draft, res.draft)) : undefined;
   const twinEnd = res.relevant ? recent.find((r) => sameClosing(r.draft, res.draft)) : undefined;
@@ -231,7 +237,7 @@ export async function draftOne(ctx: Ctx, p: Row, oppId: number, now: Date, hint?
       twinEnd && `Do not end like "${twinEnd.closing}". End differently, or simply stop after the useful part.`,
       noMention && res.mentionsUs && 'Remove any mention of what we do.',
     ].filter(Boolean).join(' ');
-    res = await draftReply(ctx.gtm!.settings, { ...input, hint: [hint, fix].filter(Boolean).join(' ') });
+    res = await showing(p.id, `Rewriting the reply to "${String(post.title).slice(0, 60)}" so it doesn't repeat earlier ones`, () => draftReply(ctx.gtm!.settings, { ...input, hint: [hint, fix].filter(Boolean).join(' ') }));
   }
 
   const good = !!res.draft && ((res.relevant && res.score >= Number(p.min_score)) || !!opp.forced);
@@ -286,10 +292,10 @@ export async function discover(ctx: Ctx, p: Row, now: Date, force = false, retry
     WHERE o.project_id = ? AND o.status IN ('accepted','posted') GROUP BY lower(r.subreddit) ORDER BY n DESC LIMIT 10`, [p.id]).map((r) => r.subreddit as string);
   let tried: string[] = [];
   try { tried = JSON.parse(p.tried_queries || '[]'); } catch { /* none */ }
-  const plan = await planDiscovery(ctx.gtm!.settings, briefOf(ctx, p), {
+  const plan = await showing(p.id, retry ? 'Nothing fit yet: thinking up new searches and more subreddits' : 'Planning where to look: searches and subreddits', () => planDiscovery(ctx.gtm!.settings, briefOf(ctx, p), {
     watching: rows.filter((r) => !r.removed).map((r) => r.subreddit), removed: rows.filter((r) => r.removed).map((r) => r.subreddit), productive,
     tried: retry ? tried.slice(-30) : [],
-  }, redditSettings(ctx, p.workspace_id).model);
+  }, redditSettings(ctx, p.workspace_id).model));
   const iso = now.toISOString();
   ctx.db.tx(() => {
     if (plan.queries.length) ctx.db.update('reddit_projects', p.id, { search_queries: JSON.stringify(plan.queries) });

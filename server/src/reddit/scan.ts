@@ -113,6 +113,9 @@ export function queueThreadRead(ctx: Ctx, post: Row, now: Date): number | null {
  */
 export function checkAccounts(ctx: Ctx, workspaceId: number, now: Date, force = false): number {
   let n = 0;
+  // A check pinned to a browser that has been gone for an hour (re-paired, uninstalled) would wait forever.
+  ctx.db.run(`UPDATE companion_tasks SET status = 'cancelled', updated_at = ? WHERE workspace_id = ? AND kind = 'reddit.whoami' AND status = 'pending'
+    AND pinned_device_id NOT IN (SELECT id FROM companion_devices WHERE last_seen_at >= ?)`, [now.toISOString(), workspaceId, new Date(now.getTime() - 3_600_000).toISOString()]);
   for (const d of onlineDevices(ctx, workspaceId, now)) {
     let ids: Record<string, unknown> = {};
     try { ids = JSON.parse(d.identities || '{}'); } catch { /* none */ }

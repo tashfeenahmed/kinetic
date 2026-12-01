@@ -9,6 +9,7 @@ import { cancelScan, checkAccounts, onlineDevices, queueFill, queueThreadRead, s
 import { discover, draftOne, maybeMute, pickAccount } from './pipeline.ts';
 import { cleanSubreddit, DEFAULT_KEYWORDS, DEFAULT_OFFERS, DEFAULT_STYLE, loadProject, logEvent, projectJson, redditSettings, REJECT_REASONS, threadOf } from './store.ts';
 import { agentModel } from '../agent/llm.ts';
+import { currentDoing } from './live.ts';
 import { listModels } from '../gtm/engine/agent.ts';
 
 const conflict = (message: string) => new HttpError(409, { error: 'conflict', message });
@@ -372,8 +373,37 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     });
     const queued = db.get<{ n: number }>(`SELECT COUNT(*) n FROM companion_tasks WHERE workspace_id = ? AND status = 'pending' AND kind IN ('reddit.scan_subreddit','reddit.search_posts','reddit.read_thread')`, [a.workspaceId])!.n;
     const events = db.all(`SELECT kind, message, at FROM reddit_events WHERE workspace_id = ? AND (project_id = ? OR project_id IS NULL) ORDER BY id DESC LIMIT 40`, [a.workspaceId, p.id]);
-    return { data: { now: now_, queued, events } };
+    // Kinetic's own step (judging, writing, planning) next to the browsers'.
+    const mine = currentDoing(p.id);
+    if (mine) now_.unshift({ browser: '', doing: mine.what, since: mine.since });
+    return { data: { now: now_, queued, waiting: waitingReasons(p), events } };
   });
+
+  /** Everything that is waiting, and why, in plain words. */
+  const waitingReasons = (p: Row): string[] => {
+    const out: string[] = [];
+    const count = (where: string, params: unknown[] = []) => db.get<{ n: number }>(`SELECT COUNT(*) n FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id WHERE o.project_id = ? AND ${where}`, [p.id, ...params])!.n;
+    const ai = !!ctx.gtm && aiReady(ctx.gtm.settings);
+    const online = onlineDevices(ctx, a_ws(p), now()).length;
+    const triage = count(`o.status = 'triage'`);
+    if (triage) out.push(ai ? `${triage} new post${triage === 1 ? '' : 's'} waiting to be judged` : `${triage} new posts wait because AI is not set up (Integrations page)`);
+    const openRead = `EXISTS (SELECT 1 FROM companion_tasks t WHERE t.kind = 'reddit.read_thread' AND t.status IN ('pending','leased') AND json_extract(t.params, '$.postRowId') = o.post_id)`;
+    const queuedReads = count(`o.status = 'reading' AND ${openRead}`);
+    if (queuedReads) out.push(online ? `${queuedReads} thread${queuedReads === 1 ? '' : 's'} queued for your browser to open` : `${queuedReads} thread${queuedReads === 1 ? '' : 's'} wait for a browser with the Companion to come online`);
+    const parked = count(`o.status = 'reading' AND NOT ${openRead}`);
+    if (parked) {
+      const today = new Date(Date.UTC(now().getUTCFullYear(), now().getUTCMonth(), now().getUTCDate())).toISOString();
+      const drafted = count(`o.drafted_at >= ? AND o.status IN ('new','accepted','posted','rejected')`, [today]);
+      out.push(drafted >= Number(p.daily_draft_cap)
+        ? `${parked} good post${parked === 1 ? '' : 's'} wait for tomorrow: today's limit of ${p.daily_draft_cap} drafts is used (change it in Offer & style)`
+        : `${parked} good post${parked === 1 ? '' : 's'} wait their turn (at most ${p.per_subreddit_daily_cap} drafts per subreddit a day, ${p.daily_draft_cap} in all)`);
+    }
+    const drafting = count(`o.status = 'drafting'`);
+    if (drafting) out.push(`${drafting} thread${drafting === 1 ? '' : 's'} read, replies being written`);
+    if (!online && (triage || queuedReads || parked)) out.push('No browser with the Companion is online right now');
+    return out;
+  };
+  const a_ws = (p: Row) => p.workspace_id as number;
 
   // ---- settings ----
   const settingsJson = (ws: number) => ({ ...redditSettings(ctx, ws), default_model: ctx.gtm ? agentModel(ctx.gtm.settings) : null });

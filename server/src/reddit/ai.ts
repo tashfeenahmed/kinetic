@@ -78,7 +78,7 @@ export async function triagePosts(settings: Settings, brief: ProjectBrief, posts
 }
 
 const DRAFT_TOOL = fnTool('submit', 'Judge the thread and draft a reply.', {
-  relevant: { type: 'boolean', description: 'false when nobody here needs what we offer, it is already solved, or replying would be unwelcome' },
+  relevant: { type: 'boolean', description: 'true when someone here would welcome a useful answer we can give from our expertise, including people doing it themselves (a helpful answer is how we earn trust) and threads with an unanswered gap. false only when it is fully solved, locked, off-topic for our expertise, or a reply would be unwelcome. No hiring signal is needed.' },
   score: { type: 'integer', description: '0-100 fit, after reading the whole thread' },
   reason: { type: 'string', description: 'one short sentence for the reviewer: why this is (or is not) worth a reply' },
   reply_to: { type: 'string', description: '"post" to answer the original poster, or the id (t1_...) of the comment to answer' },
@@ -138,7 +138,7 @@ export async function draftReply(settings: Settings, d: DraftInput): Promise<Dra
     'Pick who to answer: the original poster, unless a commenter has the clearest unmet need or asked a direct follow-up. Then call submit.',
   ].filter(Boolean).join('\n\n');
   const args = await forcedCall(settings,
-    'You help a small team join Reddit conversations where they can genuinely help. You read the whole thread, decide whether a reply is welcome and useful, choose the one person to answer, and write the reply the way a helpful practitioner would, never like an ad. Replies are posted by a person, by hand.',
+    'You help a small team join Reddit conversations where they can genuinely help. You read the whole thread, decide whether a reply is welcome and useful, choose the one person to answer, and write the reply the way a helpful practitioner would, never like an ad. The goal is goodwill: most replies simply help and never mention the team, so a question with no buying or hiring intent is still worth answering when the team knows the subject and the thread is missing a good answer. Replies are posted by a person, by hand.',
     user, DRAFT_TOOL, d.model);
   const replyTo = /^t1_[a-z0-9]+$/i.test(String(args.reply_to ?? '')) && t.comments.some((c) => c.commentId === args.reply_to) ? String(args.reply_to) : 'post';
   return {

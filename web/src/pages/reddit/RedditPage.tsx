@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Activity, AlertTriangle, Check, Download, Settings as SettingsIcon, CheckCircle2, ChevronDown, ChevronUp, Copy, ExternalLink, Loader2, MessagesSquare, MousePointerClick, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, Users, X,
+  Activity, AlertTriangle, Check, Hourglass, Download, Settings as SettingsIcon, CheckCircle2, ChevronDown, ChevronUp, Copy, ExternalLink, Loader2, MessagesSquare, MousePointerClick, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, Users, X,
 } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
 import { Page, PageHeader } from '../../components/Layout.tsx';
@@ -271,7 +271,7 @@ function ProjectView({ d, project, tab, onTab, onSetup }: { d: Overview; project
   );
 }
 
-interface ActivityData { now: { browser: string; doing: string; since: string }[]; queued: number; events: { kind: string; message: string; at: string }[] }
+interface ActivityData { now: { browser: string; doing: string; since: string }[]; queued: number; waiting: string[]; events: { kind: string; message: string; at: string }[] }
 
 /** Live: what the browsers are doing for Reddit right now, and what Kinetic found and decided. */
 function ActivityPanel({ project, running }: { project: Project; running: boolean }) {
@@ -279,7 +279,7 @@ function ActivityPanel({ project, running }: { project: Project; running: boolea
   const q = useQuery({
     queryKey: ['reddit-activity', project.id],
     queryFn: () => api.get(`/api/reddit/projects/${project.id}/activity`).then((r) => r.data as ActivityData),
-    refetchInterval: (qq) => (running || qq.state.data?.now.length || qq.state.data?.queued ? 3000 : 15000),
+    refetchInterval: (qq) => (running || qq.state.data?.now.length || qq.state.data?.queued || qq.state.data?.waiting.length ? 3000 : 15000),
   });
   const data = q.data;
   if (!data) return null;
@@ -288,16 +288,23 @@ function ActivityPanel({ project, running }: { project: Project; running: boolea
   return (
     <div className="mt-3 rounded-2xl bg-slate-50 p-4">
       <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-slate-900"><Activity className="size-4 text-slate-500" />Activity</div>
-      {data.now.length ? data.now.map((x, i) => (
+      {/* Now: what Kinetic and the browsers are doing this moment. */}
+      {data.now.map((x, i) => (
         <div key={i} className="mb-1.5 flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-[13.5px]">
           <Loader2 className="size-4 shrink-0 animate-spin text-brand-600" />
           <span className="font-medium text-slate-900">{x.doing}</span>
-          <span className="text-slate-500">in {x.browser}</span>
-          {data.queued > 0 && <span className="ml-auto text-[12px] text-slate-400">{data.queued} more queued</span>}
+          <span className="text-slate-500">{x.browser ? `in ${x.browser}` : 'in Kinetic'}</span>
         </div>
-      )) : data.queued > 0 ? (
-        <div className="mb-1.5 rounded-xl bg-white px-3 py-2 text-[13.5px] text-slate-600">{data.queued} reads queued. They start when a browser with the Companion picks them up.</div>
-      ) : null}
+      ))}
+      {/* Waiting, and why. */}
+      {data.waiting.length > 0 && (
+        <ul className="mb-3 space-y-1 rounded-xl bg-white px-3 py-2">
+          {data.waiting.map((w, i) => (
+            <li key={i} className="flex items-start gap-2 text-[13px] text-slate-700"><Hourglass className="mt-0.5 size-3.5 shrink-0 text-amber-600" />{w}</li>
+          ))}
+        </ul>
+      )}
+      {!data.now.length && !data.waiting.length && data.events.length > 0 && <p className="mb-2 text-[13px] text-emerald-700">All caught up.</p>}
       {!events.length ? <p className="text-[13px] text-slate-500">Nothing yet. Click Scan now to start.</p> : (
         // A timeline, newest on top: the latest step is always the first thing you see.
         <ol className="relative ml-1.5 mt-1">
