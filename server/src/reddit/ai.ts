@@ -8,6 +8,7 @@ import type { Settings } from '../gtm/settings.ts';
 import { agentModel, chat, fnTool } from '../agent/llm.ts';
 import { DEFAULT_STYLE, type ThreadSnapshot } from './store.ts';
 import { webSearch } from '../gtm/providers/search.ts';
+import { EDITOR_BRIEF, REDDIT_VOICE, words } from './voice.ts';
 
 export interface ProjectBrief {
   name: string;
@@ -138,6 +139,7 @@ export async function draftReply(settings: Settings, d: DraftInput): Promise<Dra
   const user = [
     briefText(d.brief),
     `WRITING STYLE (follow exactly):\n${d.brief.style.trim() || DEFAULT_STYLE}`,
+    REDDIT_VOICE,
     `SUBREDDIT r/${d.subreddit}. ${POLICY[d.promoPolicy] ?? POLICY.unknown}${d.rules.trim() ? `\nSubreddit rules and notes: ${d.rules.trim()}` : ''}`,
     `THREAD ${d.permalink}\nPost by u/${t.post.author}${t.post.locked ? ' (LOCKED: replies are not possible)' : ''}\nTitle: ${t.post.title}\n${t.post.body.slice(0, 4000)}\n\nComments:\n${comments || '(none yet)'}`,
     d.ourUsernames.length ? `Our own accounts (never reply to them; if one already commented, set relevant=false): ${d.ourUsernames.map((u) => `u/${u}`).join(', ')}` : '',
@@ -202,6 +204,45 @@ export async function draftReply(settings: Settings, d: DraftInput): Promise<Dra
     angle: String(args.angle ?? '').slice(0, 200),
     mentionsUs: !!args.mentions_us,
   };
+}
+
+const EDIT_TOOL = fnTool('submit', 'The edited reply.', {
+  tells: { type: 'array', items: { type: 'string' }, description: 'the AI tells you found in the draft, a few words each' },
+  draft: { type: 'string', description: 'the rewritten reply, ready to post' },
+}, ['tells', 'draft']);
+
+/** The thread's own comments that best show how people write there (short, upvoted, not ours). */
+export function voiceSample(t: ThreadSnapshot, ours: string[]): string[] {
+  const mine = new Set(ours.map((u) => u.toLowerCase()));
+  return t.comments
+    .filter((c) => c.body && c.body.length >= 30 && c.body.length <= 600 && !mine.has(c.author.toLowerCase()) && c.author !== 'AutoModerator')
+    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+    .slice(0, 6)
+    .map((c) => c.body.replace(/\s+/g, ' ').trim());
+}
+
+/**
+ * Second pass on a draft: an editor marks what reads as AI-written and rewrites it in the voice
+ * of the thread (see voice.ts for the sources). Returns the draft unchanged when the edit fails.
+ */
+export async function editDraft(settings: Settings, x: { draft: string; post: { title: string; body: string }; sample: string[]; style: string; replyingTo: string; model?: string | null }): Promise<{ draft: string; tells: string[] }> {
+  try {
+    const user = [
+      `THE POST they are replying under:\nTitle: ${x.post.title}\n${x.post.body.slice(0, 1500)}`,
+      `REPLYING TO: ${x.replyingTo.slice(0, 800)}`,
+      x.sample.length ? `HOW PEOPLE WRITE IN THIS THREAD (voice sample):\n${x.sample.map((c) => `- ${c.slice(0, 400)}`).join('\n')}` : 'No comments yet: write like a casual, experienced redditor.',
+      `THE TEAM'S STYLE NOTES:\n${x.style.trim() || DEFAULT_STYLE}`,
+      REDDIT_VOICE,
+      `DRAFT (${words(x.draft)} words) to edit:\n${x.draft}`,
+      'Call submit with the tells you found and the edited reply.',
+    ].join('\n\n');
+    const args = await forcedCall(settings, EDITOR_BRIEF, user, EDIT_TOOL, x.model);
+    const out = cleanDraft(String(args?.draft ?? ''));
+    if (!out || words(out) < 8) return { draft: x.draft, tells: [] };
+    return { draft: out, tells: (Array.isArray(args?.tells) ? args.tells : []).map((t: unknown) => String(t).slice(0, 80)).slice(0, 12) };
+  } catch {
+    return { draft: x.draft, tells: [] };
+  }
 }
 
 /** House style the model sometimes slips on: em dashes and wrapping quotes. */

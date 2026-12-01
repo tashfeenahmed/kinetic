@@ -60,7 +60,14 @@ describe('Reddit section', () => {
       now: new Date('2026-11-30T12:00:00Z'),
       fetch: (async (url: any, init: any) => {
         if (String(url).endsWith('/chat/completions')) {
-          aiBodies.push(JSON.parse(init.body));
+          const body = JSON.parse(init.body);
+          aiBodies.push(body);
+          // The editing pass keeps the draft as it is, unless a test queued "EDIT {...}".
+          if (String(body.messages[0].content).startsWith('You edit Reddit replies')) {
+            if (answers[0]?.startsWith('EDIT ')) return new Response(JSON.stringify({ choices: [{ message: { content: answers.shift()!.slice(5) } }], usage: {} }), { status: 200 });
+            const draft = String(body.messages[1].content).match(/to edit:\n([\s\S]*?)\n\nCall submit/)?.[1] ?? '';
+            return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ tells: [], draft }) } }], usage: {} }), { status: 200 });
+          }
           const next = answers.shift();
           if (!next) return new Response(JSON.stringify({ error: { message: 'no answer queued' } }), { status: 500 });
           // "CALL web_search <query>" makes the model ask for a search.
@@ -156,11 +163,14 @@ describe('Reddit section', () => {
       comments: [{ commentId: 't1_c1', parentId: null, author: 'sam', depth: 0, permalink: 'https://www.reddit.com/r/automation/comments/p1/comment/c1/', postedAt: null, score: 2, body: 'Same problem here, how many quotes a day?' }] }]);
     answers.push('CALL web_search parse quote emails with an LLM');
     answers.push(JSON.stringify({ relevant: true, score: 84, reason: 'Clear need, nobody answered with a plan.', offer_fit: 'Build the email-to-quote flow for them.', reply_to: 'post', why_this_person: 'The poster owns the problem.', draft: 'Parse the quote emails first — then the pricing step is easy.', angle: 'Start from parsing the emails', mentions_us: false }));
+    answers.push(`EDIT ${JSON.stringify({ tells: ['dash'], draft: 'Parse the quote emails first — then pricing is easy. I build these, DM me if you want it done.' })}`);
     await redditTick(env.ctx);
     const queue = (await env.api('GET', `/api/reddit/projects/${proj.id}/opportunities`)).body.data;
     expect(queue).toHaveLength(1);
     expect(queue[0]).toMatchObject({ status: 'new', score: 84, reply_to: 'post', reply_to_author: 'pat', account: { username: 'kinetic_helper' } });
-    expect(queue[0].draft).toBe('Parse the quote emails first, then the pricing step is easy.');
+    expect(queue[0].draft).toBe('Parse the quote emails first, then pricing is easy. I build these, DM me if you want it done.');
+    const editCall = aiBodies.find((b) => String(b.messages[0].content).startsWith('You edit Reddit replies'))!;
+    expect(editCall.messages[1].content).toContain('Same problem here, how many quotes a day?'); // the thread is the voice sample
     expect(queue[0].offer_fit).toBe('Build the email-to-quote flow for them.');
     // The model searched first; the result went back to it as a tool message, and Activity says so.
     expect(aiBodies[2].messages.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'c1' });
@@ -180,7 +190,7 @@ describe('Reddit section', () => {
     expect((await pollTask(b.ext, null)).task).toBeNull();
     const ft = (await pollTask(a.ext)).task;
     expect(ft).toMatchObject({ kind: 'reddit.fill_reply', target: { url: 'https://www.reddit.com/r/automation/comments/p1/slug/' }, params: { replyTo: 'post', username: 'kinetic_helper' } });
-    expect(ft.params.text).toBe('Parse the quote emails first, then the pricing step is easy.');
+    expect(ft.params.text).toBe('Parse the quote emails first, then pricing is easy. I build these, DM me if you want it done.');
     await a.ext('POST', `/api/companion/tasks/${ft.id}/complete`, { status: 'done', result: { redditUser: 'kinetic_helper', filled: true, postedUrl: 'https://www.reddit.com/r/automation/comments/p1/comment/mine/' } });
     const posted = (await env.api('GET', `/api/reddit/projects/${proj.id}/opportunities?status=posted`)).body.data;
     expect(posted[0]).toMatchObject({ status: 'posted', posted_url: 'https://www.reddit.com/r/automation/comments/p1/comment/mine/' });
@@ -363,7 +373,7 @@ describe('Reddit section', () => {
     await runTask(a.ext, 'reddit.read_thread', [{ type: 'thread', post: { title: 'My cat learned a trick', body: 'b', author: 'cat', locked: false, comments: 0 }, comments: [] }]);
     answers.push(JSON.stringify({ relevant: false, score: 20, reason: 'Weak fit.', reply_to: 'post', draft: 'Nice trick. If you ever need quotes automated, happy to help.', angle: 'a', mentions_us: true }));
     await redditTick(env.ctx);
-    expect(aiBodies.at(-1).messages[1].content).toContain('The reviewer wants a reply here even if it looks like a weak fit');
+    expect(aiBodies.filter((b) => !String(b.messages[0].content).startsWith('You edit Reddit replies')).at(-1).messages[1].content).toContain('The reviewer wants a reply here even if it looks like a weak fit');
     const queue = (await env.api('GET', `/api/reddit/projects/${p.id}/opportunities?status=new`)).body.data;
     expect(queue.map((o: any) => o.post.title)).toEqual(['My cat learned a trick']);
   });

@@ -7,7 +7,7 @@ import type { Ctx } from '../context.ts';
 import type { Row } from '../db/db.ts';
 import { aiReady } from '../agent/llm.ts';
 import { checkAccounts, scheduleScans, queueThreadRead, startScan } from './scan.ts';
-import { closing, draftReply, opening, planDiscovery, sameClosing, sameOpening, triagePosts, type ProjectBrief } from './ai.ts';
+import { closing, draftReply, editDraft, opening, planDiscovery, sameClosing, sameOpening, triagePosts, voiceSample, type ProjectBrief } from './ai.ts';
 import { logEvent, ourUsernames, redditSettings, threadOf, REJECT_REASONS } from './store.ts';
 import { showing } from './live.ts';
 import { agentModel } from '../agent/llm.ts';
@@ -241,7 +241,17 @@ export async function draftOne(ctx: Ctx, p: Row, oppId: number, now: Date, hint?
   }
   if (res.searches.length) logEvent(ctx, p.workspace_id, p.id, 'search', `Searched the web for "${post.title.slice(0, 60)}": ${res.searches.map((q) => `"${q}"`).join(', ')}`);
 
-  const good = !!res.draft && ((res.relevant && res.score >= Number(p.min_score)) || !!opp.forced);
+  let good = !!res.draft && ((res.relevant && res.score >= Number(p.min_score)) || !!opp.forced);
+  // Editing pass: rewrite what reads as AI-written, in the voice of the thread.
+  if (good) {
+    const replyingTo = res.replyTo === 'post' ? `the post by u/${thread.post.author}` : `u/${thread.comments.find((c) => c.commentId === res.replyTo)?.author}: ${thread.comments.find((c) => c.commentId === res.replyTo)?.body ?? ''}`;
+    const edited = await showing(p.id, `Editing the reply to "${String(post.title).slice(0, 60)}" so it reads like a person wrote it`, () => editDraft(ctx.gtm!.settings, {
+      draft: res.draft, post: { title: thread.post.title, body: thread.post.body }, sample: voiceSample(thread, [...ourUsernames(ctx, p.workspace_id)]),
+      style: briefOf(ctx, p).style, replyingTo, model: redditSettings(ctx, p.workspace_id).model,
+    }));
+    res.draft = edited.draft;
+    good = !!res.draft;
+  }
   const target = res.replyTo === 'post' ? null : thread.comments.find((c) => c.commentId === res.replyTo) ?? null;
   const account = good ? (opp.account_id ? ctx.db.get('SELECT * FROM reddit_accounts WHERE id = ?', [opp.account_id]) : pickAccount(ctx, p, post.subreddit, now)) : null;
   ctx.db.update('reddit_opportunities', opp.id, {
