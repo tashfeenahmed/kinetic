@@ -1,12 +1,12 @@
 ---
 name: reddit-and-github-sources
-description: Pull Reddit posts, commenters, user activity and search results, GitHub stargazers/contributors/org members, and Hacker News launches, "Who is hiring" companies and people asking for a tool, into a table — server-side, no browser extension needed.
+description: Pull Reddit posts and commenters (read in a paired browser), GitHub stargazers/contributors/org members, and Hacker News launches, "Who is hiring" companies and people asking for a tool, into a table.
 ---
 # Reddit, GitHub and Hacker News sources (server-side)
 
-These phantoms run on the Kinetic server against public APIs, so they work without the Companion extension and at any hour.
+GitHub and Hacker News run on the Kinetic server. Reddit closed its public JSON, RSS and API to servers in 2026, so `reddit.subreddit_posts` and `reddit.post_commenters` now run in a browser with the Companion extension (logged in to Reddit). `reddit.search` and `reddit.user_activity` still run on the server and usually fail with HTTP 403. For finding people who need what you offer, use the Reddit section (`reddit-section`).
 
-## Reddit (public JSON endpoints)
+## Reddit
 | phantom | params |
 |---|---|
 | `reddit.subreddit_posts` | `subreddit` ("sales" or "r/sales"), `sort`: new \| hot \| top \| rising, `time` (for top): day…all, `limit` (≤1000) |
@@ -21,7 +21,7 @@ POST /api/automations/jobs
  "schedule": {"every": "daily"}, "alerts": {"slack": true}}
 ```
 Columns: Title, Author, Author URL, Subreddit, Post URL, Link, Score, Comments, Flair, Text, Posted. Commenters: Author, Comment, Score, Comment URL.
-Reddit rate-limits unauthenticated clients (~10 requests/minute); big exports take a few minutes. Deleted authors appear as "[deleted]".
+Reads are paced like a person browsing; big exports take a while. Deleted authors appear as "[deleted]".
 
 ## GitHub
 | phantom | params |

@@ -110,7 +110,7 @@ describe('watcher mode', () => {
       }) as typeof fetch,
     });
     const job = (await env.api('POST', '/api/automations/jobs', {
-      phantom: 'reddit.subreddit_posts', name: 'r/sales watcher', params: { subreddit: 'r/sales', sort: 'new', limit: 50 },
+      phantom: 'reddit.search', name: 'r/sales watcher', params: { query: 'looking for', subreddit: 'r/sales', sort: 'new', limit: 50 },
       schedule: { every: 'daily' }, alerts: { webhook_url: 'https://hooks.example/new' },
     })).body.data;
     expect(job).toMatchObject({ status: 'running', watcher: true, schedule: { every: 'daily' }, runner: 'server' });
@@ -125,7 +125,7 @@ describe('watcher mode', () => {
     expect(next).toBeGreaterThan(0.89 * 24 * HOUR);
     expect(next).toBeLessThan(1.11 * 24 * HOUR);
     const redditCall = calls.find((c) => c.url.includes('reddit.com'))!;
-    expect(redditCall.url).toContain('/r/sales/new.json');
+    expect(redditCall.url).toContain('/r/sales/search.json');
     expect(redditCall.init.headers['user-agent']).toContain('kinetic-companion');
     expect(calls.filter((c) => c.url === 'https://hooks.example/new')).toHaveLength(1);
 

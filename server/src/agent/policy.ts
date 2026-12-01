@@ -28,7 +28,7 @@ const DENY: [RegExp, RegExp, string][] = [
   [/^POST$/, /^\/api\/seed-accounts$/, 'Seed inboxes need their passwords — the user adds them in the app.'],
   [/^(PUT|POST|PATCH)$/, /^\/api\/settings\/integrations$/, 'OAuth app secrets are entered by the user on Settings.'],
   // The browser extension's own device protocol (pairing, polling, task results). Status/pause routes stay allowed.
-  [/.*/, /^\/api\/companion\/(me|pair|pairing-code|heartbeat|poll|unpair|tasks)(\/|$)/, 'That route is the Companion extension\'s own protocol; pairing is done by the user in Chrome.'],
+  [/.*/, /^\/api\/companion\/(me|pair|pairing-code|heartbeat|poll|unpair|tasks|solved)(\/|$)/, 'That route is the Companion extension\'s own protocol; pairing is done by the user in Chrome.'],
 ];
 
 const RISKY: [RegExp, RegExp, string][] = [

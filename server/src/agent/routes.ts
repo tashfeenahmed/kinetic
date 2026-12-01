@@ -34,7 +34,7 @@ export function agentRoutes(app: FastifyInstance, ctx: Ctx): AgentService {
   };
 
   r.get('/api/agent/config', 'Agent models, default model and whether AI is configured', async () => ({
-    data: { models: await listModels(), defaultModel: agentModel(settings()), aiReady: aiReady(settings()) },
+    data: { models: await listModels(settings()), defaultModel: agentModel(settings()), aiReady: aiReady(settings()) },
   }));
 
   // ---- sessions ----

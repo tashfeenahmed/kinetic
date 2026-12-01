@@ -7,6 +7,7 @@ import type {
 } from '../../../server/src/companion/protocol.ts';
 import { humanScroll, sleepRandom, takeActionSlot } from './pacing.ts';
 import { checkPage, SafetyError, StopTask } from './safety.ts';
+import { showBanner } from './dom.ts';
 
 // ---- captured JSON (from the MAIN-world interceptor, capture.ts) -------------------
 
@@ -197,11 +198,21 @@ function safeParse(fn: () => Rec[]): Rec[] {
   try { return fn() ?? []; } catch { return []; }
 }
 
-/** Registers the content script for a site: one task at a time, errors reported back. */
-export function registerSite(site: Site, handlers: Record<string, Handler>) {
+/**
+ * Registers the content script for a site: one task at a time, errors reported back.
+ * `stillBlocked` tells whether a captcha/security check is still in the way (default: look at this page).
+ */
+export function registerSite(site: Site, handlers: Record<string, Handler>, opts: { stillBlocked?: (url?: string) => Promise<boolean> } = {}) {
   let running: TaskCtx | null = null;
+  const blocked = opts.stillBlocked ?? (async () => { try { checkPage(site); return false; } catch (e) { return e instanceof SafetyError && e.kind === 'challenge'; } });
   chrome.runtime.onMessage.addListener((msg: ContentMessage, _sender, sendResponse) => {
     if (msg.type === 'kinetic:ping') { sendResponse({ ok: true, site, busy: !!running, url: location.href }); return; }
+    if (msg.type === 'kinetic:check') { blocked(msg.url).then((b) => sendResponse({ ok: true, blocked: b }), () => sendResponse({ ok: true, blocked: true })); return true; }
+    if (msg.type === 'kinetic:attention') {
+      showBanner(msg.message, 'warn', undefined, { label: "I've done it, continue", onClick: () => { void chrome.runtime.sendMessage({ type: 'kinetic:solved', site }); } });
+      sendResponse({ ok: true });
+      return;
+    }
     if (msg.type === 'kinetic:abort') { if (running && running.task.id === msg.taskId) running.aborted = true; sendResponse({ ok: true }); return; }
     if (msg.type !== 'kinetic:run') return;
     if (running) { sendResponse({ accepted: false, reason: 'busy' }); return; }

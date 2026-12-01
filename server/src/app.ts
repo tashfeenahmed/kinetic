@@ -15,6 +15,7 @@ import { senderRoutes } from './routes/senders.ts';
 import { campaignRoutes } from './routes/campaigns.ts';
 import { inboxRoutes } from './routes/inbox.ts';
 import { assetRoutes } from './routes/assets.ts';
+import { redditRoutes } from './reddit/routes.ts';
 import { opsRoutes } from './routes/ops.ts';
 import { trackingRoutes } from './routes/tracking.ts';
 import { docsRoutes } from './routes/docs.ts';
@@ -103,6 +104,7 @@ export async function buildApp(ctx: Ctx, opts: { logger?: boolean } = {}): Promi
   campaignRoutes(app, ctx);
   inboxRoutes(app, ctx);
   assetRoutes(app, ctx);
+  redditRoutes(app, ctx);
   opsRoutes(app, ctx);
   trackingRoutes(app, ctx);
   ctx.gtm ??= createGtm(ctx);

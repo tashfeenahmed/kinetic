@@ -48,7 +48,7 @@ async function searchWith(engine: Engine, query: string, ctx: Ctx, count: number
       let lastError: Error | null = null;
       for (const url of urls) {
         try {
-          const d = await getJson(`${url.replace(/\/$/, '')}/search`, { query: { q: query, format: 'json', language: 'en' }, headers: { accept: 'application/json' }, timeoutMs: 20_000 });
+          const d = await getJson(`${url.replace(/\/$/, '')}/search`, { query: { q: query, format: 'json', language: 'en' }, headers: { accept: 'application/json', ...(s.has('SEARXNG_API_KEY') ? { 'x-api-key': s.get('SEARXNG_API_KEY')! } : {}) }, timeoutMs: 20_000 });
           // No results because every upstream engine is rate-limited/CAPTCHA'd isn't "nothing found": let the next one answer.
           if (!d.results?.length && d.unresponsive_engines?.length) {
             throw new Error(`SearXNG engines unavailable (${d.unresponsive_engines.map((e: any) => `${e[0]}: ${e[1]}`).join(', ')})`);

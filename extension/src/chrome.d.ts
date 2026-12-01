@@ -37,11 +37,13 @@ declare namespace chrome {
   }
 
   namespace tabs {
-    interface Tab { id?: number; url?: string; status?: string; active: boolean; windowId: number; pendingUrl?: string }
+    interface Tab { id?: number; url?: string; status?: string; active: boolean; windowId: number; pendingUrl?: string; discarded?: boolean; pinned?: boolean; groupId?: number }
     function get(tabId: number): Promise<Tab>;
     function query(q: { url?: string | string[]; active?: boolean; currentWindow?: boolean }): Promise<Tab[]>;
     function create(p: { url: string; active?: boolean; pinned?: boolean }): Promise<Tab>;
-    function update(tabId: number, p: { url?: string; active?: boolean }): Promise<Tab>;
+    function update(tabId: number, p: { url?: string; active?: boolean; autoDiscardable?: boolean; pinned?: boolean }): Promise<Tab>;
+    function group(o: { tabIds: number[]; groupId?: number }): Promise<number>;
+    function reload(tabId: number): Promise<void>;
     function sendMessage<T = any>(tabId: number, message: unknown): Promise<T>;
     const onUpdated: {
       addListener(cb: (tabId: number, change: { status?: string; url?: string }, tab: Tab) => void): void;
@@ -50,12 +52,28 @@ declare namespace chrome {
     const onRemoved: { addListener(cb: (tabId: number) => void): void };
   }
 
+  namespace tabGroups {
+    type Color = 'grey' | 'blue' | 'red' | 'yellow' | 'green' | 'pink' | 'purple' | 'cyan' | 'orange';
+    interface TabGroup { id: number; title?: string; color: Color; collapsed: boolean; windowId: number }
+    function update(groupId: number, p: { title?: string; color?: Color; collapsed?: boolean }): Promise<TabGroup>;
+    function query(q: { title?: string; windowId?: number }): Promise<TabGroup[]>;
+    function get(groupId: number): Promise<TabGroup>;
+  }
+
+  namespace windows {
+    function update(windowId: number, p: { focused?: boolean }): Promise<unknown>;
+  }
+
   namespace scripting {
     function executeScript(d: { target: { tabId: number }; files: string[]; world?: 'ISOLATED' | 'MAIN' }): Promise<unknown[]>;
+    function registerContentScripts(s: { id: string; matches: string[]; js: string[]; runAt?: 'document_start' | 'document_end' | 'document_idle'; persistAcrossSessions?: boolean }[]): Promise<void>;
+    function unregisterContentScripts(f?: { ids?: string[] }): Promise<void>;
   }
 
   namespace notifications {
-    function create(id: string, o: { type: 'basic'; iconUrl: string; title: string; message: string; priority?: number }): Promise<string>;
+    function create(id: string, o: { type: 'basic'; iconUrl: string; title: string; message: string; priority?: number; requireInteraction?: boolean }): Promise<string>;
+    function clear(id: string): Promise<boolean>;
+    const onClicked: { addListener(cb: (id: string) => void): void };
   }
 
   namespace action {

@@ -283,6 +283,8 @@ export interface TaskRow {
   id: number; workspace_id: number; job_id: number | null; run_id: number | null; campaign_id: number | null; campaign_lead_id: number | null;
   kind: string; site: Site; runner: string; action: string | null; target: Rec; params: Rec; cursor: unknown; status: string; priority: number;
   attempts: number; not_before: string | null; device_id: number | null; lease_expires_at: string | null; results_count: number; result: Rec | null; error: string | null;
+  /** Reddit section links (see reddit/scan.ts). */
+  reddit_scan_id?: number | null; reddit_opportunity_id?: number | null; pinned_device_id?: number | null;
 }
 
 export function loadTask(ctx: Ctx, id: number): TaskRow | undefined {

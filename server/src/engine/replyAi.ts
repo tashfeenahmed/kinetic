@@ -1,3 +1,4 @@
+import { aiEndpoint } from '../agent/llm.ts';
 /**
  * AI reply sorting. Inbox sync stores every reply with the cheap rule-based label and,
  * when AI sorting is on and a key is set, queues it (`replies.ai_status = 'pending'`).
@@ -53,10 +54,8 @@ const settingsOf = (ctx: Ctx) => ctx.gtm?.settings ?? new Settings(ctx.db);
 /** OpenRouter (or a local OpenAI-compatible server via AI_BASE_URL), like the AI research columns. */
 export function aiConfig(ctx: Ctx) {
   const s = settingsOf(ctx);
-  const base = (s.get('AI_BASE_URL') || 'https://openrouter.ai/api/v1').replace(/\/$/, '');
-  const local = !base.includes('openrouter.ai');
-  const key = s.get('OPENROUTER_API_KEY');
-  return { base, local, key, configured: local || !!key, defaultModel: s.get('AI_MODEL') || DEFAULT_MODEL };
+  const ep = aiEndpoint(s);
+  return { base: ep.base, local: !ep.openrouter, headers: ep.headers, configured: ep.ready, defaultModel: s.get('AI_MODEL') || DEFAULT_MODEL };
 }
 
 export const modelFor = (ctx: Ctx, ws: Row) => (ws.ai_reply_model as string) || aiConfig(ctx).defaultModel;
@@ -85,7 +84,7 @@ export async function chat(ctx: Ctx, o: { model: string; system: string; user: s
   if (!ai.configured) throw new Error('Set OPENROUTER_API_KEY on the Integrations page, or AI_BASE_URL for a local model');
   const maxTokens = o.maxTokens ?? 400;
   const call = (max = maxTokens) => getJson(`${ai.base}/chat/completions`, {
-    headers: ai.local ? {} : { authorization: `Bearer ${ai.key}`, 'HTTP-Referer': 'http://localhost/kineticsand', 'X-Title': 'kineticsand' },
+    headers: ai.headers,
     json: {
       model: o.model, temperature: o.temperature ?? 0, max_tokens: max,
       messages: [{ role: 'system', content: o.system }, { role: 'user', content: o.user }],

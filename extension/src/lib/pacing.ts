@@ -3,7 +3,23 @@
  * rolling hourly cap on actions (shared by every tab through chrome.storage).
  */
 
-export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0, ms)));
+const plainSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0, ms)));
+
+/**
+ * Waits `ms`. In a tab hidden for a while Chrome runs page timers about once a minute, which
+ * turned a 1 s pause into a minute and a 10 s page read into 20 minutes; there the wait is done
+ * by the extension's service worker instead, which Chrome does not slow down this way.
+ */
+export const sleep = async (ms: number): Promise<void> => {
+  if (ms <= 0) return;
+  if (typeof document !== 'undefined' && document.hidden && typeof chrome !== 'undefined' && chrome.runtime?.id) {
+    try {
+      const r = await chrome.runtime.sendMessage<{ ok?: boolean }>({ type: 'kinetic:sleep', ms: Math.min(ms, 60_000) });
+      if (r?.ok) return;
+    } catch { /* worker unavailable: fall back */ }
+  }
+  return plainSleep(ms);
+};
 
 /** Normal sample via Box–Muller. */
 export function gaussian(mean = 0, sd = 1): number {

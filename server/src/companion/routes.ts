@@ -22,6 +22,7 @@ import { loadLead } from './campaigns.ts';
 import { linkedinCampaignRoutes } from './campaignRoutes.ts';
 import { dirEntries, zip } from './zip.ts';
 import { EXTENSION_SITES, type Site } from './protocol.ts';
+import { logEvent } from '../reddit/store.ts';
 
 export const EXTENSION_DIST = join(ROOT, 'extension', 'dist');
 const ONLINE_MS = 3 * 60_000;
@@ -67,7 +68,7 @@ export function companionRoutes(app: FastifyInstance, ctx: Ctx) {
     return {
       id: d.id, name: d.name, version: d.version, online: !!d.last_seen_at && now().getTime() - Date.parse(d.last_seen_at) < ONLINE_MS,
       paused: !!d.paused, accounts: J(d.accounts), site_pauses: Object.fromEntries(Object.entries(J(d.site_pauses) as Record<string, string>).filter(([, v]) => Date.parse(v) > now().getTime())),
-      last_error: d.last_error, last_seen_at: d.last_seen_at, user_agent: d.user_agent,
+      last_error: d.last_error, last_seen_at: d.last_seen_at, user_agent: d.user_agent, attention: d.attention ? J(d.attention, null) : null, identities: J(d.identities),
       current_task: task ? { id: task.id, kind: task.kind, job_name: task.job_name ?? task.campaign_name ?? null } : null, created_at: d.created_at,
     };
   };
@@ -100,7 +101,7 @@ export function companionRoutes(app: FastifyInstance, ctx: Ctx) {
     return { data: { code: `${raw.slice(0, 4)}-${raw.slice(4)}`, expires_at: expires, kinetic_url: ctx.config.publicUrl } };
   });
 
-  const pairBody = z.object({ code: z.string().min(4), name: z.string().max(80).optional(), version: z.string().max(40).optional() });
+  const pairBody = z.object({ code: z.string().min(4), name: z.string().max(80).optional(), version: z.string().max(40).optional(), install_id: z.string().max(80).optional() });
   cr.post('/api/companion/pair', 'Extension: exchange a pairing code for an API token', (req) => {
     const b = parse(pairBody, req.body);
     const code = b.code.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -111,7 +112,14 @@ export function companionRoutes(app: FastifyInstance, ctx: Ctx) {
     const out = db.tx(() => {
       db.run('UPDATE companion_pairing_codes SET used_at = ? WHERE code = ?', [now().toISOString(), code]);
       const tokenId = db.insert('api_tokens', { user_id: row.user_id, workspace_id: row.workspace_id, name: `Kinetic Companion · ${name}`, type: 'api-user', token_hash: sha256(plain), token_prefix: plain.slice(0, 10) });
-      const deviceId = db.insert('companion_devices', { workspace_id: row.workspace_id, user_id: row.user_id, api_token_id: tokenId, name, version: b.version ?? null, user_agent: String(req.headers['user-agent'] ?? '').slice(0, 300), last_seen_at: now().toISOString(), created_at: now().toISOString() });
+      // The same browser paired again (an update, a new code): keep its entry and history, swap the token.
+      const same = b.install_id ? db.get('SELECT id, api_token_id FROM companion_devices WHERE workspace_id = ? AND install_id = ?', [row.workspace_id, b.install_id]) : null;
+      if (same) {
+        if (same.api_token_id) db.run('DELETE FROM api_tokens WHERE id = ?', [same.api_token_id]);
+        db.update('companion_devices', same.id, { api_token_id: tokenId, version: b.version ?? null, user_agent: String(req.headers['user-agent'] ?? '').slice(0, 300), last_seen_at: now().toISOString() });
+        return { deviceId: same.id as number };
+      }
+      const deviceId = db.insert('companion_devices', { workspace_id: row.workspace_id, user_id: row.user_id, api_token_id: tokenId, name, version: b.version ?? null, install_id: b.install_id ?? null, user_agent: String(req.headers['user-agent'] ?? '').slice(0, 300), last_seen_at: now().toISOString(), created_at: now().toISOString() });
       return { deviceId };
     });
     const ws = db.get<{ name: string }>('SELECT name FROM workspaces WHERE id = ?', [row.workspace_id]);
@@ -151,17 +159,35 @@ export function companionRoutes(app: FastifyInstance, ctx: Ctx) {
     db.update('companion_devices', d.id, data);
     const s = loadSettings(db, d.workspace_id);
     const pauses = Object.fromEntries(Object.entries(d.site_pauses).filter(([, v]) => Date.parse(v) > now().getTime()));
+    const attention = db.get<{ attention: string | null }>('SELECT attention FROM companion_devices WHERE id = ?', [d.id])?.attention;
     return {
+      // What Kinetic thinks this browser must ask the person for (null = nothing; the extension drops its own prompt then).
+      attention: attention ? J(attention, null) : null,
       paused_all: s.paused, device_paused: b.paused ?? d.paused, site_pauses: pauses, pacing: pacing(s), server_time: now().toISOString(),
       limits: allUsage(db, d.workspace_id, s, now()).map(({ remaining: _r, ...u }) => u),
     };
   }, { body: heartbeatBody });
 
-  const pollBody = z.object({ sites: z.array(z.enum(EXTENSION_SITES as [Site, ...Site[]])).optional() });
+  const solvedBody = z.object({ site: z.enum(EXTENSION_SITES as [Site, ...Site[]]) });
+  cr.post('/api/companion/solved', 'Extension: the person solved the captcha/security check on a site; lift its pause', (req) => {
+    const d = deviceFor(req);
+    const b = parse(solvedBody, req.body);
+    const pauses = { ...d.site_pauses };
+    delete pauses[b.site];
+    const att = db.get<{ attention: string | null }>('SELECT attention FROM companion_devices WHERE id = ?', [d.id])?.attention;
+    const keepAttention = att && J(att, null)?.site !== b.site;
+    db.update('companion_devices', d.id, { site_pauses: JSON.stringify(pauses), attention: keepAttention ? att : null, last_error: null });
+    // Tasks held back by the pause can run again now.
+    db.run(`UPDATE companion_tasks SET not_before = NULL WHERE workspace_id = ? AND site = ? AND status = 'pending' AND error LIKE 'Paused:%'`, [d.workspace_id, b.site]);
+    if (b.site === 'reddit') logEvent(ctx, d.workspace_id, null, 'attention', 'The Reddit check is done. Carrying on.');
+    return { ok: true };
+  }, { body: solvedBody });
+
+  const pollBody = z.object({ sites: z.array(z.enum(EXTENSION_SITES as [Site, ...Site[]])).optional(), kinds: z.array(z.string().max(60)).max(20).optional() });
   cr.post('/api/companion/poll', 'Extension: get the next task (respects limits, working hours and pacing)', (req) => {
     const d = deviceFor(req);
     const b = parse(pollBody, req.body ?? {});
-    return leaseTask(ctx, d, now(), { sites: b.sites });
+    return leaseTask(ctx, d, now(), { sites: b.sites, kinds: b.kinds });
   }, { body: pollBody });
 
   const progressBody = z.object({ message: z.string().max(500).optional(), done: z.number().optional(), total: z.number().optional(), cursor: z.any().optional() });
@@ -236,6 +262,7 @@ export function companionRoutes(app: FastifyInstance, ctx: Ctx) {
       const { [b.clear_site_pause]: _gone, ...rest } = dev.site_pauses;
       data.site_pauses = JSON.stringify(rest);
       data.last_error = null;
+      data.attention = null;
       db.run(`UPDATE companion_tasks SET not_before = NULL WHERE workspace_id = ? AND site = ? AND status = 'pending' AND not_before > ?`, [a.workspaceId, b.clear_site_pause, now().toISOString()]);
     }
     db.update('companion_devices', id, data);

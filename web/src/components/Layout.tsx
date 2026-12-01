@@ -4,7 +4,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Users, Send, Inbox, AtSign, Flame, Clock, Puzzle, Code2, ChevronDown, Settings, HelpCircle, LogOut,
-  PanelLeftClose, PanelLeft, Check, Plus, Pencil, Trash2, ChevronsUpDown, ChevronRight, Menu as MenuIcon, X, Home as HomeIcon, Radar, Table2, Eye, MessageSquareText, BookOpen, Bot, Kanban, Webhook, } from 'lucide-react';
+  PanelLeftClose, PanelLeft, Check, Plus, Pencil, Trash2, ChevronsUpDown, ChevronRight, Menu as MenuIcon, X, Home as HomeIcon, Radar, Table2, Eye, MessageSquareText, MessagesSquare, BookOpen, Bot, Kanban, Webhook, } from 'lucide-react';
 import { useGtmTables } from '../gtm/lib/queries';
 import { RouteErrorBoundary } from './RouteErrorBoundary.tsx';
 import { api } from '../lib/api.ts';
@@ -19,6 +19,7 @@ const OUTREACH_NAV = [
   { to: '/campaigns', label: 'Campaigns', icon: Send },
   { to: '/inbox', label: 'Master Inbox', icon: Inbox, badge: 'unread' as const },
   { to: '/pipeline', label: 'Pipeline', icon: Kanban },
+  { to: '/reddit', label: 'Reddit', icon: MessagesSquare },
   { to: '/automations', label: 'Automations', icon: Bot },
   { to: '/visitors', label: 'Visitors', icon: Eye },
 ];
@@ -338,7 +339,8 @@ export function AppLayout() {
         </div>
         <div className="flex-1 overflow-y-auto scroll-thin">
           {/* Keeps the sidebar on screen while a page's code loads. */}
-          <RouteErrorBoundary key={location.pathname}>
+          {/* A new page starts with a clean error state; tabs inside a page (/reddit/p/1/posted) don't remount it, so the scroll stays put. */}
+          <RouteErrorBoundary key={location.pathname.replace(/^(\/reddit\/p\/\d+)\/.*$/, '$1')}>
             <Suspense fallback={<Loading />}>
               <Outlet />
             </Suspense>

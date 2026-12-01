@@ -4,7 +4,7 @@
  */
 
 export type Site = 'linkedin' | 'instagram' | 'x' | 'facebook' | 'whatsapp' | 'reddit' | 'github';
-export const EXTENSION_SITES: Site[] = ['linkedin', 'instagram', 'x', 'facebook', 'whatsapp'];
+export const EXTENSION_SITES: Site[] = ['linkedin', 'instagram', 'x', 'facebook', 'whatsapp', 'reddit'];
 
 /** Home URL per site; the extension opens (or reuses) a tab here before running a task. */
 export const SITE_HOME: Record<Site, string> = {
@@ -114,7 +114,11 @@ export interface RenderBody {
 export type ContentMessage =
   | { type: 'kinetic:run'; task: TaskPayload }
   | { type: 'kinetic:ping' }
-  | { type: 'kinetic:abort'; taskId: number };
+  | { type: 'kinetic:abort'; taskId: number }
+  /** Is the captcha/security check on this site still in the way? */
+  | { type: 'kinetic:check'; url?: string }
+  /** Tell the person on the page what Kinetic needs from them. */
+  | { type: 'kinetic:attention'; message: string };
 
 export type WorkerMessage =
   | { type: 'kinetic:results'; taskId: number; batch: ResultsBatch }

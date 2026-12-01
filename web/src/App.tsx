@@ -33,6 +33,7 @@ const GtmActivityPage = page(() => import('./gtm/index.tsx'), 'GtmActivityPage')
 const GtmFunctionsPage = page(() => import('./gtm/index.tsx'), 'GtmFunctionsPage');
 const VisitorsPage = page(() => import('./pages/Visitors.tsx'), 'VisitorsPage');
 const PipelinePage = page(() => import('./pages/Pipeline.tsx'), 'PipelinePage');
+const RedditPage = page(() => import('./pages/reddit/RedditPage.tsx'), 'RedditPage');
 const SearchesPage = page(() => import('./pages/Searches.tsx'), 'SearchesPage');
 const AgentPage = page(() => import('./pages/Agent.tsx'), 'AgentPage');
 const KnowledgePage = page(() => import('./pages/Knowledge.tsx'), 'KnowledgePage');
@@ -90,6 +91,10 @@ function Gate() {
         <Route path="help" element={<HelpPage />} />
         <Route path="visitors" element={<VisitorsPage />} />
         <Route path="pipeline" element={<PipelinePage />} />
+        <Route path="reddit" element={<RedditPage />} />
+        <Route path="reddit/accounts" element={<RedditPage />} />
+        <Route path="reddit/settings" element={<RedditPage />} />
+        <Route path="reddit/p/:projectId/:tab?" element={<RedditPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
