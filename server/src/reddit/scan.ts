@@ -90,7 +90,7 @@ export function scheduleScans(ctx: Ctx, now: Date): number[] {
   const workspaces = ctx.db.all(`SELECT DISTINCT workspace_id FROM reddit_projects WHERE active = 1 AND last_scan_at IS NOT NULL`);
   for (const w of workspaces) {
     const due = ctx.db.all(`SELECT id, last_scan_at, scan_every_hours FROM reddit_projects WHERE workspace_id = ? AND active = 1 AND last_scan_at IS NOT NULL`, [w.workspace_id])
-      .filter((p) => Date.parse(p.last_scan_at) + Number(p.scan_every_hours || 6) * 3_600_000 <= now.getTime()).map((p) => p.id as number);
+      .filter((p) => Date.parse(p.last_scan_at) + Number(p.scan_every_hours || 24) * 3_600_000 <= now.getTime()).map((p) => p.id as number);
     if (!due.length || !onlineDevices(ctx, w.workspace_id, now).length) continue;
     // A fresh scheduled scan gets its full set of retries again.
     ctx.db.run(`UPDATE reddit_projects SET empty_attempts = 0 WHERE id IN (${due.map(() => '?').join(',')})`, due);

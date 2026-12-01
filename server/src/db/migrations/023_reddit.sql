@@ -12,9 +12,9 @@ CREATE TABLE reddit_projects (
   -- Writing instructions for replies.
   style TEXT NOT NULL DEFAULT '',
   lookback_days INTEGER NOT NULL DEFAULT 7,
-  scan_every_hours INTEGER NOT NULL DEFAULT 6,
+  scan_every_hours INTEGER NOT NULL DEFAULT 24,
   min_score INTEGER NOT NULL DEFAULT 60,
-  daily_draft_cap INTEGER NOT NULL DEFAULT 10,
+  daily_draft_cap INTEGER NOT NULL DEFAULT 5,
   per_subreddit_daily_cap INTEGER NOT NULL DEFAULT 2,
   active INTEGER NOT NULL DEFAULT 1,
   -- JSON array of phrases Kinetic searches all of Reddit for (planned by the model, refreshed weekly).

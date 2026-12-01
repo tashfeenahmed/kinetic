@@ -18,7 +18,7 @@ paired/online browsers (and who each is logged in as), the latest scan, `ai_read
   Do not ask the user for subreddits: Kinetic plans search phrases and starting subreddits itself, searches all of Reddit on every scan,
   adds subreddits where good posts keep turning up (source "found"), retires ones with no fits, and never re-adds ones the user removed.
   Optional: `keywords`, `style`, `subreddits` (added as the user's own). Other fields:
-  `lookback_days` (7), `scan_every_hours` (6), `min_score` (60), `daily_draft_cap` (10), `per_subreddit_daily_cap` (2), `active`.
+  `lookback_days` (7), `scan_every_hours` (24), `min_score` (60), `daily_draft_cap` (5), `per_subreddit_daily_cap` (2), `active`.
 - Update: `PATCH /api/reddit/projects/{id}` with any of those fields. Delete: `DELETE /api/reddit/projects/{id}`.
 - Subreddits (replaces the list; ones left out are removed and remembered): `PUT /api/reddit/projects/{id}/subreddits` `{ "subreddits": [{ "subreddit": "automation", "enabled": true, "rules": "No links in comments", "promo_policy": "no_links" }] }`
   `promo_policy`: unknown | no_links | links_ok | no_promotion. `"muted": false` brings back a subreddit Kinetic muted or retired.

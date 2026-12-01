@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Activity, AlertTriangle, Check, Hourglass, Download, Settings as SettingsIcon, CheckCircle2, ChevronDown, ChevronUp, Copy, ExternalLink, Loader2, MessagesSquare, MousePointerClick, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, Users, X,
+  Activity, AlertTriangle, Check, Hourglass, KeyRound, Download, Settings as SettingsIcon, CheckCircle2, ChevronDown, ChevronUp, Copy, ExternalLink, Loader2, MessagesSquare, MousePointerClick, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, Users, X,
 } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
 import { Page, PageHeader } from '../../components/Layout.tsx';
@@ -228,10 +228,40 @@ function CompanionBadge({ d, compact, onSetup }: { d: Overview; compact?: boolea
               <a href={status.data.extension.download_url} download className="mt-2 inline-block"><Button size="sm" variant="primary" icon={<Download className="size-3.5" />}>Download v{latest}</Button></a>
             )}
           </div>
-          {onSetup && <Button size="sm" onClick={() => { setOpen(false); onSetup(); }}>Set up another browser</Button>}
+          <PairHere status={status.data} />
+          {onSetup && <Button size="sm" onClick={() => { setOpen(false); onSetup(); }}>Step-by-step setup for another browser</Button>}
         </div>
       </Popover>
     </>
+  );
+}
+
+/** Pairing code right in the Companion popover: download, then pair without leaving the page. */
+function PairHere({ status }: { status?: CompanionStatus }) {
+  const { toast } = useUi();
+  const [code, setCode] = useState<{ code: string; expires_at: string; kinetic_url: string } | null>(null);
+  const [, setNow] = useState(0);
+  useEffect(() => { if (!code) return; const t = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(t); }, [code]);
+  const pair = useMutation({
+    mutationFn: () => api.post<{ data: { code: string; expires_at: string; kinetic_url: string } }>('/api/companion/pairing-code'),
+    onSuccess: (r) => setCode(r.data),
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const live = code && Date.parse(code.expires_at) > Date.now();
+  return (
+    <div className="rounded-lg bg-slate-50 p-3">
+      <div className="font-medium text-slate-900">Pair a browser</div>
+      <p className="mt-1 text-slate-600">In the extension, click <b>Pair with Kinetic</b> and paste these two.</p>
+      <div className="mt-2 space-y-2">
+        <div><div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Kinetic URL</div><CopyText value={code?.kinetic_url ?? status?.kinetic_url ?? window.location.origin} /></div>
+        <div>
+          <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Pairing code</div>
+          {live
+            ? <div className="flex items-center gap-2"><span className="font-mono text-lg font-semibold tracking-[0.2em] text-slate-900">{code.code}</span><CopyText value={code.code} /></div>
+            : <Button size="sm" icon={<KeyRound className="size-3.5" />} loading={pair.isPending} onClick={() => pair.mutate()}>{code ? 'Code expired, get a new one' : 'Get a pairing code'}</Button>}
+        </div>
+      </div>
+    </div>
   );
 }
 
