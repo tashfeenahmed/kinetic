@@ -26,7 +26,8 @@ paired/online browsers (and who each is logged in as), the latest scan, `ai_read
 - Accounts that post for the project: `PUT /api/reddit/projects/{id}/accounts` `{ "account_ids": [1, 2] }` (empty = any account).
 
 ## Scans
-- Run now: `POST /api/reddit/projects/{id}/scan` (409 if one is running). Stop: `POST /api/reddit/scans/{id}/stop`.
+- Run now: `POST /api/reddit/projects/{id}/scan` (409 if one is running). Stop a scan: `POST /api/reddit/scans/{id}/stop`.
+- Stop everything for a project now (judging, reading, drafting, scheduled scans): `POST /api/reddit/projects/{id}/stop`; carry on: `POST /api/reddit/projects/{id}/resume`.
 - Due projects are scanned automatically every `scan_every_hours` when a browser is online.
 
 ## The review queue

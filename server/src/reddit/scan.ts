@@ -273,3 +273,26 @@ export function cancelScan(ctx: Ctx, scanId: number, now: Date) {
   ctx.db.run(`UPDATE companion_tasks SET status = 'cancelled', updated_at = ? WHERE reddit_scan_id = ? AND status = 'pending'`, [now.toISOString(), scanId]);
   finishScanIfDone(ctx, scanId, now, 'stopped');
 }
+
+/**
+ * Stops a project now: it is switched off (nothing new is judged, drafted or scanned), its queued
+ * thread reads are cancelled unless another active project still needs them, and a running scan
+ * that only covers this project is stopped. Work a browser is already doing finishes in seconds.
+ */
+export function stopProject(ctx: Ctx, projectId: number, now: Date): { cancelledReads: number; stoppedScan: boolean } {
+  const iso = now.toISOString();
+  ctx.db.run('UPDATE reddit_projects SET active = 0, updated_at = ? WHERE id = ?', [iso, projectId]);
+  const reads = ctx.db.run(`UPDATE companion_tasks SET status = 'cancelled', updated_at = ? WHERE kind = 'reddit.read_thread' AND status = 'pending'
+    AND json_extract(params, '$.postRowId') IN (SELECT post_id FROM reddit_opportunities WHERE project_id = ? AND status = 'reading')
+    AND json_extract(params, '$.postRowId') NOT IN (SELECT o.post_id FROM reddit_opportunities o JOIN reddit_projects p ON p.id = o.project_id
+      WHERE p.active = 1 AND o.project_id != ? AND o.status IN ('reading','drafting'))`, [iso, projectId, projectId]).changes;
+  let stoppedScan = false;
+  const scan = ctx.db.get(`SELECT * FROM reddit_scans WHERE status = 'running' AND workspace_id = (SELECT workspace_id FROM reddit_projects WHERE id = ?)`, [projectId]);
+  if (scan) {
+    const ids: number[] = JSON.parse(scan.project_ids || '[]');
+    if (ids.length === 1 && ids[0] === projectId) { cancelScan(ctx, scan.id, now); stoppedScan = true; }
+  }
+  const p = ctx.db.get('SELECT workspace_id FROM reddit_projects WHERE id = ?', [projectId])!;
+  logEvent(ctx, p.workspace_id, projectId, 'stop', `Stopped by you${reads ? `: ${reads} queued thread read${reads === 1 ? '' : 's'} cancelled` : ''}${stoppedScan ? ', scan stopped' : ''}. Click Resume to carry on.`);
+  return { cancelledReads: reads, stoppedScan };
+}

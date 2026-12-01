@@ -5,7 +5,7 @@ import type { Ctx } from '../context.ts';
 import type { Row } from '../db/db.ts';
 import { auth, bool, canWrite, defineRoutes, HttpError, idParam, notFound, pageQuery, paginate, parse } from '../http.ts';
 import { aiReady } from '../agent/llm.ts';
-import { cancelScan, checkAccounts, onlineDevices, queueFill, queueThreadRead, startScan } from './scan.ts';
+import { cancelScan, checkAccounts, onlineDevices, queueFill, queueThreadRead, startScan, stopProject } from './scan.ts';
 import { discover, draftOne, maybeMute, pickAccount } from './pipeline.ts';
 import { cleanSubreddit, DEFAULT_KEYWORDS, DEFAULT_OFFERS, DEFAULT_STYLE, loadProject, logEvent, projectJson, redditSettings, REJECT_REASONS, threadOf } from './store.ts';
 import { agentModel } from '../agent/llm.ts';
@@ -206,6 +206,21 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     return { data: { scan_id: id, browsers_online: onlineDevices(ctx, a.workspaceId, now()).length } };
   });
 
+  r.post('/api/reddit/projects/:id/stop', 'Stop a project now: nothing new is judged, drafted or scanned, and its queued thread reads are cancelled (Resume carries on)', (req) => {
+    const a = canWrite(req);
+    const p = getProject(a.workspaceId, idParam(req));
+    const r2 = stopProject(ctx, p.id, now());
+    return { data: { ...projectJson(ctx, getProject(a.workspaceId, p.id)), ...r2 } };
+  });
+
+  r.post('/api/reddit/projects/:id/resume', 'Resume a stopped project: judging, reading and drafting carry on, and scheduled scans start again', (req) => {
+    const a = canWrite(req);
+    const p = getProject(a.workspaceId, idParam(req));
+    db.update('reddit_projects', p.id, { active: 1, updated_at: now().toISOString() });
+    logEvent(ctx, a.workspaceId, p.id, 'scan', 'Resumed. Carrying on where it left off.');
+    return { data: projectJson(ctx, getProject(a.workspaceId, p.id)) };
+  });
+
   r.post('/api/reddit/scans/:id/stop', 'Stop a running Reddit scan', (req) => {
     const a = canWrite(req);
     const scan = db.get('SELECT * FROM reddit_scans WHERE id = ? AND workspace_id = ?', [idParam(req), a.workspaceId]);
@@ -367,21 +382,25 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     const p = getProject(a.workspaceId, idParam(req));
     const leased = db.all(`SELECT t.*, d.name AS device_name, d.identities FROM companion_tasks t JOIN companion_devices d ON d.id = t.device_id
       WHERE t.workspace_id = ? AND t.status = 'leased' AND t.kind LIKE 'reddit.%' ORDER BY t.id`, [a.workspaceId]);
-    const now_ = leased.map((t) => {
-      const who = (() => { try { return JSON.parse(t.identities || '{}').reddit; } catch { return null; } })();
-      return { browser: who ? `Chrome (u/${who})` : t.device_name, doing: doing(t), since: t.updated_at };
-    });
+    const onlineIds = new Set(onlineDevices(ctx, a.workspaceId, now()).map((d) => d.id as number));
+    const label = (t: Row) => { const who = (() => { try { return JSON.parse(t.identities || '{}').reddit; } catch { return null; } })(); return who ? `Chrome (u/${who})` : t.device_name as string; };
+    // Only browsers that are online are "doing" something; a task held by one that went away waits for it.
+    const now_ = leased.filter((t) => onlineIds.has(t.device_id)).map((t) => ({ browser: label(t), doing: doing(t), since: t.updated_at }));
+    const stalled = leased.filter((t) => !onlineIds.has(t.device_id));
     const queued = db.get<{ n: number }>(`SELECT COUNT(*) n FROM companion_tasks WHERE workspace_id = ? AND status = 'pending' AND kind IN ('reddit.scan_subreddit','reddit.search_posts','reddit.read_thread')`, [a.workspaceId])!.n;
     const events = db.all(`SELECT kind, message, at FROM reddit_events WHERE workspace_id = ? AND (project_id = ? OR project_id IS NULL) ORDER BY id DESC LIMIT 40`, [a.workspaceId, p.id]);
     // Kinetic's own step (judging, writing, planning) next to the browsers'.
     const mine = currentDoing(p.id);
     if (mine) now_.unshift({ browser: '', doing: mine.what, since: mine.since });
-    return { data: { now: now_, queued, waiting: waitingReasons(p), events } };
+    const waiting = waitingReasons(p);
+    for (const t of stalled) waiting.unshift(`${label(t)} went offline while ${doing(t).replace(/^./, (c) => c.toLowerCase())}. It carries on when Chrome is back (or another browser takes it over within 20 minutes).`);
+    return { data: { now: now_, queued, waiting, events } };
   });
 
   /** Everything that is waiting, and why, in plain words. */
   const waitingReasons = (p: Row): string[] => {
     const out: string[] = [];
+    if (!p.active) return ['Stopped. Nothing new is read, judged or written until you click Resume.'];
     const count = (where: string, params: unknown[] = []) => db.get<{ n: number }>(`SELECT COUNT(*) n FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id WHERE o.project_id = ? AND ${where}`, [p.id, ...params])!.n;
     const ai = !!ctx.gtm && aiReady(ctx.gtm.settings);
     const online = onlineDevices(ctx, a_ws(p), now()).length;

@@ -276,6 +276,13 @@ interface ActivityData { now: { browser: string; doing: string; since: string }[
 /** Live: what the browsers are doing for Reddit right now, and what Kinetic found and decided. */
 function ActivityPanel({ project, running }: { project: Project; running: boolean }) {
   const [all, setAll] = useState(false);
+  const qc = useQueryClient();
+  const { toast } = useUi();
+  const toggle = useMutation({
+    mutationFn: () => api.post(`/api/reddit/projects/${project.id}/${project.active ? 'stop' : 'resume'}`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['reddit'] }); qc.invalidateQueries({ queryKey: ['reddit-activity', project.id] }); toast(project.active ? 'Stopped' : 'Resumed'); },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
   const q = useQuery({
     queryKey: ['reddit-activity', project.id],
     queryFn: () => api.get(`/api/reddit/projects/${project.id}/activity`).then((r) => r.data as ActivityData),
@@ -287,7 +294,15 @@ function ActivityPanel({ project, running }: { project: Project; running: boolea
   const tone: Record<string, string> = { error: 'text-red-600', attention: 'text-amber-700', draft: 'text-emerald-700', retry: 'text-slate-800' };
   return (
     <div className="mt-3 rounded-2xl bg-slate-50 p-4">
-      <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-slate-900"><Activity className="size-4 text-slate-500" />Activity</div>
+      <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-slate-900">
+        <Activity className="size-4 text-slate-500" />Activity
+        {!project.active && <Badge tone="gray">Stopped</Badge>}
+        <span className="ml-auto">
+          {project.active
+            ? <Button size="sm" icon={<Square className="size-3.5" />} loading={toggle.isPending} onClick={() => toggle.mutate()} title="Stop judging, reading and drafting for this project now">Stop</Button>
+            : <Button size="sm" variant="primary" icon={<RefreshCw className="size-3.5" />} loading={toggle.isPending} onClick={() => toggle.mutate()}>Resume</Button>}
+        </span>
+      </div>
       {/* Now: what Kinetic and the browsers are doing this moment. */}
       {data.now.map((x, i) => (
         <div key={i} className="mb-1.5 flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-[13.5px]">

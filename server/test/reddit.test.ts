@@ -396,4 +396,25 @@ describe('Reddit section', () => {
       expect(chat.body.usage).toBeUndefined();
     } finally { await env2.close(); }
   });
+
+  it('stops a project at once and resumes it', async () => {
+    const a = await pairExtension(env);
+    const p = (await env.api('POST', '/api/reddit/projects', { name: 'P', subreddits: ['automation'] })).body.data;
+    planned();
+    await env.api('POST', `/api/reddit/projects/${p.id}/scan`);
+    await runTask(a.ext, 'reddit.scan_subreddit', [post('s1', 'Need help automating invoices', 'kim', 2), post('s2', 'Looking for a Zapier expert', 'jo', 3)], { redditUser: 'x' });
+    answers.push(JSON.stringify({ items: [{ i: 0, score: 80, intent: 'asking_for_help', reason: 'r' }, { i: 1, score: 80, intent: 'hiring', reason: 'r' }] }));
+    await redditTick(env.ctx);
+    expect(env.ctx.db.all(`SELECT id FROM companion_tasks WHERE kind = 'reddit.read_thread' AND status = 'pending'`)).toHaveLength(2);
+    const stopped = await env.api('POST', `/api/reddit/projects/${p.id}/stop`);
+    expect(stopped.body.data).toMatchObject({ active: false, cancelledReads: 2 });
+    expect((await pollTask(a.ext)).task).toBeNull();
+    const act = (await env.api('GET', `/api/reddit/projects/${p.id}/activity`)).body.data;
+    expect(act.waiting).toEqual(['Stopped. Nothing new is read, judged or written until you click Resume.']);
+    expect(act.events[0].message).toBe('Stopped by you: 2 queued thread reads cancelled. Click Resume to carry on.');
+    // Resume: the reads are queued again on the next pass.
+    await env.api('POST', `/api/reddit/projects/${p.id}/resume`);
+    await redditTick(env.ctx);
+    expect((await pollTask(a.ext)).task?.kind).toBe('reddit.read_thread');
+  });
 });
