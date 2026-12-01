@@ -10,7 +10,7 @@ A person posts it. Reddit no longer serves its public JSON, RSS or API to server
 happens in a paired browser: scans wait until one is online.
 
 ## Overview
-`GET /api/reddit/overview` → projects (with subreddits, counts per status, the 9:1 `balance`), Reddit accounts,
+`GET /api/reddit/overview` → projects (with subreddits, counts per status, `balance`: posted replies and how many offered our help), Reddit accounts,
 paired/online browsers (and who each is logged in as), the latest scan, `ai_ready`, reject reasons, defaults.
 
 ## Projects (one per offer / brand)

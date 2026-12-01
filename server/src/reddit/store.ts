@@ -6,7 +6,7 @@ export const DEFAULT_STYLE = `Write like a person who does this work every day a
 - Answer the question they actually asked first, with one concrete, useful suggestion that uses details from their post.
 - 2 to 5 short sentences. Plain words. No greeting, no sign-off, no emojis, no hashtags.
 - No marketing words ("game-changer", "seamless", "leverage", "unlock"). No em dashes. No bullet lists unless they asked for steps.
-- Do not pitch. Mention that you build this kind of thing only when it helps, in one short sentence, and say plainly that it is your work.
+- Help first, then offer: end with one short line that ties our service to their exact problem and invites a DM (that you build this kind of thing and they can DM you to talk through how you would do it for them). Say plainly it is your work. Word it differently every time.
 - No links unless the subreddit allows them and they asked for one.
 - If you are not sure what they need, ask one short, specific question instead.`;
 

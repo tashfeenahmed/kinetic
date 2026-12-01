@@ -220,25 +220,26 @@ export async function draftOne(ctx: Ctx, p: Row, oppId: number, now: Date, hint?
   const sub = ctx.db.get('SELECT * FROM reddit_project_subreddits WHERE project_id = ? AND subreddit = ?', [p.id, post.subreddit]);
   const recent = recentDrafts(ctx, p.id).filter((r) => r.id !== opp.id);
   // The 9:1 balance: at most one reply in ten says what we do.
-  const noMention = recent.slice(0, 9).some((r) => r.mentions);
   const badDrafts = ctx.db.all(`SELECT draft, reject_note FROM reddit_opportunities WHERE project_id = ? AND status = 'rejected' AND reject_reason = 'bad_draft' AND draft IS NOT NULL ORDER BY decided_at DESC LIMIT 5`, [p.id])
     .map((r) => ({ draft: String(r.draft), note: String(r.reject_note || '') }));
   const input = {
     brief: briefOf(ctx, p), subreddit: post.subreddit, rules: sub?.rules ?? '', promoPolicy: sub?.promo_policy ?? 'unknown', thread, permalink: post.permalink,
-    ourUsernames: [...ourUsernames(ctx, p.workspace_id)], recent, badDrafts, hint, noMention, forced: !!opp.forced, model: redditSettings(ctx, p.workspace_id).model,
+    ourUsernames: [...ourUsernames(ctx, p.workspace_id)], recent, badDrafts, hint, forced: !!opp.forced, model: redditSettings(ctx, p.workspace_id).model,
   };
   let res = await showing(p.id, `Reading "${String(post.title).slice(0, 60)}" in r/${post.subreddit} and writing a reply (${modelName(ctx, p.workspace_id)})`, () => draftReply(ctx.gtm!.settings, input));
   // One redraft when it opens like a recent reply.
   const twinStart = res.relevant ? recent.find((r) => sameOpening(r.draft, res.draft)) : undefined;
   const twinEnd = res.relevant ? recent.find((r) => sameClosing(r.draft, res.draft)) : undefined;
-  if (twinStart || twinEnd || (noMention && res.mentionsUs)) {
+  if (twinStart || twinEnd) {
     const fix = [
       twinStart && `Do not open like "${twinStart.opening}". Start differently, with something specific to this thread.`,
-      twinEnd && `Do not end like "${twinEnd.closing}". End differently, or simply stop after the useful part.`,
-      noMention && res.mentionsUs && 'Remove any mention of what we do.',
+      twinEnd && `Do not end like "${twinEnd.closing}". Keep the offer, but word it differently and tie it to this person's problem.`,
     ].filter(Boolean).join(' ');
+    const searched = res.searches;
     res = await showing(p.id, `Rewriting the reply to "${String(post.title).slice(0, 60)}" so it doesn't repeat earlier ones`, () => draftReply(ctx.gtm!.settings, { ...input, hint: [hint, fix].filter(Boolean).join(' ') }));
+    res.searches = [...searched, ...res.searches];
   }
+  if (res.searches.length) logEvent(ctx, p.workspace_id, p.id, 'search', `Searched the web for "${post.title.slice(0, 60)}": ${res.searches.map((q) => `"${q}"`).join(', ')}`);
 
   const good = !!res.draft && ((res.relevant && res.score >= Number(p.min_score)) || !!opp.forced);
   const target = res.replyTo === 'post' ? null : thread.comments.find((c) => c.commentId === res.replyTo) ?? null;
@@ -246,7 +247,7 @@ export async function draftOne(ctx: Ctx, p: Row, oppId: number, now: Date, hint?
   ctx.db.update('reddit_opportunities', opp.id, {
     status: good ? 'new' : 'not_relevant', score: res.score, reason: [res.reason, res.whyThisPerson].filter(Boolean).join(' '),
     reply_to: res.replyTo, reply_to_author: target?.author ?? thread.post.author, reply_to_permalink: target?.permalink || post.permalink,
-    draft: res.draft || null, angle: res.angle || null, mentions_us: res.mentionsUs ? 1 : 0, account_id: account?.id ?? opp.account_id ?? null, drafted_at: iso, error: null, updated_at: iso,
+    draft: res.draft || null, angle: res.angle || null, offer_fit: res.offerFit || null, mentions_us: res.mentionsUs ? 1 : 0, account_id: account?.id ?? opp.account_id ?? null, drafted_at: iso, error: null, updated_at: iso,
   });
   logEvent(ctx, p.workspace_id, p.id, good ? 'draft' : 'skip', good
     ? `Drafted a reply to u/${target?.author ?? thread.post.author} in r/${post.subreddit}: "${post.title.slice(0, 80)}"`

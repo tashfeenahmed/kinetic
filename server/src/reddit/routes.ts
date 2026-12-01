@@ -49,7 +49,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     return {
       id: o.id as number, project_id: o.project_id, status: o.status as string, score: o.score ?? null, intent: o.intent ?? null, reason: o.reason ?? null,
       skip_reason: o.skip_reason ?? null, reject_reason: o.reject_reason ?? null, reject_note: o.reject_note ?? null, error: o.error ?? null,
-      draft: o.draft ?? null, angle: o.angle ?? null, mentions_us: !!o.mentions_us,
+      draft: o.draft ?? null, angle: o.angle ?? null, offer_fit: o.offer_fit ?? null, mentions_us: !!o.mentions_us,
       reply_to: o.reply_to ?? 'post', reply_to_author: o.reply_to_author ?? post.author, reply_to_permalink: o.reply_to_permalink ?? post.permalink,
       reply_to_text: target ? target.body.slice(0, 1200) : null,
       account: account ? { id: account.id, username: account.username } : null,

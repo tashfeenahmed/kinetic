@@ -63,6 +63,8 @@ describe('Reddit section', () => {
           aiBodies.push(JSON.parse(init.body));
           const next = answers.shift();
           if (!next) return new Response(JSON.stringify({ error: { message: 'no answer queued' } }), { status: 500 });
+          // "CALL web_search <query>" makes the model ask for a search.
+          if (next.startsWith('CALL web_search ')) return new Response(JSON.stringify({ choices: [{ message: { content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'web_search', arguments: JSON.stringify({ query: next.slice(16) }) } }] } }], usage: {} }), { status: 200 });
           return new Response(JSON.stringify({ choices: [{ message: { content: next } }], usage: {} }), { status: 200 });
         }
         return new Response('ok', { status: 200 });
@@ -152,15 +154,23 @@ describe('Reddit section', () => {
     // Thread read in a browser, then the draft.
     await runTask(a.ext, 'reddit.read_thread', [{ type: 'thread', post: { title: 'Looking for someone to automate our quoting with AI', body: 'We quote by hand from emails.', author: 'pat', locked: false, comments: 1 },
       comments: [{ commentId: 't1_c1', parentId: null, author: 'sam', depth: 0, permalink: 'https://www.reddit.com/r/automation/comments/p1/comment/c1/', postedAt: null, score: 2, body: 'Same problem here, how many quotes a day?' }] }]);
-    answers.push(JSON.stringify({ relevant: true, score: 84, reason: 'Clear need, nobody answered with a plan.', reply_to: 'post', why_this_person: 'The poster owns the problem.', draft: 'Parse the quote emails first — then the pricing step is easy.', angle: 'Start from parsing the emails', mentions_us: false }));
+    answers.push('CALL web_search parse quote emails with an LLM');
+    answers.push(JSON.stringify({ relevant: true, score: 84, reason: 'Clear need, nobody answered with a plan.', offer_fit: 'Build the email-to-quote flow for them.', reply_to: 'post', why_this_person: 'The poster owns the problem.', draft: 'Parse the quote emails first — then the pricing step is easy.', angle: 'Start from parsing the emails', mentions_us: false }));
     await redditTick(env.ctx);
     const queue = (await env.api('GET', `/api/reddit/projects/${proj.id}/opportunities`)).body.data;
     expect(queue).toHaveLength(1);
     expect(queue[0]).toMatchObject({ status: 'new', score: 84, reply_to: 'post', reply_to_author: 'pat', account: { username: 'kinetic_helper' } });
     expect(queue[0].draft).toBe('Parse the quote emails first, then the pricing step is easy.');
+    expect(queue[0].offer_fit).toBe('Build the email-to-quote flow for them.');
+    // The model searched first; the result went back to it as a tool message, and Activity says so.
+    expect(aiBodies[2].messages.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'c1' });
+    expect(aiBodies[1].tool_choice).toBe('required');
+    const acts = (await env.api('GET', `/api/reddit/projects/${proj.id}/activity`)).body.data.events.map((e: any) => e.message);
+    expect(acts).toContain('Searched the web for "Looking for someone to automate our quoting with AI": "parse quote emails with an LLM"');
     const draftPrompt = aiBodies[1].messages[1].content as string;
+    expect(aiBodies[1].messages[0].content).toContain('invites a DM');
     expect(draftPrompt).toContain('u/kinetic_helper');
-    expect(draftPrompt).toContain('assume no links and no pitch');
+    expect(draftPrompt).toContain('no links, and keep the offer to one short line that invites a DM');
 
     // Open & fill goes only to the browser logged in as the account, even outside working hours.
     await env.api('PUT', '/api/automations/settings', { working_hours: { enabled: true, days: ['monday'], start: '09:00', end: '10:00', timezone: 'UTC' } });

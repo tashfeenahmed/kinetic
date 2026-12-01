@@ -339,7 +339,8 @@ export function AppLayout() {
         </div>
         <div className="flex-1 overflow-y-auto scroll-thin">
           {/* Keeps the sidebar on screen while a page's code loads. */}
-          <RouteErrorBoundary key={location.pathname}>
+          {/* A new page starts with a clean error state; tabs inside a page (/reddit/p/1/posted) don't remount it, so the scroll stays put. */}
+          <RouteErrorBoundary key={location.pathname.replace(/^(\/reddit\/p\/\d+)\/.*$/, '$1')}>
             <Suspense fallback={<Loading />}>
               <Outlet />
             </Suspense>

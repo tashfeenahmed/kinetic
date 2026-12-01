@@ -31,7 +31,7 @@ interface Overview {
 }
 interface Opp {
   id: number; status: string; score: number | null; intent: string | null; reason: string | null; skip_reason: string | null; reject_reason: string | null; reject_note: string | null; error: string | null;
-  draft: string | null; angle: string | null; mentions_us: boolean; reply_to: string; reply_to_author: string; reply_to_permalink: string; reply_to_text: string | null;
+  draft: string | null; angle: string | null; offer_fit: string | null; mentions_us: boolean; reply_to: string; reply_to_author: string; reply_to_permalink: string; reply_to_text: string | null;
   account: { id: number; username: string } | null; fill: { status: string; error: string | null } | null; posted_url: string | null; decided_at: string | null; posted_at: string | null;
   post: { subreddit: string; title: string; body: string; author: string; permalink: string; posted_at: string | null; comments: number; score: number };
 }
@@ -235,6 +235,19 @@ function CompanionBadge({ d, compact, onSetup }: { d: Overview; compact?: boolea
   );
 }
 
+/**
+ * Keeps the page as tall as the last tab while the next one loads, so switching tabs doesn't
+ * shrink the page and throw the scroll position back to the top.
+ */
+function TabBody({ tab, children }: { tab: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [hold, setHold] = useState(0);
+  const last = useRef(tab);
+  if (last.current !== tab) { last.current = tab; const h = ref.current?.offsetHeight ?? 0; if (h !== hold) setHold(h); }
+  useEffect(() => { const t = setTimeout(() => setHold(0), 1500); return () => clearTimeout(t); }, [tab]);
+  return <div ref={ref} style={hold ? { minHeight: hold } : undefined}>{children}</div>;
+}
+
 function ProjectView({ d, project, tab, onTab, onSetup }: { d: Overview; project: Project; tab: string; onTab: (t: string) => void; onSetup: () => void }) {
   const qc = useQueryClient();
   const { toast } = useUi();
@@ -261,12 +274,14 @@ function ProjectView({ d, project, tab, onTab, onSetup }: { d: Overview; project
         { id: 'subreddits', label: 'Subreddits', count: project.subreddits.length },
         { id: 'setup', label: 'Offer & style' },
       ]} />
+      <TabBody tab={tab}>
       {tab === 'review' && <Queue project={project} d={d} statuses="new" empty="Nothing to review right now. New drafts appear here after each scan." onSeePassed={() => onTab('history')} />}
       {tab === 'accepted' && <Queue project={project} d={d} statuses="accepted" empty="Accepted replies wait here until you post them." />}
       {tab === 'posted' && <Posted project={project} />}
       {tab === 'history' && <History project={project} />}
       {tab === 'subreddits' && <Subreddits project={project} />}
       {tab === 'setup' && <Setup project={project} d={d} />}
+      </TabBody>
     </>
   );
 }
@@ -356,8 +371,8 @@ function StatusStrip({ d, project, onSetup }: { d: Overview; project: Project; o
           sub={running ? `${d.scan!.posts_new} new posts so far` : !project.last_scan_at ? 'Click Scan now to start' : d.scan?.error ? d.scan.error : `Then every ${project.scan_every_hours}h, last ${project.lookback_days} days`}
           icon={running ? <Loader2 className="size-4 animate-spin text-slate-400" /> : undefined} warn={!!d.scan?.error && !running} />
         <Fact label="Being judged" value={String(working)} sub={working ? 'Reading threads and drafting' : 'Up to date'} />
-        <Fact label="Mentions you" value={project.balance.posted ? `${Math.round((project.balance.mentions / project.balance.posted) * 100)}%` : '0%'}
-          sub={`${project.balance.mentions} of ${project.balance.posted} posted replies. Keep it near 10%.`} warn={project.balance.posted >= 5 && project.balance.mentions / project.balance.posted > 0.2} />
+        <Fact label="Posted with an offer" value={`${project.balance.mentions} of ${project.balance.posted}`}
+          sub={project.balance.posted ? 'Posted replies that offer your help' : 'Nothing posted yet'} />
       </div>
     </div>
   );
@@ -467,6 +482,7 @@ function OppCard({ o, project, d }: { o: Opp; project: Project; d: Overview }) {
         </div>
       )}
       {o.reason && <p className="mt-2 text-[13px] text-slate-500"><Sparkles className="mr-1 inline size-3.5 text-slate-400" />{o.reason}</p>}
+      {o.offer_fit && <p className="mt-1.5 rounded-lg bg-emerald-50 px-3 py-2 text-[13px] text-emerald-800"><b className="font-semibold">Where we fit:</b> {o.offer_fit}</p>}
 
       <div className="mt-4 rounded-xl bg-white p-3 sm:p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[13px]">
@@ -486,7 +502,7 @@ function OppCard({ o, project, d }: { o: Opp; project: Project; d: Overview }) {
         <Textarea aria-label="Draft reply" rows={Math.min(10, Math.max(3, Math.ceil(draft.length / 90)))} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={saveDraft} className="text-[14px] leading-relaxed" />
         <div className="mt-1 flex items-center justify-between text-[11.5px] text-slate-400">
           <span>{o.angle ? `Point: ${o.angle}` : ''}</span>
-          <span>{o.mentions_us ? 'Mentions you' : 'Purely helpful'}</span>
+          <span>{o.mentions_us ? 'Offers your help' : 'Help only, no offer'}</span>
         </div>
         {fill && fill.status !== 'done' && fill.status !== 'cancelled' && (
           <p className="mt-2 text-[13px] text-slate-500">{fill.status === 'failed' ? `Open & fill failed: ${fill.error ?? 'unknown error'}` : 'Open & fill is waiting for the browser.'}</p>
@@ -545,7 +561,7 @@ function Posted({ project }: { project: Project }) {
           <span className="shrink-0 font-medium text-slate-700">r/{o.post.subreddit}</span>
           <a href={o.post.permalink} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-slate-900 hover:underline">{o.post.title}</a>
           <span className="text-slate-500">{o.account ? `u/${o.account.username}` : ''}</span>
-          {o.mentions_us && <Badge tone="purple">Mentions you</Badge>}
+          {o.mentions_us && <Badge tone="purple">Offers your help</Badge>}
           {o.posted_url && <a href={o.posted_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline">Your comment <ExternalLink className="size-3" /></a>}
         </div>
       ))}
