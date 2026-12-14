@@ -138,6 +138,16 @@ function wantsAi(reply: Row, label: ReplyLabel) {
 }
 
 /**
+ * Mail from a person that is not a reply to anything we sent and not from a known lead.
+ * Machine mail keeps its rule label (auto-reply, out of office, bounce, ignored phrase).
+ */
+export function isUnrelated(reply: Row, label: ReplyLabel) {
+  if (reply.campaign_id || reply.sent_email_id || reply.lead_id) return false;
+  if (reply.folder !== 'inbox' || reply.automated) return false;
+  return !['bounce', 'other', 'auto_reply', 'out_of_office'].includes(label);
+}
+
+/**
  * Called by inbox sync right after a reply is stored with its rule category. Queues it for
  * the AI, or (no AI) applies the rule-refined label, e.g. out-of-office with a return date.
  */
@@ -148,6 +158,12 @@ export function afterReplyStored(ctx: Ctx, replyId: number) {
   const ws = db.get('SELECT * FROM workspaces WHERE id = ?', [reply.workspace_id])!;
   const body = replyText(reply.body_text ?? '', reply.body_html ?? '');
   const label = ruleLabel(reply.category, reply.subject ?? '', body);
+  if (isUnrelated(reply, label)) {
+    // Not an answer to our outreach (job applications, colleagues, notifications): not sorted,
+    // not counted, and never allowed to change a lead.
+    db.update('replies', reply.id, { label: 'unrelated', category: 'other', label_source: 'rules' });
+    return;
+  }
   if (aiSortingActive(ctx, ws) && wantsAi(reply, label)) {
     db.update('replies', reply.id, { label: reply.category, ai_status: 'pending' });
     dealFromReply(ctx, { ...reply, label: reply.category });

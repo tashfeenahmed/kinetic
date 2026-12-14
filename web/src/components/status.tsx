@@ -15,13 +15,13 @@ const LEAD: Record<string, [string, Tone]> = {
 const SENDER: Record<string, [string, Tone]> = { Connected: ['Connected', 'green'], Disconnected: ['Disconnected', 'red'], Paused: ['Paused', 'yellow'] };
 const CATEGORY: Record<string, [string, Tone]> = {
   interested: ['Interested', 'green'], not_interested: ['Not interested', 'gray'], unsubscribe: ['Unsub', 'yellow'], auto_reply: ['Automated', 'purple'],
-  bounce: ['Bounce', 'red'], reply: ['Replied', 'blue'], other: ['Ignored', 'gray'],
+  bounce: ['Bounce', 'red'], reply: ['Replied', 'blue'], other: ['Ignored', 'gray'], unrelated: ['Other', 'gray'],
   meeting_request: ['Meeting', 'green'], more_info: ['Question', 'blue'], objection: ['Objection', 'orange'], referral: ['Referral', 'purple'],
   wrong_person: ['Wrong person', 'gray'], out_of_office: ['Out of office', 'purple'],
 };
 /** Reply labels in display order, for filters and the re-label menu. */
 export const REPLY_LABELS: { id: string; label: string }[] = [
-  'interested', 'meeting_request', 'more_info', 'objection', 'not_interested', 'referral', 'wrong_person', 'out_of_office', 'auto_reply', 'unsubscribe', 'reply', 'bounce',
+  'interested', 'meeting_request', 'more_info', 'objection', 'not_interested', 'referral', 'wrong_person', 'out_of_office', 'auto_reply', 'unsubscribe', 'reply', 'unrelated', 'bounce',
 ].map((id) => ({ id, label: CATEGORY[id]![0] }));
 const SCHEDULED: Record<string, [string, Tone]> = { scheduled: ['Scheduled', 'blue'], sending: ['Sending', 'blue'], sent: ['Sent', 'green'], failed: ['Failed', 'red'], cancelled: ['Cancelled', 'gray'] };
 
@@ -29,6 +29,7 @@ const SCHEDULED: Record<string, [string, Tone]> = { scheduled: ['Scheduled', 'bl
 const CATEGORY_HINTS: Record<string, string> = {
   auto_reply: 'Sent by a machine, not a person (sign-up confirmations, security codes, auto-responders). Not counted as a reply and never marked interested.',
   other: 'Matched one of your ignore phrases, so it is not counted as a reply.',
+  unrelated: 'Not a reply to one of your campaigns or from a lead, so it is not sorted or counted, and it never changes a lead.',
 };
 
 function make(map: Record<string, [string, Tone]>, hints: Record<string, string> = {}) {

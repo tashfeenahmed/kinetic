@@ -62,6 +62,15 @@ export function plan(ctx: Ctx): { planned: number } {
   return { planned };
 }
 
+/**
+ * How long a lead's follow-ups wait for its own mailbox to come back. After that the lead moves to
+ * another mailbox of the campaign, so a mailbox that stays out does not strand its leads.
+ */
+export const SENDER_OUT_WAIT_MS = 3 * 86_400_000;
+
+/** A step that fails this many times for a lead (not counting mailbox sign-in failures) stops the lead. */
+export const MAX_SEND_TRIES = 3;
+
 function planCampaign(ctx: Ctx, c: Row, now: Date): number {
   const { db } = ctx;
   const schedule = campaignSchedule(c);
@@ -102,6 +111,10 @@ function planCampaign(ctx: Ctx, c: Row, now: Date): number {
     senderNext.set(s.id, Math.max(now.getTime(), s.next_send_at ? Date.parse(s.next_send_at) : 0));
   }
   const senderById = new Map(senders.map((s) => [s.id as number, s]));
+  // Mailboxes of this campaign that are out for now (Disconnected or Paused), with when they went out.
+  const outSince = new Map(db.all(
+    `SELECT s.id, s.updated_at FROM sender_emails s JOIN campaign_sender_emails cs ON cs.sender_email_id = s.id
+     WHERE cs.campaign_id = ? AND s.status != 'Connected'`, [c.id]).map((s) => [s.id as number, Date.parse(s.updated_at)]));
 
   // Leads ready for their next step with nothing already booked.
   const followupsFirst = c.sequence_prioritization === 'followups';
@@ -160,6 +173,11 @@ function planCampaign(ctx: Ctx, c: Row, now: Date): number {
     if (cl.sender_email_id && senderById.has(cl.sender_email_id)) {
       sender = senderById.get(cl.sender_email_id);
       if (!senderLeft.get(sender!.id)) continue;
+    } else if (cl.sender_email_id && outSince.has(cl.sender_email_id)
+      && now.getTime() - outSince.get(cl.sender_email_id)! < SENDER_OUT_WAIT_MS) {
+      // The lead's own mailbox is out for now (a sign-in blip, or paused): wait for it rather than
+      // sending the follow-up from a different address in the same thread.
+      continue;
     } else {
       sender = senders.filter((s) => senderLeft.get(s.id)! > 0).sort((a, b) => senderLeft.get(b.id)! - senderLeft.get(a.id)! || senderNext.get(a.id)! - senderNext.get(b.id)!)[0];
       if (!sender) break;
@@ -188,7 +206,7 @@ function planCampaign(ctx: Ctx, c: Row, now: Date): number {
       scheduled_at: new Date(at).toISOString(),
       status: 'scheduled',
     });
-    if (!cl.sender_email_id) db.update('campaign_leads', cl.id, { sender_email_id: sender.id, status: 'in_sequence' });
+    if (cl.sender_email_id !== sender.id) db.update('campaign_leads', cl.id, { sender_email_id: sender.id, status: 'in_sequence' });
     else if (cl.status === 'pending') db.update('campaign_leads', cl.id, { status: 'in_sequence' });
 
     campaignLeft--;
@@ -330,8 +348,18 @@ async function sendSlot(ctx: Ctx, slot: Row): Promise<'sent' | 'failed' | 'cance
     const msg = String(err?.message ?? err);
     db.tx(() => {
       db.update('scheduled_emails', slot.id, { status: 'failed', error: msg.slice(0, 500) });
-      backOff();
-      if (isAuthError(err)) noteAuthFailure(ctx, sender, err, msg);
+      if (isAuthError(err)) {
+        // The mailbox is the problem, not this lead: it does not count against the lead's tries.
+        backOff();
+        noteAuthFailure(ctx, sender, err, msg);
+        return;
+      }
+      const tries = db.get<{ n: number }>(
+        `SELECT COUNT(*) n FROM scheduled_emails WHERE campaign_lead_id = ? AND step_order = ? AND status = 'failed'`,
+        [cl.id, slot.step_order])?.n ?? 0;
+      // A timeout can come after the server took the message, so each retry risks a duplicate: stop after a few.
+      if (tries >= MAX_SEND_TRIES) db.update('campaign_leads', cl.id, { status: 'stopped', next_due_at: null });
+      else backOff();
     });
     ctx.log.warn({ slot: slot.id, err: msg }, 'send failed');
     return 'failed';
@@ -389,38 +417,52 @@ export function followUpDue(campaign: Row, sentAt: string, waitDays: number): st
   return day.toUTC().toISO()!;
 }
 
+/** Outlook's IMAP sometimes says this to a healthy mailbox mid-login; it is not a refusal at all. */
+const TRANSIENT_LOGIN = /authenticated but not connected/i;
+
+/** Refusals that only a new password or a new sign-in fixes. */
+const DEFINITE_AUTH = /OAuth token error \(40[01]\)|interaction_required|EAUTH|\b535\b|\b534\b|AUTHENTICATIONFAILED|Invalid credentials|authentication failed|invalid_grant|Username and Password not accepted/i;
+
+const errText = (err: any) => `${err?.code ?? ''} ${err?.responseCode ?? ''} ${err?.message ?? ''} ${err?.responseText ?? ''}`;
+
 export function isAuthError(err: any): boolean {
-  const s = `${err?.code ?? ''} ${err?.responseCode ?? ''} ${err?.message ?? ''} ${err?.responseText ?? ''}`;
+  const s = errText(err);
+  if (TRANSIENT_LOGIN.test(s)) return false;
   // Outlook's IMAP answers a refused XOAUTH2 login with a bare "Login failed."; Microsoft's token
   // endpoint answers "OAuth token error (400): AADSTS…" when the sign-in needs the user again
   // (MFA required, consent revoked, password changed) — only a reconnect fixes those.
-  return !!err?.authenticationFailed || /OAuth token error \(40[01]\)|interaction_required|EAUTH|\b535\b|\b534\b|AUTHENTICATIONFAILED|Invalid credentials|authentication failed|invalid_grant|Username and Password not accepted|Login failed/i.test(s);
+  return !!err?.authenticationFailed || DEFINITE_AUTH.test(s) || /Login failed/i.test(s);
 }
 
 /**
  * Outlook's IMAP answers a refused login with a bare "Login failed." — but it also says that,
  * now and then, to a perfectly good mailbox, which then works again minutes later.
+ * imapflow flags every tagged NO to a login as `authenticationFailed`, so that flag can't tell the
+ * two apart: only the wording can.
  */
 export function isAmbiguousAuthError(err: any): boolean {
-  const s = `${err?.code ?? ''} ${err?.responseCode ?? ''} ${err?.message ?? ''} ${err?.responseText ?? ''}`;
-  return /Login failed/i.test(s) && !err?.authenticationFailed
-    && !/OAuth token error|interaction_required|EAUTH|\b535\b|\b534\b|AUTHENTICATIONFAILED|Invalid credentials|authentication failed|invalid_grant|Username and Password not accepted/i.test(s);
+  const s = errText(err);
+  return /Login failed/i.test(s) && !DEFINITE_AUTH.test(s);
 }
 
-/** Grace for ambiguous refusals: the mailbox is only disconnected if it is refused again within this window. */
-export const AUTH_GRACE_MS = 2 * 3_600_000;
+/**
+ * Grace for ambiguous refusals: the mailbox is only disconnected when logins keep being refused
+ * for this long with no successful sync in between (a good sync clears auth_failed_at).
+ */
+export const AUTH_GRACE_MS = 60 * 60_000;
 
 /**
- * A login was refused. Definite refusals disconnect the mailbox straight away; an ambiguous one
- * (see isAmbiguousAuthError) only when it repeats within AUTH_GRACE_MS. Returns true when disconnected.
+ * A login was refused. Definite refusals disconnect the mailbox straight away; ambiguous ones
+ * (see isAmbiguousAuthError) only when they have gone on for AUTH_GRACE_MS. Returns true when disconnected.
  */
 export function noteAuthFailure(ctx: Ctx, sender: Row, err: any, error: string): boolean {
   if (sender.status === 'Disconnected') return true;
   if (isAmbiguousAuthError(err)) {
     const now = ctx.now();
-    const prev = sender.auth_failed_at ? Date.parse(sender.auth_failed_at) : NaN;
-    if (!(now.getTime() - prev < AUTH_GRACE_MS)) {
-      ctx.db.update('sender_emails', sender.id, { auth_failed_at: now.toISOString(), last_error: error.slice(0, 500) });
+    const first = sender.auth_failed_at ? Date.parse(sender.auth_failed_at) : NaN;
+    if (!(now.getTime() - first >= AUTH_GRACE_MS)) {
+      // Keep the time of the first refusal in the streak; only start a new streak.
+      ctx.db.update('sender_emails', sender.id, { auth_failed_at: Number.isNaN(first) ? now.toISOString() : sender.auth_failed_at, last_error: error.slice(0, 500) });
       return false;
     }
   }

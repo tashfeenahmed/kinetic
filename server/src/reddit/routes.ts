@@ -109,6 +109,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     daily_draft_cap: z.coerce.number().int().min(1).max(100),
     per_subreddit_daily_cap: z.coerce.number().int().min(1).max(50),
     active: bool,
+    auto_scan: bool,
   };
   const createBody = z.object({ ...projectFields, subreddits: z.array(z.string().min(1).max(60)).max(100).default([]) }).partial().required({ name: true });
   r.post('/api/reddit/projects', 'Create a Reddit project from what it offers. Kinetic plans the searches and finds the subreddits itself; subreddits given here are added as yours', (req) => {
@@ -120,6 +121,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
         ...(b.lookback_days ? { lookback_days: b.lookback_days } : {}), ...(b.scan_every_hours ? { scan_every_hours: b.scan_every_hours } : {}),
         ...(b.min_score !== undefined ? { min_score: b.min_score } : {}), ...(b.daily_draft_cap ? { daily_draft_cap: b.daily_draft_cap } : {}),
         ...(b.per_subreddit_daily_cap ? { per_subreddit_daily_cap: b.per_subreddit_daily_cap } : {}), active: b.active === false ? 0 : 1,
+        auto_scan: b.auto_scan === false ? 0 : 1,
       });
       for (const s of new Set((b.subreddits ?? []).map(cleanSubreddit).filter(Boolean))) db.run(`INSERT OR IGNORE INTO reddit_project_subreddits (project_id, subreddit, source, added_at) VALUES (?, ?, 'you', ?)`, [pid, s, now().toISOString()]);
       return pid;
@@ -135,6 +137,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     const data: Row = { ...b, updated_at: now().toISOString() };
     if (b.keywords) data.keywords = JSON.stringify(b.keywords);
     if (b.active !== undefined) data.active = b.active ? 1 : 0;
+    if (b.auto_scan !== undefined) data.auto_scan = b.auto_scan ? 1 : 0;
     db.update('reddit_projects', p.id, data);
     return { data: projectJson(ctx, getProject(a.workspaceId, p.id)) };
   }, { body: patchBody });
@@ -404,6 +407,11 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     const count = (where: string, params: unknown[] = []) => db.get<{ n: number }>(`SELECT COUNT(*) n FROM reddit_opportunities o JOIN reddit_posts r ON r.id = o.post_id WHERE o.project_id = ? AND ${where}`, [p.id, ...params])!.n;
     const ai = !!ctx.gtm && aiReady(ctx.gtm.settings);
     const online = onlineDevices(ctx, a_ws(p), now()).length;
+    if (!p.last_scan_at && !db.get(`SELECT id FROM reddit_scans WHERE workspace_id = ? AND status = 'running'`, [p.workspace_id])) {
+      if (!p.auto_scan) out.push('Not scanned yet. Click Scan now to start (automatic scans are off in Offer & style).');
+      else if (!p.discovered_at) out.push(ai ? 'Planning searches and subreddits. The first scan starts on its own after that.' : 'The first scan waits because AI is not set up (Integrations page). Or click Scan now.');
+      else out.push(online ? 'The first scan starts on its own in a minute.' : 'The first scan starts on its own when a browser with the Companion is online.');
+    }
     const triage = count(`o.status = 'triage'`);
     if (triage) out.push(ai ? `${triage} new post${triage === 1 ? '' : 's'} waiting to be judged` : `${triage} new posts wait because AI is not set up (Integrations page)`);
     const openRead = `EXISTS (SELECT 1 FROM companion_tasks t WHERE t.kind = 'reddit.read_thread' AND t.status IN ('pending','leased') AND json_extract(t.params, '$.postRowId') = o.post_id)`;

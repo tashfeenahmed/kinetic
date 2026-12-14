@@ -44,7 +44,7 @@ export function projectJson(ctx: Ctx, p: Row) {
   return {
     id: p.id as number, name: p.name as string, offers: p.offers as string, keywords: json<string[]>(p.keywords, []), style: p.style as string,
     lookback_days: p.lookback_days, scan_every_hours: p.scan_every_hours, min_score: p.min_score, daily_draft_cap: p.daily_draft_cap,
-    per_subreddit_daily_cap: p.per_subreddit_daily_cap, active: !!p.active, last_scan_at: p.last_scan_at ?? null,
+    per_subreddit_daily_cap: p.per_subreddit_daily_cap, active: !!p.active, auto_scan: !!p.auto_scan, last_scan_at: p.last_scan_at ?? null,
     search_queries: json<string[]>(p.search_queries, []), discovered_at: p.discovered_at ?? null,
     subreddits: subs.map((s) => ({ ...subredditJson(s), stats: (({ seen = 0, drafted = 0, posted = 0, rejected = 0 }) => ({ seen, drafted, posted, rejected }))(subStats.get(String(s.subreddit).toLowerCase()) ?? {}) })),
     account_ids: accounts, counts, balance,

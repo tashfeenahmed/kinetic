@@ -509,7 +509,9 @@ export function campaignRoutes(app: FastifyInstance, ctx: Ctx) {
          (SELECT COUNT(*) FROM sent_emails s WHERE s.campaign_lead_id = cl.id) AS emails_sent,
          (SELECT COALESCE(SUM(opens),0) FROM sent_emails s WHERE s.campaign_lead_id = cl.id) AS opens,
          (SELECT COUNT(*) FROM replies r WHERE r.lead_id = l.id AND r.campaign_id = cl.campaign_id AND r.automated = 0 AND r.folder != 'bounced') AS replies,
-         (SELECT MIN(scheduled_at) FROM scheduled_emails x WHERE x.campaign_lead_id = cl.id AND x.status = 'scheduled') AS next_scheduled_at
+         (SELECT MIN(scheduled_at) FROM scheduled_emails x WHERE x.campaign_lead_id = cl.id AND x.status = 'scheduled') AS next_scheduled_at,
+         (SELECT x.error FROM scheduled_emails x WHERE x.campaign_lead_id = cl.id AND x.status = 'failed' ORDER BY x.id DESC LIMIT 1) AS last_send_error,
+         (SELECT COUNT(*) FROM scheduled_emails x WHERE x.campaign_lead_id = cl.id AND x.status = 'failed' AND x.step_order = COALESCE(cl.next_step, cl.current_step + 1)) AS failed_tries
        FROM campaign_leads cl JOIN leads l ON l.id = cl.lead_id LEFT JOIN sender_emails se ON se.id = cl.sender_email_id
        WHERE ${where.join(' AND ')} ORDER BY cl.id`, params, q,
       (row) => ({ ...row, tags: tagsFor(ctx, 'lead', row.id) }));

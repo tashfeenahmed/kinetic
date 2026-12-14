@@ -117,6 +117,89 @@ describe('campaign lifecycle', () => {
     expect(stats.body.data.sequence_step_stats.filter((s: any) => s.sent > 0).length).toBeGreaterThanOrEqual(2);
   });
 
+  it('keeps a lead\'s follow-ups on its own mailbox while that mailbox is briefly out', async () => {
+    const { campaign, senders } = await setupCampaign({ leads: 2, senders: 2 });
+    await env.api('POST', `/api/campaigns/${campaign.id}/launch`);
+    plan(env.ctx);
+    env.clock.now = new Date('2026-10-12T20:59:00Z');
+    await dispatch(env.ctx);
+    const owner = (leadEmail: string) => env.ctx.db.get(
+      'SELECT cl.sender_email_id FROM campaign_leads cl JOIN leads l ON l.id = cl.lead_id WHERE l.email = ?', [leadEmail]).sender_email_id;
+    const first = owner('lead0@client0.test');
+    const other = senders.map((x) => x.id).find((id) => id !== first)!;
+
+    // Wednesday: lead0's mailbox had a sign-in blip, so it is Disconnected when follow-ups are planned.
+    env.clock.now = new Date('2026-10-14T14:00:00Z');
+    env.ctx.db.update('sender_emails', first, { status: 'Disconnected', updated_at: env.clock.now.toISOString() });
+    plan(env.ctx);
+    const booked = (id: number) => env.ctx.db.all(
+      `SELECT se.sender_email_id FROM scheduled_emails se JOIN leads l ON l.id = se.lead_id WHERE l.email = 'lead0@client0.test' AND se.step_order = 2 AND se.sender_email_id = ?`, [id]);
+    expect(booked(other)).toHaveLength(0); // never from the other mailbox
+    expect(owner('lead0@client0.test')).toBe(first);
+
+    // It comes back: the follow-up goes from the lead's own mailbox.
+    env.clock.now = new Date('2026-10-14T15:00:00Z');
+    env.ctx.db.update('sender_emails', first, { status: 'Connected' });
+    plan(env.ctx);
+    expect(booked(first)).toHaveLength(1);
+  });
+
+  it('moves a lead to another mailbox when its own one stays out for days', async () => {
+    const { campaign, senders } = await setupCampaign({ leads: 1, senders: 2 });
+    await env.api('POST', `/api/campaigns/${campaign.id}/launch`);
+    plan(env.ctx);
+    env.clock.now = new Date('2026-10-12T20:59:00Z');
+    await dispatch(env.ctx);
+    const first = env.ctx.db.get('SELECT sender_email_id FROM campaign_leads').sender_email_id;
+    const other = senders.map((x) => x.id).find((id) => id !== first)!;
+    env.ctx.db.update('sender_emails', first, { status: 'Paused', updated_at: '2026-10-12T21:00:00.000Z' });
+
+    env.clock.now = new Date('2026-10-14T14:00:00Z'); // out for under 3 days: waits
+    expect(plan(env.ctx).planned).toBe(0);
+    env.clock.now = new Date('2026-10-16T14:00:00Z'); // out for over 3 days: moves on
+    expect(plan(env.ctx).planned).toBe(1);
+    expect(env.ctx.db.get('SELECT sender_email_id FROM scheduled_emails WHERE step_order = 2').sender_email_id).toBe(other);
+    expect(env.ctx.db.get('SELECT sender_email_id FROM campaign_leads').sender_email_id).toBe(other);
+  });
+
+  it('stops a lead after 3 failed tries of a step, and shows why', async () => {
+    const { campaign } = await setupCampaign({ leads: 1 });
+    await env.api('POST', `/api/campaigns/${campaign.id}/launch`);
+    mail.failWith = new Error('Connection timeout');
+    const tryOnce = async (iso: string) => {
+      env.clock.now = new Date(iso);
+      plan(env.ctx);
+      env.clock.now = new Date(Date.parse(iso) + 6 * 3_600_000); // later the same day: the slot is due
+      await dispatch(env.ctx);
+    };
+    await tryOnce('2026-10-12T14:00:00Z');
+    expect(env.ctx.db.get('SELECT status FROM campaign_leads').status).toBe('in_sequence');
+    await tryOnce('2026-10-13T14:00:00Z');
+    await tryOnce('2026-10-14T14:00:00Z');
+    expect(env.ctx.db.get('SELECT COUNT(*) n FROM scheduled_emails WHERE status = \'failed\'').n).toBe(3);
+    expect(env.ctx.db.get('SELECT status, next_due_at FROM campaign_leads')).toEqual({ status: 'stopped', next_due_at: null });
+
+    env.clock.now = new Date('2026-10-15T14:00:00Z');
+    expect(plan(env.ctx).planned).toBe(0); // no fourth try
+    const leads = await env.api('GET', `/api/campaigns/${campaign.id}/leads`);
+    expect(leads.body.data[0]).toMatchObject({ status: 'stopped', failed_tries: 3, last_send_error: 'Connection timeout' });
+  });
+
+  it('does not count mailbox sign-in failures against a lead\'s tries', async () => {
+    const { campaign } = await setupCampaign({ leads: 1 });
+    await env.api('POST', `/api/campaigns/${campaign.id}/launch`);
+    mail.failWith = Object.assign(new Error('Login failed.'), { responseText: 'Login failed.' });
+    for (const day of ['12', '13', '14', '15']) {
+      env.clock.now = new Date(`2026-10-${day}T14:00:00Z`);
+      env.ctx.db.run(`UPDATE sender_emails SET status = 'Connected', auth_failed_at = NULL`);
+      plan(env.ctx);
+      env.clock.now = new Date(`2026-10-${day}T20:00:00Z`);
+      await dispatch(env.ctx);
+    }
+    expect(env.ctx.db.get('SELECT COUNT(*) n FROM scheduled_emails WHERE status = \'failed\'').n).toBe(4);
+    expect(env.ctx.db.get('SELECT status FROM campaign_leads').status).toBe('in_sequence');
+  });
+
   it('respects mailbox daily limits and new-lead caps', async () => {
     const { campaign } = await setupCampaign({ leads: 10, dailyLimit: 4, senders: 2 });
     await env.api('PATCH', `/api/campaigns/${campaign.id}/update`, { max_new_leads_per_day: 6 });

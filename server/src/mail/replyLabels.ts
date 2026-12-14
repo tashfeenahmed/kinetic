@@ -9,8 +9,11 @@ export const AI_LABELS = [
   'interested', 'meeting_request', 'more_info', 'objection', 'not_interested', 'referral', 'wrong_person',
   'out_of_office', 'auto_reply', 'unsubscribe', 'bounce',
 ] as const;
-/** Every label a reply can carry: the AI ones plus the rule-only `reply` (unsorted human reply) and `other` (ignored phrase). */
-export const REPLY_LABELS = [...AI_LABELS, 'reply', 'other'] as const;
+/**
+ * Every label a reply can carry: the AI ones plus the rule-only `reply` (unsorted human reply),
+ * `other` (ignored phrase) and `unrelated` (mail that is not a reply to any campaign or lead).
+ */
+export const REPLY_LABELS = [...AI_LABELS, 'reply', 'other', 'unrelated'] as const;
 export type ReplyLabel = (typeof REPLY_LABELS)[number];
 
 export const OBJECTION_TYPES = ['price', 'timing', 'competitor', 'no_need', 'authority', 'other'] as const;
@@ -34,6 +37,7 @@ export interface Classification {
 export function coarseCategory(label: ReplyLabel, interested: boolean): string {
   if (INTERESTED_LABELS.has(label)) return interested ? 'interested' : 'reply';
   if (label === 'not_interested' || label === 'unsubscribe' || label === 'bounce' || label === 'other' || label === 'reply') return label;
+  if (label === 'unrelated') return 'other';
   if (label === 'out_of_office' || label === 'auto_reply') return 'auto_reply';
   return 'reply';
 }

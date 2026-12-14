@@ -81,16 +81,32 @@ export function startScan(ctx: Ctx, workspaceId: number, now: Date, projectIds: 
   return scanId;
 }
 
+/** A scan still "running" after this long lost its tasks somewhere: it is closed so new scans can start. */
+export const STALE_SCAN_MS = 6 * 3_600_000;
+
+/** Closes scans that have been running for too long (their unfinished reads are cancelled). */
+export function closeStaleScans(ctx: Ctx, now: Date): number {
+  const stale = ctx.db.all(`SELECT id FROM reddit_scans WHERE status = 'running' AND started_at < ?`, [new Date(now.getTime() - STALE_SCAN_MS).toISOString()]);
+  for (const s of stale) {
+    ctx.db.run(`UPDATE companion_tasks SET status = 'cancelled', updated_at = ? WHERE reddit_scan_id = ? AND status IN ('pending','leased')`, [now.toISOString(), s.id]);
+    finishScanIfDone(ctx, s.id, now, 'timed out');
+  }
+  return stale.length;
+}
+
 /**
- * Repeats scans on schedule. A project's first scan is always started by a person ("Scan now"),
- * so nothing reads Reddit before they have set the project up.
+ * Runs scans on schedule for projects with automatic scans on (`auto_scan`): the first one as soon
+ * as the project is set up (its searches are planned), then every `scan_every_hours`. With
+ * automatic scans off, a project only scans when someone clicks "Scan now".
  */
 export function scheduleScans(ctx: Ctx, now: Date): number[] {
+  closeStaleScans(ctx, now);
   const started: number[] = [];
-  const workspaces = ctx.db.all(`SELECT DISTINCT workspace_id FROM reddit_projects WHERE active = 1 AND last_scan_at IS NOT NULL`);
+  const ready = `active = 1 AND auto_scan = 1 AND (last_scan_at IS NOT NULL OR discovered_at IS NOT NULL)`;
+  const workspaces = ctx.db.all(`SELECT DISTINCT workspace_id FROM reddit_projects WHERE ${ready}`);
   for (const w of workspaces) {
-    const due = ctx.db.all(`SELECT id, last_scan_at, scan_every_hours FROM reddit_projects WHERE workspace_id = ? AND active = 1 AND last_scan_at IS NOT NULL`, [w.workspace_id])
-      .filter((p) => Date.parse(p.last_scan_at) + Number(p.scan_every_hours || 24) * 3_600_000 <= now.getTime()).map((p) => p.id as number);
+    const due = ctx.db.all(`SELECT id, last_scan_at, scan_every_hours FROM reddit_projects WHERE workspace_id = ? AND ${ready}`, [w.workspace_id])
+      .filter((p) => !p.last_scan_at || Date.parse(p.last_scan_at) + Number(p.scan_every_hours || 24) * 3_600_000 <= now.getTime()).map((p) => p.id as number);
     if (!due.length || !onlineDevices(ctx, w.workspace_id, now).length) continue;
     // A fresh scheduled scan gets its full set of retries again.
     ctx.db.run(`UPDATE reddit_projects SET empty_attempts = 0 WHERE id IN (${due.map(() => '?').join(',')})`, due);
@@ -173,7 +189,7 @@ export function ingestRedditRecords(ctx: Ctx, t: TaskRow, records: Rec[], now: D
       ctx.db.update('reddit_posts', post.id, {
         thread: JSON.stringify(snapshot), thread_read_at: iso, body: snapshot.post.body.slice(0, 8000) || post.body, comment_count: snapshot.post.comments,
       });
-      ctx.db.run(`UPDATE reddit_opportunities SET status = 'drafting', updated_at = ? WHERE post_id = ? AND status = 'reading'`, [iso, post.id]);
+      ctx.db.run(`UPDATE reddit_opportunities SET status = 'drafting', updated_at = ? WHERE post_id = ? AND status = 'reading' AND project_id IN (SELECT id FROM reddit_projects WHERE active = 1)`, [iso, post.id]);
       fresh++;
     }
   }

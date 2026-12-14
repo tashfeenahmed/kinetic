@@ -18,7 +18,7 @@ interface SubredditRow {
   stats: { seen: number; drafted: number; posted: number; rejected: number };
 }
 interface Project {
-  id: number; name: string; offers: string; keywords: string[]; style: string; lookback_days: number; scan_every_hours: number; min_score: number;
+  id: number; name: string; offers: string; keywords: string[]; style: string; lookback_days: number; scan_every_hours: number; auto_scan: boolean; min_score: number;
   daily_draft_cap: number; per_subreddit_daily_cap: number; active: boolean; last_scan_at: string | null; subreddits: SubredditRow[];
   account_ids: number[]; counts: Record<string, number>; balance: { posted: number; mentions: number }; search_queries: string[]; discovered_at: string | null;
 }
@@ -365,7 +365,7 @@ function ActivityPanel({ project, running }: { project: Project; running: boolea
         </ul>
       )}
       {!data.now.length && !data.waiting.length && data.events.length > 0 && <p className="mb-2 text-[13px] text-emerald-700">All caught up.</p>}
-      {!events.length ? <p className="text-[13px] text-slate-500">Nothing yet. Click Scan now to start.</p> : (
+      {!events.length ? <p className="text-[13px] text-slate-500">{project.auto_scan ? 'Nothing yet.' : 'Nothing yet. Click Scan now to start.'}</p> : (
         // A timeline, newest on top: the latest step is always the first thing you see.
         <ol className="relative ml-1.5 mt-1">
           <span className="absolute bottom-2 left-[3px] top-2 w-px bg-slate-200" aria-hidden />
@@ -398,7 +398,7 @@ function StatusStrip({ d, project, onSetup }: { d: Overview; project: Project; o
         <Fact label="Browsers online" value={`${d.browsers.online.length} of ${d.browsers.paired}`}
           sub={users.length ? users.map((u) => `u/${u}`).join(', ') : d.browsers.online.length ? 'Checking the Reddit login' : 'Scans wait for one'} warn={!d.browsers.online.length} />
         <Fact label="Last scan" value={running ? 'Running' : ago(project.last_scan_at)}
-          sub={running ? `${d.scan!.posts_new} new posts so far` : !project.last_scan_at ? 'Click Scan now to start' : d.scan?.error ? d.scan.error : `Then every ${project.scan_every_hours}h, last ${project.lookback_days} days`}
+          sub={running ? `${d.scan!.posts_new} new posts so far` : !project.last_scan_at ? (project.auto_scan ? 'Starts on its own' : 'Click Scan now to start') : !project.auto_scan ? 'Automatic scans are off' : d.scan?.error ? d.scan.error : `Then every ${project.scan_every_hours}h, last ${project.lookback_days} days`}
           icon={running ? <Loader2 className="size-4 animate-spin text-slate-400" /> : undefined} warn={!!d.scan?.error && !running} />
         <Fact label="Being judged" value={String(working)} sub={working ? 'Reading threads and drafting' : 'Up to date'} />
         <Fact label="Posted with an offer" value={`${project.balance.mentions} of ${project.balance.posted}`}
@@ -766,7 +766,7 @@ function Setup({ project, d }: { project: Project; d: Overview }) {
   const save = useMutation({
     mutationFn: async () => {
       await api.patch(`/api/reddit/projects/${project.id}`, {
-        name: f.name, offers: f.offers, style: f.style, keywords: f.keywordsText.split(',').map((s) => s.trim()).filter(Boolean), active: f.active,
+        name: f.name, offers: f.offers, style: f.style, keywords: f.keywordsText.split(',').map((s) => s.trim()).filter(Boolean), active: f.active, auto_scan: f.auto_scan,
         lookback_days: f.lookback_days, scan_every_hours: f.scan_every_hours, min_score: f.min_score, daily_draft_cap: f.daily_draft_cap, per_subreddit_daily_cap: f.per_subreddit_daily_cap,
       });
       await api.put(`/api/reddit/projects/${project.id}/accounts`, { account_ids: f.account_ids });
@@ -804,7 +804,9 @@ function Setup({ project, d }: { project: Project; d: Overview }) {
       </div>
       <div className="space-y-4">
         <Panel className="space-y-3">
-          <Toggle checked={f.active} onChange={(v) => setF({ ...f, active: v })} label="Project on" description="Scans run on schedule while it is on." />
+          <Toggle checked={f.active} onChange={(v) => setF({ ...f, active: v })} label="Project on" description="Posts are judged and replies drafted while it is on." />
+          <Toggle checked={f.auto_scan} onChange={(v) => setF({ ...f, auto_scan: v })} label="Scan automatically"
+            description={f.auto_scan ? 'The first scan starts on its own, then one runs on the schedule below.' : 'Scans run only when you click Scan now.'} />
           <div className="grid grid-cols-2 gap-3">
             <Field label="Look back (days)"><Input type="number" min={1} max={30} value={f.lookback_days} onChange={num('lookback_days')} /></Field>
             <Field label="Scan every (hours)"><Input type="number" min={1} max={72} value={f.scan_every_hours} onChange={num('scan_every_hours')} /></Field>
