@@ -111,12 +111,13 @@ describe('Reddit section', () => {
   it('scans in the browser, triages, reads the thread, drafts, and fills the reply in the right browser', async () => {
     const a = await pairExtension(env, 'Chrome: helper account');
     const b = await pairExtension(env, 'Chrome: other');
-    const proj = (await env.api('POST', '/api/reddit/projects', { name: 'Agency', subreddits: ['r/automation', 'https://www.reddit.com/r/smallbusiness/'] })).body.data;
+    const proj = (await env.api('POST', '/api/reddit/projects', { name: 'Agency', subreddits: ['r/automation', 'https://www.reddit.com/r/smallbusiness/'], auto_scan: false })).body.data;
     expect(proj.subreddits.map((s: any) => s.subreddit)).toEqual(['automation', 'smallbusiness']);
     expect(proj.style).toMatch(/2 to 5 short sentences/);
+    expect(proj.auto_scan).toBe(false);
     planned();
 
-    // Nothing reads Reddit until a person starts the first scan.
+    // With automatic scans off, nothing reads Reddit until a person starts the first scan.
     await redditTick(env.ctx);
     expect((await env.api('GET', '/api/reddit/overview')).body.data.scan).toBeNull();
     // Only a light "which account is this browser logged in to" check runs, in each browser.
@@ -127,9 +128,13 @@ describe('Reddit section', () => {
     const before = (await env.api('GET', '/api/reddit/overview')).body.data;
     expect(before.accounts.map((x: any) => x.username)).toEqual(['kinetic_helper']);
     expect(before.devices.map((x: any) => [x.name, x.reddit_user, x.checked])).toEqual([['Chrome (u/kinetic_helper)', 'kinetic_helper', true], ['Chrome: other', null, true]]);
+    expect((await env.api('GET', `/api/reddit/projects/${proj.id}/activity`)).body.data.waiting)
+      .toContain('Not scanned yet. Click Scan now to start (automatic scans are off in Offer & style).');
     expect((await env.api('POST', `/api/reddit/projects/${proj.id}/scan`)).status).toBe(200);
     const scan = (await env.api('GET', '/api/reddit/overview')).body.data.scan;
     expect(scan).toMatchObject({ status: 'running', subreddits: ['automation', 'smallbusiness'] });
+    // Later scans run on the schedule once automatic scans are on.
+    expect((await env.api('PATCH', `/api/reddit/projects/${proj.id}`, { auto_scan: true })).body.data.auto_scan).toBe(true);
 
     const t1 = await runTask(a.ext, 'reddit.scan_subreddit', [
       post('p1', 'Looking for someone to automate our quoting with AI', 'pat', 5),
@@ -209,6 +214,51 @@ describe('Reddit section', () => {
     expect(Object.values(counts).reduce((n: number, v: any) => n + v, 0)).toBe(4);
   });
 
+  it('starts the first scan on its own once the project is planned and a browser is online', async () => {
+    const proj = (await env.api('POST', '/api/reddit/projects', { name: 'Auto', subreddits: ['automation'] })).body.data;
+    expect(proj.auto_scan).toBe(true);
+    const waiting = async () => (await env.api('GET', `/api/reddit/projects/${proj.id}/activity`)).body.data.waiting as string[];
+    env.ctx.db.run(`UPDATE reddit_projects SET active = 0`); // keep discovery out of this test
+    env.ctx.db.run(`UPDATE reddit_projects SET active = 1`);
+    expect(await waiting()).toContain('Planning searches and subreddits. The first scan starts on its own after that.');
+    planned();
+    expect(await waiting()).toContain('The first scan starts on its own when a browser with the Companion is online.');
+    const { scheduleScans } = await import('../src/reddit/scan.ts');
+    expect(scheduleScans(env.ctx, env.ctx.now())).toEqual([]); // no browser yet
+    const a = await pairExtension(env, 'Chrome');
+    await a.ext('POST', '/api/companion/heartbeat', {});
+    expect(await waiting()).toContain('The first scan starts on its own in a minute.');
+    expect(scheduleScans(env.ctx, env.ctx.now())).toHaveLength(1);
+    expect((await env.api('GET', '/api/reddit/overview')).body.data.scan).toMatchObject({ status: 'running', subreddits: ['automation'] });
+  });
+
+  it('finishes a scan whose last task the browser dropped, and closes scans stuck for hours', async () => {
+    const { recoverLeases } = await import('../src/companion/queue.ts');
+    const { closeStaleScans } = await import('../src/reddit/scan.ts');
+    const a = await pairExtension(env, 'Chrome');
+    const proj = (await env.api('POST', '/api/reddit/projects', { name: 'Drop', subreddits: ['automation'], auto_scan: false })).body.data;
+    planned();
+    expect((await env.api('POST', `/api/reddit/projects/${proj.id}/scan`)).status).toBe(200);
+    // The browser takes the task and goes silent, three times over.
+    for (let i = 0; i < 3; i++) {
+      const poll = await pollTask(a.ext);
+      expect(poll.task?.kind).toBe('reddit.scan_subreddit');
+      advance(env, 60 * 60_000);
+      recoverLeases(env.ctx, env.ctx.now());
+      await a.ext('POST', '/api/companion/heartbeat', {});
+    }
+    const scan = (await env.api('GET', '/api/reddit/overview')).body.data.scan;
+    expect(scan.status).toBe('failed');
+    // A new scan can start again.
+    expect((await env.api('POST', `/api/reddit/projects/${proj.id}/scan`)).status).toBe(200);
+
+    // A scan left "running" (e.g. by an older version) is closed after six hours.
+    advance(env, 7 * 3_600_000);
+    expect(closeStaleScans(env.ctx, env.ctx.now())).toBe(1);
+    expect(env.ctx.db.get(`SELECT COUNT(*) n FROM reddit_scans WHERE status = 'running'`).n).toBe(0);
+    expect(env.ctx.db.get(`SELECT COUNT(*) n FROM companion_tasks WHERE kind = 'reddit.scan_subreddit' AND status = 'pending'`).n).toBe(0);
+  });
+
   it('keeps our accounts out of threads they are already in, and never puts two projects in one thread', async () => {
     const a = await pairExtension(env);
     const one = (await env.api('POST', '/api/reddit/projects', { name: 'One', subreddits: ['automation'] })).body.data;
@@ -286,8 +336,8 @@ describe('Reddit section', () => {
     expect(proj.search_queries).toEqual(['automate invoices', 'looking for n8n developer']);
     expect(proj.subreddits.map((x: any) => [x.subreddit, x.source])).toEqual([['automation', 'suggested'], ['n8n', 'suggested'], ['smallbusiness', 'suggested']]);
     expect(aiBodies[0].messages[1].content).toContain('We build AI agents and n8n workflows');
-    expect((await env.api('GET', '/api/reddit/overview')).body.data.scan).toBeNull();
-    expect((await env.api('POST', `/api/reddit/projects/${p.id}/scan`)).status).toBe(200);
+    // Automatic scans are on by default: once planned, the first scan starts with a browser online.
+    expect((await env.api('GET', '/api/reddit/overview')).body.data.scan).toMatchObject({ status: 'running' });
 
     // The scan reads the subreddits and runs both searches across Reddit.
     const kinds: string[] = [];

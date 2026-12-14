@@ -145,8 +145,13 @@ export function recoverLeases(ctx: Ctx, now: Date): number {
   const iso = now.toISOString();
   const expired = ctx.db.all<{ id: number; attempts: number; run_id: number | null; device_id: number | null }>(`SELECT id, attempts, run_id, device_id FROM companion_tasks WHERE status = 'leased' AND lease_expires_at < ?`, [iso]);
   for (const t of expired) {
-    if (t.attempts >= MAX_ATTEMPTS) ctx.db.run(`UPDATE companion_tasks SET status = 'failed', error = 'The extension stopped responding (3 attempts)', updated_at = ? WHERE id = ?`, [iso, t.id]);
-    else ctx.db.run(`UPDATE companion_tasks SET status = 'pending', device_id = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`, [iso, t.id]);
+    if (t.attempts >= MAX_ATTEMPTS) {
+      const error = 'The extension stopped responding (3 attempts)';
+      ctx.db.run(`UPDATE companion_tasks SET status = 'failed', error = ?, updated_at = ? WHERE id = ?`, [error, iso, t.id]);
+      // Reddit tasks keep their scan and queue in step (a scan whose last task fails must finish).
+      const task = loadTask(ctx, t.id);
+      if (task && isRedditSectionTask(task) && t.device_id) onRedditTaskComplete(ctx, task, t.device_id, 'failed', null, error, now);
+    } else ctx.db.run(`UPDATE companion_tasks SET status = 'pending', device_id = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`, [iso, t.id]);
     if (t.device_id) ctx.db.run('UPDATE companion_devices SET current_task_id = NULL WHERE id = ? AND current_task_id = ?', [t.device_id, t.id]);
     if (t.run_id) refreshRun(ctx, t.run_id, now);
   }

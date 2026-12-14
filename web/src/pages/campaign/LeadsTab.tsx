@@ -28,6 +28,8 @@ interface CampaignLeadRow {
   opens: number;
   replies: number;
   next_scheduled_at: string | null;
+  last_send_error: string | null;
+  failed_tries: number;
   tags: { id: number; name: string }[];
 }
 
@@ -281,7 +283,14 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
                         )}
                       </div>
                     </Td>
-                    <Td><CampaignLeadStatus status={r.status} /></Td>
+                    <Td>
+                      <CampaignLeadStatus status={r.status} />
+                      {r.status === 'stopped' && r.failed_tries >= 3 && (
+                        <div className="mt-1 max-w-48 truncate text-xs text-red-600" title={r.last_send_error ?? undefined}>
+                          Not sent after {r.failed_tries} tries: {r.last_send_error}
+                        </div>
+                      )}
+                    </Td>
                     <Td>
                       <div className="flex flex-wrap gap-1">
                         {r.tags.length ? r.tags.map((t) => <Badge key={t.id}>{t.name}</Badge>) : <span className="text-slate-300">—</span>}

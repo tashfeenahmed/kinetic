@@ -124,35 +124,64 @@ describe('POST /api/replies/sync', () => {
 });
 
 describe('background sync of a Disconnected mailbox', () => {
-  it('retries a refused login every 30 minutes, not every tick', async () => {
+  it('rides out short "Login failed." blips, then retries a dead mailbox every 30 minutes', async () => {
     const s = await addSender('dead@north.test');
     await addSender('ok@north.test');
+    // imapflow sets authenticationFailed on every tagged NO to a login, Outlook's blips included.
+    const refused = () => Object.assign(new Error('Command failed'), { responseText: 'Login failed.', authenticationFailed: true });
     mail.withImap = (async (...args: any[]) => {
-      if (args[0].email === 'dead@north.test') { mail.sessions++; throw new Error('Login failed.'); }
+      if (args[0].email === 'dead@north.test') { mail.sessions++; throw refused(); }
       return ImapFakeMail.prototype.withImap.apply(mail, args as any);
     }) as any;
     const status = () => env.ctx.db.get('SELECT status FROM sender_emails WHERE id = ?', [s.id]).status;
+    const at = (min: number) => { env.clock.now = new Date(NOW.getTime() + min * 60_000); };
 
-    // A bare "Login failed." is ambiguous (Outlook says it to healthy mailboxes too): the first one only notes it.
+    // A bare "Login failed." is ambiguous (Outlook says it to healthy mailboxes too): it only starts a streak.
     await syncDue(env.ctx, 120_000);
     expect(status()).toBe('Connected');
     expect(env.ctx.db.get('SELECT last_error FROM sender_emails WHERE id = ?', [s.id]).last_error).toBe('Login failed.');
 
-    // Refused again within the grace window: now it is disconnected.
-    env.clock.now = new Date(NOW.getTime() + 3 * 60_000);
-    const before = mail.sessions;
+    // While refused, the mailbox is retried every 10 minutes, not every tick, and stays Connected.
+    at(3);
+    let before = mail.sessions;
+    await syncDue(env.ctx, 120_000);
+    expect(mail.sessions - before).toBe(1); // only the healthy one
+    expect(status()).toBe('Connected');
+    at(11);
+    before = mail.sessions;
+    await syncDue(env.ctx, 120_000);
+    expect(mail.sessions - before).toBe(2);
+    expect(status()).toBe('Connected');
+
+    // Still refused an hour after the first refusal: now it is disconnected.
+    at(61);
     await syncDue(env.ctx, 120_000);
     expect(status()).toBe('Disconnected');
-    const afterFirst = mail.sessions;
-    expect(afterFirst - before).toBe(2); // both mailboxes tried
 
-    env.clock.now = new Date(NOW.getTime() + 8 * 60_000);
+    const afterDisconnect = mail.sessions;
+    at(75);
     await syncDue(env.ctx, 120_000);
-    expect(mail.sessions - afterFirst).toBe(1); // only the healthy one
+    expect(mail.sessions - afterDisconnect).toBe(1); // only the healthy one
 
-    env.clock.now = new Date(NOW.getTime() + 34 * 60_000);
-    const beforeRetry = mail.sessions;
+    at(92);
+    before = mail.sessions;
     await syncDue(env.ctx, 120_000);
-    expect(mail.sessions - beforeRetry).toBe(2); // the dead one gets its slow retry
+    expect(mail.sessions - before).toBe(2); // the dead one gets its slow retry
+  });
+
+  it('clears the streak after one good sync', async () => {
+    const s = await addSender('blip@north.test');
+    let refuse = true;
+    mail.withImap = (async (...args: any[]) => {
+      if (refuse) throw Object.assign(new Error('Command failed'), { responseText: 'Login failed.', authenticationFailed: true });
+      return ImapFakeMail.prototype.withImap.apply(mail, args as any);
+    }) as any;
+    const row = () => env.ctx.db.get('SELECT status, auth_failed_at FROM sender_emails WHERE id = ?', [s.id]);
+    await syncDue(env.ctx, 120_000);
+    expect(row().auth_failed_at).toBeTruthy();
+    refuse = false;
+    env.clock.now = new Date(NOW.getTime() + 11 * 60_000);
+    await syncDue(env.ctx, 120_000);
+    expect(row()).toEqual({ status: 'Connected', auth_failed_at: null });
   });
 });

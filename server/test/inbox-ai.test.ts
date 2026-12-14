@@ -148,6 +148,29 @@ describe('AI reply sorting', () => {
     expect(list.body.data[0]).toMatchObject({ label: 'meeting_request', ai_summary: 'Wants a call next week and pricing.' });
   });
 
+  it('labels mail that is not a campaign reply as Other, without the AI and without touching leads', async () => {
+    const { sender, leadIds } = await setup();
+    env.ctx.db.run('UPDATE workspaces SET sync_all_emails = 1, ai_reply_sorting = 1, ai_auto_unsubscribe = 1');
+    const inbound = async (id: string, from: string, subject: string, body: string) => {
+      const raw = Object.entries({ 'Message-ID': `<${id}>`, From: from, To: sender.email, Subject: subject, Date: 'Mon, 12 Oct 2026 20:10:00 +0000' })
+        .map(([k, v]) => `${k}: ${v}`).join('\r\n') + `\r\n\r\n${body}`;
+      await processInbound(env.ctx, sender, await parseInbound(raw), { client: null, folder: 'INBOX', kind: 'inbox', uid: ++uid });
+      return env.ctx.db.get('SELECT * FROM replies WHERE message_id = ?', [id]);
+    };
+    const job = await inbound('job1@x.test', 'Sam <sam@jobs.test>', 'Application: AI engineer', 'Hi, I would love to work with you. Please remove me from nothing, can we have a call?');
+    expect(job).toMatchObject({ label: 'unrelated', category: 'other', label_source: 'rules', interested: 0, ai_status: null });
+    // A known lead writing fresh (not in a thread) is still sorted as a reply.
+    const lead = await inbound('lead1@x.test', 'Lead 1 <lead1@client1.test>', 'Question', 'Can we talk next week about pricing?');
+    expect(lead.label).not.toBe('unrelated');
+    expect(lead.ai_status).toBe('pending');
+    await classifyPending(env.ctx); // only the lead's mail goes to the AI
+    expect(aiCalls).toHaveLength(1);
+    expect(clOf(leadIds[0]!).status).toBe('in_sequence');
+    // It shows as "Other" in the inbox filter.
+    const list = await env.api('GET', '/api/replies?folder=inbox&label=unrelated');
+    expect(list.body.data.map((r: any) => r.subject)).toEqual(['Application: AI engineer']);
+  });
+
   it('retries an answer cut off at the token cap with more room', async () => {
     const { sender } = await setup(1);
     const a = await receive(sender, 0, 'Who is this?');

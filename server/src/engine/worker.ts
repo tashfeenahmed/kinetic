@@ -32,17 +32,22 @@ const SYNC_CONCURRENCY = 4;
  * login counts against the account at the provider (Microsoft locks accounts that keep failing).
  */
 const DISCONNECTED_RETRY_MS = 30 * 60_000;
+/** A Connected mailbox whose last logins were refused (auth_failed_at set) is retried every 10 minutes. */
+const REFUSED_RETRY_MS = 10 * 60_000;
 const disconnectedTries = new WeakMap<Ctx, Map<number, number>>();
 
 /** Syncs mailboxes that have not been synced for `staleMs`, a few at a time. */
-export async function syncDue(ctx: Ctx, staleMs: number, disconnectedRetryMs = DISCONNECTED_RETRY_MS) {
+export async function syncDue(ctx: Ctx, staleMs: number, disconnectedRetryMs = DISCONNECTED_RETRY_MS, refusedRetryMs = REFUSED_RETRY_MS) {
   const nowMs = ctx.now().getTime();
   const cutoff = new Date(nowMs - staleMs).toISOString();
   let tries = disconnectedTries.get(ctx);
   if (!tries) disconnectedTries.set(ctx, (tries = new Map()));
   const due = ctx.db.all(
     `SELECT * FROM sender_emails WHERE status != 'Paused' AND (last_synced_at IS NULL OR last_synced_at < ?) ORDER BY last_synced_at LIMIT 20`,
-    [cutoff]).filter((s) => s.status !== 'Disconnected' || nowMs - (tries.get(s.id) ?? -Infinity) >= disconnectedRetryMs);
+    [cutoff]).filter((s) => {
+      const wait = s.status === 'Disconnected' ? disconnectedRetryMs : s.auth_failed_at ? refusedRetryMs : 0;
+      return nowMs - (tries.get(s.id) ?? -Infinity) >= wait;
+    });
   for (const s of due) tries.set(s.id, nowMs);
   for (let i = 0; i < due.length; i += SYNC_CONCURRENCY) {
     await Promise.all(due.slice(i, i + SYNC_CONCURRENCY).map((s) => syncSender(ctx, s)));
@@ -54,7 +59,7 @@ export function jobs(ctx: Ctx): Job[] {
   return [
     { name: 'plan', everyMs: 60_000 * k, run: plan },
     { name: 'dispatch', everyMs: 10_000 * k, run: (c) => dispatch(c) },
-    { name: 'sync', everyMs: 30_000 * k, run: (c) => syncDue(c, 120_000 * k, DISCONNECTED_RETRY_MS * k) },
+    { name: 'sync', everyMs: 30_000 * k, run: (c) => syncDue(c, 120_000 * k, DISCONNECTED_RETRY_MS * k, REFUSED_RETRY_MS * k) },
     { name: 'warmup-plan', everyMs: 5 * 60_000 * k, run: planWarmup },
     { name: 'warmup-send', everyMs: 20_000 * k, run: (c) => dispatchWarmup(c) },
     { name: 'webhooks', everyMs: 15_000 * k, run: (c) => deliverWebhooks(c) },
