@@ -1,7 +1,8 @@
+import { returnLabel, safeReturnTo } from '../lib/returnTo.ts';
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AtSign, ChevronDown, ChevronRight, Globe, MoreHorizontal, Plus, Search, Upload } from 'lucide-react';
+import { ArrowLeft, AtSign, ChevronDown, ChevronRight, Globe, MoreHorizontal, Plus, Search, Upload } from 'lucide-react';
 import { api, errorMessage } from '../lib/api.ts';
 import { fmtNumber } from '../lib/format.ts';
 import { Page, PageHeader } from '../components/Layout.tsx';
@@ -34,6 +35,7 @@ function writePref(key: string, v: boolean) {
 /** Mailboxes first, grouped under their sending domain; domains are set up (Cloudflare DNS) from here too. */
 export function SenderEmailsPage() {
   const [params, setParams] = useSearchParams();
+  const backTo = safeReturnTo(params.get('returnTo'));
   const qc = useQueryClient();
   const { toast, confirm } = useUi();
   const { actions, modals } = useSenderActions();
@@ -51,14 +53,26 @@ export function SenderEmailsPage() {
   const [openDomain, setOpenDomain] = useState<string | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
 
+  const bustRelatedCaches = () => {
+    void qc.invalidateQueries({ queryKey: ['senders'] });
+    void qc.invalidateQueries({ queryKey: ['sender-emails'] });
+    void qc.invalidateQueries({ queryKey: ['warmup'] });
+    void qc.invalidateQueries({ queryKey: ['dash-warmup'] });
+    void qc.invalidateQueries({ queryKey: ['domains'] });
+    void qc.invalidateQueries({ queryKey: ['domains-count'] });
+    void qc.invalidateQueries({ queryKey: ['ws-stats'] });
+  };
+
   // Returning from the OAuth provider.
   useEffect(() => {
     const oauth = params.get('oauth');
     if (!oauth) return;
     toast(params.get('message') ?? (oauth === 'connected' ? 'Mailbox connected' : 'Connection failed'), oauth === 'connected' ? 'success' : 'error');
-    qc.invalidateQueries({ queryKey: ['senders'] });
-    qc.invalidateQueries({ queryKey: ['domains'] });
-    setParams({}, { replace: true });
+    bustRelatedCaches();
+    const next = new URLSearchParams(params);
+    next.delete('oauth');
+    next.delete('message');
+    setParams(next, { replace: true });
   }, [params]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const senders = useQuery({
@@ -117,7 +131,7 @@ export function SenderEmailsPage() {
   const toggle = (id: number, v: boolean) => setSelected((s) => { const n = new Set(s); v ? n.add(id) : n.delete(id); return n; });
   const toggleMany = (list: number[], v: boolean) => setSelected((s) => { const n = new Set(s); for (const id of list) v ? n.add(id) : n.delete(id); return n; });
 
-  const refresh = () => { qc.invalidateQueries({ queryKey: ['senders'] }); qc.invalidateQueries({ queryKey: ['warmup'] }); qc.invalidateQueries({ queryKey: ['domains'] }); };
+  const refresh = bustRelatedCaches;
   const warmup = async (enable: boolean) => {
     try {
       await api.patch(`/api/warmup/sender-emails/${enable ? 'enable' : 'disable'}`, { sender_email_ids: ids });
@@ -250,6 +264,18 @@ export function SenderEmailsPage() {
   return (
     <Page wide>
       {modals}
+      {backTo && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+          <Link
+            to={backTo}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[13px] font-medium text-slate-800 shadow-sm transition-colors hover:border-slate-300 hover:bg-slate-50"
+          >
+            <ArrowLeft className="size-4" />
+            {returnLabel(backTo)}
+          </Link>
+          <span className="text-xs text-slate-500">Return when you’re done setting up domains or mailboxes.</span>
+        </div>
+      )}
       <PageHeader
         title="Sender Emails"
         subtitle={`${fmtNumber(totals.connected)} connected · ${fmtNumber(totals.capacity)} emails a day · ${fmtNumber(totals.warmup)} warming up`}
@@ -343,11 +369,11 @@ export function SenderEmailsPage() {
         )}
       </div>
 
-      <AddSenderModal open={adding} onClose={() => setAdding(false)} />
-      <BulkImportModal open={importing} onClose={() => setImporting(false)} />
+      <AddSenderModal open={adding} onClose={() => { setAdding(false); bustRelatedCaches(); }} />
+      <BulkImportModal open={importing} onClose={() => { setImporting(false); bustRelatedCaches(); }} />
       <SenderDrawer senderId={openId} onClose={() => setOpenId(null)} />
       <BulkModal kind={bulk} ids={ids} tags={tags.data ?? []} onClose={() => setBulk(null)} onDone={() => { setBulk(null); refresh(); qc.invalidateQueries({ queryKey: ['tags'] }); }} />
-      {setup && <DomainSetupModal initial={setup.initial} review={setup.review} trackingTarget={domains.data?.meta.tracking_target ?? null} onClose={() => setSetup(null)} />}
+      {setup && <DomainSetupModal initial={setup.initial} review={setup.review} trackingTarget={domains.data?.meta.tracking_target ?? null} onClose={() => { setSetup(null); bustRelatedCaches(); }} />}
       <DomainDrawer domain={drawerRow} report={drawerRow ? reportOf(drawerRow) : null}
         checking={!!drawerRow && (checking === drawerRow.domain || !!liveBy.get(drawerRow.domain)?.isFetching)}
         onClose={() => setOpenDomain(null)}

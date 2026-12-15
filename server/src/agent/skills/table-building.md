@@ -49,7 +49,7 @@ Body `{ "name", "type", "config", "auto_run"?, "run_if"? }` → `{ id }`. Update
   - yc_companies: `query`, `batch` ("W24"), `region`, `hiring` ("yes"/"no"), `status`
   - github_people: `org` or `domain`. jobs: `domains` (comma list), `keywords`. hacker_news: `mode` (launches|hiring|intent), `keywords`, `days`/`months`
   - apollo_people: `titles`, `domains`, `locations`, `seniorities` (comma lists; APOLLO_API_KEY)
-- Leads → table: `POST /api/gtm/tables/from-leads` `{ "list_id"?: n, "campaign_id"?: n, "lead_ids"?: [..], "all"?: true }`
+- Create a table with `POST /api/gtm/tables/from-leads`. Use `lead_ids` for selected leads, `list_id` for a list, `campaign_id` for a campaign or `{"all":true}` for the workspace. To copy all matches across pages, pass the active lead filters under `filters` alone, e.g. `{"filters":{"search":"Studio"}}`. Empty or unmatched filters return an error. Never fall back to all leads when a filter fails.
 - Inbound webhook: the table's `webhookUrl` (from GET table) accepts POSTed JSON rows.
 
 Pitfalls: names are unique per table and case-sensitive in `{{…}}`; formulas see headline values (`row.X`), use `raw` for full payloads.

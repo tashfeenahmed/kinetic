@@ -7,7 +7,7 @@ import { auth, bool, canWrite, defineRoutes, HttpError, idParam, notFound, pageQ
 import { aiReady } from '../agent/llm.ts';
 import { cancelScan, checkAccounts, onlineDevices, queueFill, queueThreadRead, startScan, stopProject } from './scan.ts';
 import { discover, draftOne, maybeMute, pickAccount } from './pipeline.ts';
-import { cleanSubreddit, DEFAULT_KEYWORDS, DEFAULT_OFFERS, DEFAULT_STYLE, loadProject, logEvent, projectJson, redditSettings, REJECT_REASONS, threadOf } from './store.ts';
+import { cleanSubreddit, DEFAULT_KEYWORDS, DEFAULT_OFFERS, DEFAULT_STYLE, EXAMPLE_KEYWORDS, EXAMPLE_OFFERS, loadProject, logEvent, projectJson, redditSettings, REJECT_REASONS, threadOf, type ProjectReadinessContext } from './store.ts';
 import { agentModel } from '../agent/llm.ts';
 import { currentDoing } from './live.ts';
 import { listModels } from '../gtm/engine/agent.ts';
@@ -62,10 +62,23 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     };
   };
 
+  const wsReadiness = (ws: number) => {
+    const ai = !!ctx.gtm && aiReady(ctx.gtm.settings);
+    const pairedBrowsers = db.get<{ n: number }>('SELECT COUNT(*) n FROM companion_devices WHERE workspace_id = ?', [ws])!.n;
+    const onlineBrowsers = onlineDevices(ctx, ws, now()).length;
+    const runningScan = db.get<{ id: number }>(`SELECT id FROM reddit_scans WHERE workspace_id = ? AND status = 'running' ORDER BY id DESC LIMIT 1`, [ws]);
+    return { aiReady: ai, pairedBrowsers, onlineBrowsers, workspaceRunningScanId: runningScan?.id ?? null };
+  };
+  const projectWithReadiness = (ws: number, p: Row, base?: Omit<ProjectReadinessContext, 'doing'>) => {
+    const rc = base ?? wsReadiness(ws);
+    return projectJson(ctx, p, { ...rc, doing: currentDoing(p.id as number) });
+  };
+
   // ---- overview ----
   r.get('/api/reddit/overview', 'Reddit section: projects, accounts, browsers that can read Reddit, the running scan and whether AI is set up', (req) => {
     const a = auth(req);
-    const projects = db.all('SELECT * FROM reddit_projects WHERE workspace_id = ? ORDER BY id', [a.workspaceId]).map((p) => projectJson(ctx, p));
+    const base = wsReadiness(a.workspaceId);
+    const projects = db.all('SELECT * FROM reddit_projects WHERE workspace_id = ? ORDER BY id', [a.workspaceId]).map((p) => projectWithReadiness(a.workspaceId, p, base));
     const accounts = db.all('SELECT * FROM reddit_accounts WHERE workspace_id = ? ORDER BY username', [a.workspaceId]).map(accountJson);
     const online = onlineDevices(ctx, a.workspaceId, now()).map((d) => ({ id: d.id, name: d.name, reddit_user: (() => { try { return JSON.parse(d.identities || '{}').reddit ?? null; } catch { return null; } })() }));
     const J = (v: unknown, dflt: any) => { try { return v ? JSON.parse(String(v)) : dflt; } catch { return dflt; } };
@@ -83,12 +96,14 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
       };
     });
     const scan = db.get(`SELECT * FROM reddit_scans WHERE workspace_id = ? ORDER BY id DESC LIMIT 1`, [a.workspaceId]);
-    const paired = db.get<{ n: number }>('SELECT COUNT(*) n FROM companion_devices WHERE workspace_id = ?', [a.workspaceId])!.n;
+    const paired = base.pairedBrowsers;
     return {
       data: {
         projects, accounts, browsers: { paired, online }, devices,
         scan: scan ? { id: scan.id, status: scan.status, subreddits: JSON.parse(scan.subreddits || '[]'), posts_seen: scan.posts_seen, posts_new: scan.posts_new, error: scan.error, started_at: scan.started_at, finished_at: scan.finished_at } : null,
-        ai_ready: !!ctx.gtm && aiReady(ctx.gtm.settings), reject_reasons: REJECT_REASONS, defaults: { offers: DEFAULT_OFFERS, style: DEFAULT_STYLE, keywords: DEFAULT_KEYWORDS },
+        ai_ready: base.aiReady, reject_reasons: REJECT_REASONS,
+        defaults: { offers: DEFAULT_OFFERS, style: DEFAULT_STYLE, keywords: DEFAULT_KEYWORDS },
+        examples: { offers: EXAMPLE_OFFERS, keywords: EXAMPLE_KEYWORDS },
       },
     };
   });
@@ -126,7 +141,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
       for (const s of new Set((b.subreddits ?? []).map(cleanSubreddit).filter(Boolean))) db.run(`INSERT OR IGNORE INTO reddit_project_subreddits (project_id, subreddit, source, added_at) VALUES (?, ?, 'you', ?)`, [pid, s, now().toISOString()]);
       return pid;
     });
-    return { data: projectJson(ctx, getProject(a.workspaceId, id)) };
+    return { data: projectWithReadiness(a.workspaceId, getProject(a.workspaceId, id)) };
   }, { body: createBody });
 
   const patchBody = z.object(projectFields).partial();
@@ -139,7 +154,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     if (b.active !== undefined) data.active = b.active ? 1 : 0;
     if (b.auto_scan !== undefined) data.auto_scan = b.auto_scan ? 1 : 0;
     db.update('reddit_projects', p.id, data);
-    return { data: projectJson(ctx, getProject(a.workspaceId, p.id)) };
+    return { data: projectWithReadiness(a.workspaceId, getProject(a.workspaceId, p.id)) };
   }, { body: patchBody });
 
   r.delete('/api/reddit/projects/:id', 'Delete a Reddit project and its queue', (req) => {
@@ -171,15 +186,16 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
         if (!keep.has(String(row.subreddit).toLowerCase())) db.run('UPDATE reddit_project_subreddits SET removed = 1, enabled = 0 WHERE project_id = ? AND subreddit = ?', [p.id, row.subreddit]);
       }
     });
-    return { data: projectJson(ctx, getProject(a.workspaceId, p.id)) };
+    return { data: projectWithReadiness(a.workspaceId, getProject(a.workspaceId, p.id)) };
   }, { body: subsBody });
 
   r.post('/api/reddit/projects/:id/discover', 'Re-plan where to look now: new searches across Reddit and more subreddits, learning from what was accepted', async (req) => {
     const a = canWrite(req);
     const p = getProject(a.workspaceId, idParam(req));
+    if (!String(p.offers ?? '').trim()) throw new HttpError(422, { error: 'validation_error', message: 'Describe what you offer in Offer & style before planning searches and subreddits.' });
     if (!ctx.gtm || !aiReady(ctx.gtm.settings)) throw new HttpError(422, { error: 'validation_error', message: 'Set OPENROUTER_API_KEY on the Integrations page so Kinetic can plan where to look.' });
     try { await discover(ctx, p, now(), true); } catch (e: any) { throw new HttpError(422, { error: 'discovery_failed', message: e.message }); }
-    return { data: projectJson(ctx, getProject(a.workspaceId, p.id)) };
+    return { data: projectWithReadiness(a.workspaceId, getProject(a.workspaceId, p.id)) };
   });
 
   const accountsBody = z.object({ account_ids: z.array(z.coerce.number().int().positive()).max(50) });
@@ -193,19 +209,29 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
         if (db.get('SELECT id FROM reddit_accounts WHERE id = ? AND workspace_id = ?', [id, a.workspaceId])) db.run('INSERT OR IGNORE INTO reddit_project_accounts (project_id, account_id) VALUES (?, ?)', [p.id, id]);
       }
     });
-    return { data: projectJson(ctx, getProject(a.workspaceId, p.id)) };
+    return { data: projectWithReadiness(a.workspaceId, getProject(a.workspaceId, p.id)) };
   }, { body: accountsBody });
 
   // ---- scans ----
   r.post('/api/reddit/projects/:id/scan', 'Scan a project now: its subreddits and its searches across Reddit (runs in a browser with the Companion extension)', async (req) => {
     const a = canWrite(req);
     const p = getProject(a.workspaceId, idParam(req));
+    if (!p.active) throw new HttpError(422, { error: 'validation_error', message: 'This project is paused. Resume it before scanning.' });
     if (db.get(`SELECT id FROM reddit_scans WHERE workspace_id = ? AND status = 'running'`, [a.workspaceId])) throw conflict('A scan is already running.');
     db.update('reddit_projects', p.id, { empty_attempts: 0 });
-    // A brand-new project plans where to look first.
-    if (!p.discovered_at && ctx.gtm && aiReady(ctx.gtm.settings)) await discover(ctx, p, now()).catch(() => {});
+    const hasOffer = String(p.offers ?? '').trim().length > 0;
+    const ai = !!ctx.gtm && aiReady(ctx.gtm.settings);
+    // A brand-new project with an explicit offer plans where to look first when AI is configured.
+    if (!p.discovered_at && hasOffer && ai) await discover(ctx, p, now()).catch(() => {});
     const id = startScan(ctx, a.workspaceId, now(), [p.id]);
-    if (!id) throw new HttpError(422, { error: 'validation_error', message: 'Kinetic is still planning where to look for this project. Try again in a minute.' });
+    if (!id) {
+      const msg = !hasOffer
+        ? 'Add what you offer in Offer & style (or add subreddits) before scanning.'
+        : !ai
+          ? 'Set up AI on the Integrations page to plan searches automatically, or add subreddits manually in the Subreddits tab.'
+          : 'No enabled subreddits or search terms to scan yet. Add subreddits or run discovery first.';
+      throw new HttpError(422, { error: 'validation_error', message: msg });
+    }
     return { data: { scan_id: id, browsers_online: onlineDevices(ctx, a.workspaceId, now()).length } };
   });
 
@@ -213,7 +239,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     const a = canWrite(req);
     const p = getProject(a.workspaceId, idParam(req));
     const r2 = stopProject(ctx, p.id, now());
-    return { data: { ...projectJson(ctx, getProject(a.workspaceId, p.id)), ...r2 } };
+    return { data: { ...projectWithReadiness(a.workspaceId, getProject(a.workspaceId, p.id)), ...r2 } };
   });
 
   r.post('/api/reddit/projects/:id/resume', 'Resume a stopped project: judging, reading and drafting carry on, and scheduled scans start again', (req) => {
@@ -221,7 +247,7 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     const p = getProject(a.workspaceId, idParam(req));
     db.update('reddit_projects', p.id, { active: 1, updated_at: now().toISOString() });
     logEvent(ctx, a.workspaceId, p.id, 'scan', 'Resumed. Carrying on where it left off.');
-    return { data: projectJson(ctx, getProject(a.workspaceId, p.id)) };
+    return { data: projectWithReadiness(a.workspaceId, getProject(a.workspaceId, p.id)) };
   });
 
   r.post('/api/reddit/scans/:id/stop', 'Stop a running Reddit scan', (req) => {
@@ -408,8 +434,13 @@ export function redditRoutes(app: FastifyInstance, ctx: Ctx) {
     const ai = !!ctx.gtm && aiReady(ctx.gtm.settings);
     const online = onlineDevices(ctx, a_ws(p), now()).length;
     if (!p.last_scan_at && !db.get(`SELECT id FROM reddit_scans WHERE workspace_id = ? AND status = 'running'`, [p.workspace_id])) {
-      if (!p.auto_scan) out.push('Not scanned yet. Click Scan now to start (automatic scans are off in Offer & style).');
-      else if (!p.discovered_at) out.push(ai ? 'Planning searches and subreddits. The first scan starts on its own after that.' : 'The first scan waits because AI is not set up (Integrations page). Or click Scan now.');
+      const hasOffer = String(p.offers ?? '').trim().length > 0;
+      const hasSubs = !!db.get('SELECT 1 FROM reddit_project_subreddits WHERE project_id = ? AND enabled = 1 AND removed = 0 AND muted_reason IS NULL LIMIT 1', [p.id]);
+      if (!ai && !online) out.push('Waiting for AI (Integrations) and a paired browser with the Companion before the first scan can run.');
+      else if (!ai) out.push('Waiting for AI to be set up on the Integrations page before planning searches and judging posts.');
+      else if (!hasOffer && !hasSubs) out.push('Add what you offer in Offer & style (or add subreddits) before starting the first scan.');
+      else if (!p.auto_scan) out.push('Not scanned yet. Click Scan now to start (automatic scans are off in Offer & style).');
+      else if (!p.discovered_at) out.push('Planning searches and subreddits. The first scan starts on its own after that.');
       else out.push(online ? 'The first scan starts on its own in a minute.' : 'The first scan starts on its own when a browser with the Companion is online.');
     }
     const triage = count(`o.status = 'triage'`);

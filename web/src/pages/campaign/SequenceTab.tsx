@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Braces, ChevronDown, Clock, CornerDownRight, Eye, Loader2, Paperclip, Plus, Save, Send, Trash2, Trophy, X } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
@@ -8,6 +9,12 @@ import { AB_DEFAULTS, type Action, type AssetRef, type Campaign, type Step, type
 import { RuleSummary, StepRulesEditor } from './StepRules.tsx';
 import { AbTestPanel } from './AbTestPanel.tsx';
 import { EmailHtml, fmtSize, ImageButton, uploadAsset, useImageInsert } from '../inbox/shared.tsx';
+import { ReadOnlyNotice, useCampaignPermissions } from './permissions.tsx';
+import { buildReturnToUrl } from './launchChecks.ts';
+import {
+  clearSequenceDraft, getSequenceDraft,
+  sequenceDraftKey, setSequenceDraft, updateSequenceDraft, useSequenceDraft, useSaveSequenceDraft,
+} from './sequenceDraft.ts';
 
 const BUILTINS = [
   ['FIRST_NAME', 'First name'], ['LAST_NAME', 'Last name'], ['EMAIL', 'Email'], ['COMPANY', 'Company'], ['TITLE', 'Title'],
@@ -17,6 +24,7 @@ const BUILTINS = [
 const varKey = (name: string) => name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
 
 const emptyStep = (order: number): Step => ({ email_subject: '', email_body: '', wait_in_days: order === 1 ? 0 : 2, thread_reply: order > 1, active: true, variants: [] });
+const EMPTY_STEPS: Step[] = [emptyStep(1)];
 
 function getVariant(step: Step, vi: number): Variant {
   return vi === 0 ? step : step.variants[vi - 1]!;
@@ -51,14 +59,14 @@ function VariablePicker({ onPick }: { onPick: (key: string) => void }) {
 }
 
 /** Files attached to the variant: uploaded right away, saved with the sequence. */
-function StepAttachments({ files, onChange }: { files: AssetRef[]; onChange: (f: AssetRef[]) => void }) {
+function StepAttachments({ files, onChange, readOnly }: { files: AssetRef[]; onChange: (f: AssetRef[]) => void; readOnly?: boolean }) {
   const { toast } = useUi();
   const ref = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const latest = useRef(files);
   latest.current = files;
   const add = async (list: FileList | null) => {
-    if (!list?.length) return;
+    if (readOnly || !list?.length) return;
     setBusy(true);
     try {
       for (const f of Array.from(list)) {
@@ -73,16 +81,25 @@ function StepAttachments({ files, onChange }: { files: AssetRef[]; onChange: (f:
     } finally { setBusy(false); }
   };
   const total = files.reduce((n, f) => n + f.size, 0);
+  if (readOnly && files.length === 0) {
+    return <span className="text-xs text-slate-400">No attachments</span>;
+  }
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button size="sm" icon={busy ? <Loader2 className="size-3.5 animate-spin" /> : <Paperclip className="size-3.5" />} disabled={busy} onClick={() => ref.current?.click()}>
-        {busy ? 'Uploading' : 'Attach files'}
-      </Button>
-      <input ref={ref} type="file" multiple className="hidden" onChange={(e) => { void add(e.target.files); e.target.value = ''; }} />
+      {!readOnly && (
+        <>
+          <Button size="sm" icon={busy ? <Loader2 className="size-3.5 animate-spin" /> : <Paperclip className="size-3.5" />} disabled={busy} onClick={() => ref.current?.click()}>
+            {busy ? 'Uploading' : 'Attach files'}
+          </Button>
+          <input ref={ref} type="file" multiple className="hidden" onChange={(e) => { void add(e.target.files); e.target.value = ''; }} />
+        </>
+      )}
       {files.map((f, i) => (
         <span key={f.id} className="inline-flex items-center gap-1 rounded-md bg-slate-100 py-0.5 pl-2 pr-1 text-xs text-slate-700">
           <a href={`/api/email-assets/${f.id}/download`} className="hover:underline">{f.filename}</a> <span className="text-slate-400">{fmtSize(f.size)}</span>
-          <button onClick={() => onChange(files.filter((_, j) => j !== i))} className="rounded p-0.5 hover:bg-slate-200" aria-label={`Remove ${f.filename}`}><X className="size-3" /></button>
+          {!readOnly && (
+            <button onClick={() => onChange(files.filter((_, j) => j !== i))} className="rounded p-0.5 hover:bg-slate-200" aria-label={`Remove ${f.filename}`}><X className="size-3" /></button>
+          )}
         </span>
       ))}
       {total > 10 * 1024 * 1024 && <span className="text-xs text-red-600">Attachments are limited to 10 MB in total.</span>}
@@ -168,11 +185,17 @@ function TestEmailModal({ campaign, stepId, onClose }: { campaign: Campaign; ste
     onSuccess: () => { toast(`Test email sent to ${to}`); onClose(); },
     onError: (e) => toast(errorMessage(e), 'error'),
   });
+  const connectMailboxHref = buildReturnToUrl('/sender-emails', `/campaigns/${campaign.id}/sender-emails`);
   return (
     <Modal open onClose={onClose} title="Send a test email" description="Uses sample lead data. The subject is prefixed with [Test]." size="sm"
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" icon={<Send className="size-4" />} disabled={!sender || !to} loading={send.isPending} onClick={() => send.mutate()}>Send test</Button></>}>
       <div className="space-y-4">
-        {senders.data && senders.data.length === 0 && <Alert tone="yellow">Connect a sender email first.</Alert>}
+        {senders.data && senders.data.length === 0 && (
+          <Alert tone="yellow">
+            Connect a sender email first.{' '}
+            <Link to={connectMailboxHref} className="font-medium underline">Connect a mailbox</Link>
+          </Alert>
+        )}
         <Field label="Send from">
           <Select value={sender} onChange={(e) => setSender(e.target.value)}>
             {senders.data?.map((s) => <option key={s.id} value={s.id}>{s.email}{s.status !== 'Connected' ? ` (${s.status})` : ''}</option>)}
@@ -185,13 +208,26 @@ function TestEmailModal({ campaign, stepId, onClose }: { campaign: Campaign; ste
 }
 
 export function SequenceTab({ campaign }: { campaign: Campaign }) {
+  const { me } = useAuth();
+  const { isViewer } = useCampaignPermissions();
   const qc = useQueryClient();
   const { toast, confirm } = useUi();
+  const draftKey = sequenceDraftKey(me?.id, me?.current_workspace_id ?? campaign.workspace_id, campaign.id);
+  const storedDraft = useSequenceDraft(draftKey);
+  const { isSaving, save } = useSaveSequenceDraft(draftKey, campaign.id);
+
   const seq = useQuery({ queryKey: ['campaign', campaign.id, 'sequence'], queryFn: () => api.get(`/api/campaigns/${campaign.id}/sequence`).then((r) => r.data as { title: string; steps: Step[] }) });
-  const [steps, setSteps] = useState<Step[] | null>(null);
-  const [si, setSi] = useState(0);
-  const [vi, setVi] = useState(0);
-  const [dirty, setDirty] = useState(false);
+  const activeDraft = !isViewer && storedDraft?.dirty ? storedDraft : undefined;
+  const dirty = !!activeDraft;
+  const savedSteps = seq.data ? (seq.data.steps.length ? seq.data.steps : EMPTY_STEPS) : null;
+  const steps = activeDraft ? activeDraft.steps : savedSteps;
+
+  const [selection, setSelection] = useState<{ key: string; si: number; vi: number }>(() => ({
+    key: draftKey,
+    si: activeDraft?.si ?? 0,
+    vi: activeDraft?.vi ?? 0,
+  }));
+  const lastSelectionRef = useRef(selection);
   const [testStep, setTestStep] = useState<number | null>(null);
   const subjectRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
@@ -200,59 +236,75 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
   const bodyValue = useRef('');
   const img = useImageInsert(bodyRef, () => bodyValue.current, (v) => bodySetter.current(v));
 
-  useEffect(() => {
-    if (seq.data && !steps) setSteps(seq.data.steps.length ? seq.data.steps : [emptyStep(1)]);
-  }, [seq.data, steps]);
+  if (!steps) return <Loading />;
 
-  useEffect(() => {
-    if (!dirty) return;
-    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); };
-    window.addEventListener('beforeunload', h);
-    return () => window.removeEventListener('beforeunload', h);
-  }, [dirty]);
-
-  const save = useMutation({
-    mutationFn: (payload: Step[]) => api.put(`/api/campaigns/${campaign.id}/sequence`, { steps: payload }),
-    onSuccess: (r) => {
-      setSteps(r.data.steps);
-      setDirty(false);
-      qc.setQueryData(['campaign', campaign.id, 'sequence'], r.data);
-      qc.invalidateQueries({ queryKey: ['campaign', campaign.id] });
-      toast('Sequence saved');
-    },
-    onError: (e) => toast(errorMessage(e), 'error'),
-  });
-
-  if (seq.isLoading || !steps) return <Loading />;
-
-  const step = steps[si] ?? steps[0]!;
-  const vIndex = Math.min(vi, step.variants.length);
+  const rawSi = activeDraft
+    ? activeDraft.si
+    : selection.key === draftKey
+      ? selection.si
+      : lastSelectionRef.current.key === draftKey
+        ? lastSelectionRef.current.si
+        : 0;
+  const rawVi = activeDraft
+    ? activeDraft.vi
+    : selection.key === draftKey
+      ? selection.vi
+      : lastSelectionRef.current.key === draftKey
+        ? lastSelectionRef.current.vi
+        : 0;
+  const safeSi = Math.min(Math.max(0, rawSi), Math.max(0, steps.length - 1));
+  const step = steps[safeSi] ?? steps[0]!;
+  const vIndex = Math.min(Math.max(0, rawVi), step.variants.length);
+  lastSelectionRef.current = { key: draftKey, si: safeSi, vi: vIndex };
   const variant = getVariant(step, vIndex);
-  const threaded = si > 0 && step.thread_reply;
+  const threaded = safeSi > 0 && step.thread_reply;
   const previousSubject = (() => {
-    for (let i = si - 1; i >= 0; i--) if (!(i > 0 && steps[i]!.thread_reply)) return steps[i]!.email_subject;
+    for (let i = safeSi - 1; i >= 0; i--) if (!(i > 0 && steps[i]!.thread_reply)) return steps[i]!.email_subject;
     return '';
   })();
   const allInactive = [step, ...step.variants].every((v) => !v.active);
 
-  const update = (fn: (draft: Step[]) => void) => {
-    setSteps((prev) => {
-      const draft: Step[] = structuredClone(prev!);
-      fn(draft);
-      return draft;
-    });
-    setDirty(true);
+  const selectStep = (nextSi: number, nextVi = 0) => {
+    setSelection({ key: draftKey, si: nextSi, vi: nextVi });
+    if (dirty && !isViewer) updateSequenceDraft(draftKey, { si: nextSi, vi: nextVi });
+  };
+
+  const selectVariant = (nextVi: number) => {
+    setSelection({ key: draftKey, si: safeSi, vi: nextVi });
+    if (dirty && !isViewer) updateSequenceDraft(draftKey, { vi: nextVi });
+  };
+
+  const update = (fn: (draftSteps: Step[]) => boolean | void, nextSel?: { si?: number; vi?: number }) => {
+    if (isViewer) return;
+    const cur = getSequenceDraft(draftKey);
+    const cached = qc.getQueryData<{ title: string; steps: Step[] }>(['campaign', campaign.id, 'sequence'])?.steps;
+    const base = cur?.dirty ? cur.steps : (cached?.length ? cached : savedSteps);
+    if (!base) return;
+    const next = structuredClone(base);
+    if (fn(next) === false) return;
+    const curSel = cur?.dirty ? cur : (lastSelectionRef.current.key === draftKey ? lastSelectionRef.current : { si: safeSi, vi: vIndex });
+    const nextSi = Math.min(Math.max(0, nextSel?.si ?? curSel.si), Math.max(0, next.length - 1));
+    const nextVi = Math.min(Math.max(0, nextSel?.vi ?? curSel.vi), next[nextSi]?.variants.length ?? 0);
+    setSequenceDraft(draftKey, { steps: next, si: nextSi, vi: nextVi, dirty: true });
+    setSelection({ key: draftKey, si: nextSi, vi: nextVi });
   };
   const updateVariant = (patch: Partial<Variant>) => update((d) => {
-    const s = d[si]!;
+    const s = d[safeSi];
+    if (!s) return false;
     if (vIndex === 0) Object.assign(s, patch);
-    else Object.assign(s.variants[vIndex - 1]!, patch);
+    else if (s.variants[vIndex - 1]) Object.assign(s.variants[vIndex - 1]!, patch);
+    else return false;
   });
-  const updateStep = (patch: Partial<Step>) => update((d) => Object.assign(d[si]!, patch));
+  const updateStep = (patch: Partial<Step>) => update((d) => {
+    const s = d[safeSi];
+    if (!s) return false;
+    Object.assign(s, patch);
+  });
   bodyValue.current = variant.email_body;
   bodySetter.current = (v) => updateVariant({ email_body: v });
 
   const insertVar = (key: string) => {
+    if (isViewer) return;
     const token = `{${key}}`;
     const target = lastField.current === 'subject' && !threaded ? subjectRef.current : bodyRef.current;
     const field = target === subjectRef.current ? 'email_subject' : 'email_body';
@@ -267,38 +319,56 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
   };
 
   const addStep = () => {
-    update((d) => { d.push(emptyStep(d.length + 1)); });
-    setSi(steps.length);
-    setVi(0);
+    if (isViewer) return;
+    const cur = getSequenceDraft(draftKey);
+    const nextIndex = (cur?.dirty ? cur.steps : steps).length;
+    update((d) => { d.push(emptyStep(d.length + 1)); }, { si: nextIndex, vi: 0 });
   };
   const removeStep = async (i: number) => {
-    if (steps.length === 1) return;
+    if (isViewer || steps.length === 1) return;
     if (!(await confirm({ title: `Delete step ${i + 1}?`, message: 'Leads who have not reached this step will skip it. Changes apply when you save.', confirmLabel: 'Delete step', danger: true }))) return;
+    const nextIndex = Math.max(0, i - 1);
     update((d) => {
+      if (d.length <= 1 || i < 0 || i >= d.length) return false;
       d.splice(i, 1);
       // Keep "go to step N" targets pointing at the same emails; jumps to the deleted step continue instead.
       const fix = (a: Action): Action => (a.type !== 'jump' ? a : a.step === i + 1 ? { type: 'continue' } : a.step > i + 1 ? { ...a, step: a.step - 1 } : a);
       for (const s of d) if (s.branching) s.branching = { ...s.branching, else: fix(s.branching.else), rules: s.branching.rules.map((r) => ({ ...r, then: fix(r.then) })) };
-    });
-    setSi(Math.max(0, i - 1));
-    setVi(0);
+    }, { si: nextIndex, vi: 0 });
   };
   const addVariant = () => {
+    if (isViewer) return;
+    const nextVi = step.variants.length + 1;
     update((d) => {
-      const s = d[si]!;
+      const s = d[safeSi];
+      if (!s) return false;
       s.variants.push({ email_subject: s.email_subject, email_body: s.email_body, active: true, attachments: [...(s.attachments ?? [])] });
       if (!s.ab_test) s.ab_test = { ...AB_DEFAULTS };
-    });
-    setVi(step.variants.length + 1);
+    }, { vi: nextVi });
   };
   const removeVariant = async () => {
-    if (vIndex === 0) return;
+    if (isViewer || vIndex === 0) return;
     if (!(await confirm({ title: `Delete variant ${variantLetter(vIndex)}?`, confirmLabel: 'Delete', danger: true }))) return;
-    update((d) => { d[si]!.variants.splice(vIndex - 1, 1); });
-    setVi(vIndex - 1);
+    update((d) => {
+      const s = d[safeSi];
+      if (!s || vIndex - 1 >= s.variants.length) return false;
+      s.variants.splice(vIndex - 1, 1);
+    }, { vi: vIndex - 1 });
   };
 
-  const onSave = () => save.mutate(steps);
+  const discardDraft = () => {
+    const targetSteps = savedSteps ?? EMPTY_STEPS;
+    const nextSi = Math.min(safeSi, Math.max(0, targetSteps.length - 1));
+    const nextVi = Math.min(vIndex, targetSteps[nextSi]?.variants.length ?? 0);
+    setSelection({ key: draftKey, si: nextSi, vi: nextVi });
+    clearSequenceDraft(draftKey);
+  };
+
+  const onSave = () => {
+    if (isViewer || isSaving) return;
+    setSelection({ key: draftKey, si: safeSi, vi: vIndex });
+    void save();
+  };
 
   return (
     <div className="space-y-4">
@@ -306,11 +376,20 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
         <div className="text-sm text-slate-600">
           {steps.length} step{steps.length === 1 ? '' : 's'} · each lead gets them in order and stops when they reply.
         </div>
-        <div className="flex items-center gap-2">
-          {dirty && <span className="flex items-center gap-1 text-xs font-medium text-amber-600"><span className="size-1.5 rounded-full bg-amber-500" />Unsaved changes</span>}
-          {dirty && <Button variant="ghost" onClick={() => { setSteps(null); setDirty(false); setSi(0); setVi(0); }}>Discard</Button>}
-          <Button variant="primary" icon={<Save className="size-4" />} disabled={!dirty} loading={save.isPending} onClick={onSave}>Save sequence</Button>
-        </div>
+        {isViewer ? (
+          <ReadOnlyNotice action="edit the sequence" />
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            {dirty && (
+              <span className="flex items-center gap-1 text-xs font-medium text-amber-600">
+                <span className="size-1.5 rounded-full bg-amber-500" />
+                Unsaved changes (not used for sending until saved)
+              </span>
+            )}
+            {dirty && <Button variant="ghost" disabled={isSaving} onClick={discardDraft}>Discard</Button>}
+            <Button variant="primary" icon={<Save className="size-4" />} disabled={!dirty || isSaving} loading={isSaving} onClick={onSave}>Save sequence</Button>
+          </div>
+        )}
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_minmax(0,380px)]">
@@ -324,8 +403,8 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
                 </div>
               )}
               <button
-                onClick={() => { setSi(i); setVi(0); }}
-                className={cx('w-full rounded-xl border px-4 py-3 text-left transition-colors', i === si ? 'border-brand-500 bg-white ring-1 ring-brand-500' : 'border-slate-200 bg-white hover:bg-slate-50')}
+                onClick={() => selectStep(i, 0)}
+                className={cx('w-full rounded-xl border px-4 py-3 text-left transition-colors', i === safeSi ? 'border-brand-500 bg-white ring-1 ring-brand-500' : 'border-slate-200 bg-white hover:bg-slate-50')}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-semibold text-slate-900">Step {i + 1}</span>
@@ -341,44 +420,46 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
               </button>
             </div>
           ))}
-          <Button className="mt-2 w-full" icon={<Plus className="size-4" />} onClick={addStep}>Add step</Button>
+          {!isViewer && <Button className="mt-2 w-full" icon={<Plus className="size-4" />} onClick={addStep}>Add step</Button>}
         </div>
 
         {/* Editor */}
         <Card padded={false}>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 sm:px-5">
             <div className="flex flex-wrap items-center gap-1">
               {[step, ...step.variants].map((v, i) => (
-                <button key={i} onClick={() => setVi(i)} className={cx('flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm font-medium', i === vIndex ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100', !v.active && 'line-through opacity-60')}>
+                <button key={i} onClick={() => selectVariant(i)} className={cx('flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm font-medium', i === vIndex ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100', !v.active && 'line-through opacity-60')}>
                   Variant {variantLetter(i)}{!!v.id && step.ab_winner_step_id === v.id && <Trophy className="size-3.5 text-amber-500" />}
                 </button>
               ))}
-              <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" />} onClick={addVariant} title="A/B test this step">Add variant</Button>
+              {!isViewer && <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" />} onClick={addVariant} title="A/B test this step">Add variant</Button>}
             </div>
-            <div className="flex items-center gap-1">
-              <Button size="sm" icon={<Send className="size-3.5" />} disabled={!variant.id || dirty} title={!variant.id || dirty ? 'Save first' : undefined} onClick={() => setTestStep(variant.id!)}>Send test</Button>
-              {vIndex > 0 && <Button size="sm" variant="ghost" icon={<X className="size-3.5" />} onClick={removeVariant}>Delete variant</Button>}
-              {steps.length > 1 && <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} onClick={() => removeStep(si)}>Delete step</Button>}
-            </div>
+            {!isViewer && (
+              <div className="flex flex-wrap items-center gap-1">
+                <Button size="sm" icon={<Send className="size-3.5" />} disabled={!variant.id || dirty} title={!variant.id || dirty ? 'Save first' : undefined} onClick={() => setTestStep(variant.id!)}>Send test</Button>
+                {vIndex > 0 && <Button size="sm" variant="ghost" icon={<X className="size-3.5" />} onClick={removeVariant}>Delete variant</Button>}
+                {steps.length > 1 && <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} onClick={() => removeStep(safeSi)}>Delete step</Button>}
+              </div>
+            )}
           </div>
 
-          <div className="space-y-4 p-5">
-            {si > 0 && (
+          <div className="space-y-4 p-4 sm:p-5">
+            {safeSi > 0 && (
               <div className="grid gap-4 rounded-lg bg-slate-50 p-4 sm:grid-cols-2">
                 <Field label="Wait before sending" hint="Calendar days after the previous step, in the campaign timezone.">
                   <div className="flex items-center gap-2">
-                    <Input type="number" min={0} max={365} className="w-24" value={step.wait_in_days} onChange={(e) => updateStep({ wait_in_days: Math.max(0, Number(e.target.value) || 0) })} />
+                    <Input type="number" min={0} max={365} className="w-24" disabled={isViewer} value={step.wait_in_days} onChange={(e) => updateStep({ wait_in_days: Math.max(0, Number(e.target.value) || 0) })} />
                     <span className="text-sm text-slate-600">days</span>
                   </div>
                 </Field>
                 <div className="pt-1">
-                  <Toggle checked={step.thread_reply} onChange={(v) => updateStep({ thread_reply: v })} label="Reply in the same thread" description="Sends as “Re:” to the previous email, quoting it." />
+                  <Toggle disabled={isViewer} checked={step.thread_reply} onChange={(v) => updateStep({ thread_reply: v })} label="Reply in the same thread" description="Sends as “Re:” to the previous email, quoting it." />
                 </div>
               </div>
             )}
 
             {step.variants.length > 0 && (
-              <Toggle checked={variant.active} onChange={(v) => updateVariant({ active: v })} label={`Variant ${variantLetter(vIndex)} active`} description="Leads are split evenly across active variants. Compare them in Stats." />
+              <Toggle disabled={isViewer} checked={variant.active} onChange={(v) => updateVariant({ active: v })} label={`Variant ${variantLetter(vIndex)} active`} description="Leads are split evenly across active variants. Compare them in Stats." />
             )}
             {allInactive && <Alert tone="yellow">All variants of this step are off — leads will skip this step.</Alert>}
 
@@ -388,25 +469,37 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
                   Re: {previousSubject || 'previous subject'}
                 </div>
               ) : (
-                <Input ref={subjectRef} value={variant.email_subject} onFocus={() => (lastField.current = 'subject')} onChange={(e) => updateVariant({ email_subject: e.target.value })} placeholder="{Quick|Short} question, {FIRST_NAME}" />
+                <Input
+                  ref={subjectRef}
+                  data-sequence-subject
+                  disabled={isViewer}
+                  value={variant.email_subject}
+                  onFocus={() => (lastField.current = 'subject')}
+                  onChange={(e) => updateVariant({ email_subject: e.target.value })}
+                  placeholder="{Quick|Short} question, {FIRST_NAME}"
+                />
               )}
             </Field>
 
             <div>
-              <div className="mb-1.5 flex items-center justify-between">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm font-medium text-slate-700">Body</span>
-                <div className="flex items-center gap-1">
-                  <ImageButton img={img} />
-                  <VariablePicker onPick={insertVar} />
-                </div>
+                {!isViewer && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <ImageButton img={img} />
+                    <VariablePicker onPick={insertVar} />
+                  </div>
+                )}
               </div>
               <Textarea
                 ref={bodyRef}
+                data-sequence-body
                 rows={14}
+                disabled={isViewer}
                 value={variant.email_body}
                 onFocus={() => (lastField.current = 'body')}
                 onChange={(e) => updateVariant({ email_body: e.target.value })}
-                {...img.textareaProps}
+                {...(isViewer ? {} : img.textareaProps)}
                 placeholder={'Hi {FIRST_NAME},\n\nI noticed {COMPANY} is hiring SDRs…\n\n{SENDER_FIRST_NAME}'}
                 className="min-h-72"
               />
@@ -423,25 +516,39 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
 
             <div>
               <div className="mb-1.5 text-sm font-medium text-slate-700">Attachments</div>
-              <StepAttachments files={variant.attachments ?? []} onChange={(f) => updateVariant({ attachments: f })} />
+              <StepAttachments readOnly={isViewer} files={variant.attachments ?? []} onChange={(f) => updateVariant({ attachments: f })} />
             </div>
 
             {step.variants.length > 0 && (
-              <AbTestPanel campaign={campaign} stepId={step.id} config={step.ab_test} onConfig={(c) => updateStep({ ab_test: c })} dirty={dirty}
-                onChanged={() => { setSteps(null); setDirty(false); qc.invalidateQueries({ queryKey: ['campaign', campaign.id, 'sequence'] }); }} />
+              <AbTestPanel
+                campaign={campaign}
+                stepId={step.id}
+                config={step.ab_test}
+                onConfig={(c) => updateStep({ ab_test: c })}
+                dirty={dirty}
+                readOnly={isViewer}
+                onChanged={() => { qc.invalidateQueries({ queryKey: ['campaign', campaign.id, 'sequence'] }); }}
+              />
             )}
-            <StepRulesEditor campaign={campaign} branching={step.branching} onChange={(b) => updateStep({ branching: b })}
-              stepIndex={si} stepCount={steps.length} nextWait={steps[si + 1]?.wait_in_days ?? null} />
+            <StepRulesEditor
+              campaign={campaign}
+              branching={step.branching}
+              onChange={(b) => updateStep({ branching: b })}
+              stepIndex={safeSi}
+              stepCount={steps.length}
+              nextWait={steps[safeSi + 1]?.wait_in_days ?? null}
+              readOnly={isViewer}
+            />
           </div>
         </Card>
 
         {/* Preview */}
         <div className="lg:col-span-2 xl:col-span-1">
-          <Preview campaign={campaign} step={step} stepIndex={si} variant={variant} previousSubject={previousSubject} />
+          <Preview campaign={campaign} step={step} stepIndex={safeSi} variant={variant} previousSubject={previousSubject} />
         </div>
       </div>
 
-      {testStep && <TestEmailModal campaign={campaign} stepId={testStep} onClose={() => setTestStep(null)} />}
+      {testStep && !isViewer && <TestEmailModal campaign={campaign} stepId={testStep} onClose={() => setTestStep(null)} />}
     </div>
   );
 }

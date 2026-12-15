@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Navigate, NavLink, useParams } from 'react-router';
+import { Link, Navigate, NavLink, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, AlertTriangle, XCircle, Plus, Trash2, Search } from 'lucide-react';
 import { api, errorMessage } from '../lib/api.ts';
@@ -32,21 +32,47 @@ export const SETTINGS_PAGES = [
 
 export function SettingsPage() {
   const { section = 'profile' } = useParams();
+  const navigate = useNavigate();
   // Provider keys moved to the Integrations page.
   if (section === 'keys') return <Navigate to="/integrations#providers" replace />;
   const current = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0]!;
   return (
     <Page>
       <PageHeader title="Settings" subtitle="Your account, workspace and sending rules." />
-      <div className="flex flex-col gap-8 lg:flex-row">
-        <nav className="flex shrink-0 gap-1 overflow-x-auto lg:w-52 lg:flex-col scroll-thin">
+      <div className="flex flex-col gap-6 lg:flex-row lg:gap-8">
+        <div className="lg:hidden">
+          <Field label="Settings section">
+            <Select
+              aria-label="Settings section"
+              value={`/settings/${current.id}`}
+              onChange={(e) => navigate(e.target.value)}
+            >
+              <optgroup label="Settings">
+                {SECTIONS.map((s) => (
+                  <option key={s.id} value={`/settings/${s.id}`}>{s.label}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Prospecting">
+                {SETTINGS_PAGES.map((s) => (
+                  <option key={s.to} value={s.to}>{s.label}</option>
+                ))}
+              </optgroup>
+            </Select>
+          </Field>
+        </div>
+        <nav aria-label="Settings" className="hidden shrink-0 gap-1 lg:flex lg:w-52 lg:flex-col">
           {SECTIONS.map((s) => (
-            <NavLink key={s.id} to={`/settings/${s.id}`} className={() => cx('whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium', current.id === s.id ? 'bg-slate-100 text-slate-900' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900')}>
+            <NavLink
+              key={s.id}
+              to={`/settings/${s.id}`}
+              aria-current={current.id === s.id ? 'page' : undefined}
+              className={() => cx('whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium', current.id === s.id ? 'bg-slate-100 text-slate-900' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900')}
+            >
               {s.label}
             </NavLink>
           ))}
-          <div className="mx-3 my-2 hidden border-t border-slate-200 lg:block" />
-          <span className="hidden px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400 lg:block">Prospecting</span>
+          <div className="mx-3 my-2 border-t border-slate-200" />
+          <span className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Prospecting</span>
           {SETTINGS_PAGES.map((s) => (
             <NavLink key={s.to} to={s.to} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900">
               {s.label}
@@ -322,32 +348,70 @@ function Blacklist() {
   };
   const field = kind === 'emails' ? 'email' : 'domain';
   return (
-    <Card title="Blacklist" description="Never email these addresses or domains. Everyone who unsubscribes is added here automatically and stays here permanently — even if their lead is deleted or imported again. Anything already scheduled is cancelled." padded={false}
-      actions={<Button size="sm" icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>Add {kind}</Button>}>
+    <Card
+      title={<span className="inline-flex flex-wrap items-center gap-2">Blacklist <Badge tone="red">Block email</Badge></span>}
+      description={<>Blocks all outbound campaign email to these addresses and domains — including existing leads — and cancels any queued or scheduled emails immediately. Does not hide prospects from sourcing; to keep companies out of searches, use <Link to="/settings/searches?tab=exclusions" className="font-medium text-slate-800 underline hover:text-brand-600">Exclude from searches</Link>.</>}
+      padded={false}
+      actions={<Button size="sm" icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>Add {kind}</Button>}
+    >
+      <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-3 text-[13px] text-slate-600">
+        <span className="font-medium text-slate-800">Block email vs. Exclude from searches:</span>{' '}
+        This list stops sending to matching leads and cancels queued emails. Automatic opt-outs are added under <span className="font-medium text-slate-800">Emails</span> with an <Badge tone="red" className="mx-0.5 align-middle">Unsubscribed</Badge> badge and stay blocked permanently — even if a lead is deleted or re-imported. Want to hide competitors or customers from prospecting results instead? Go to{' '}
+        <Link to="/settings/searches?tab=exclusions" className="font-medium text-slate-900 underline hover:text-brand-600">Exclude from searches</Link>.
+      </div>
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-5 py-3">
         <div className="inline-flex rounded-lg bg-slate-100 p-1">
           {(['domains', 'emails'] as const).map((k) => (
-            <button key={k} onClick={() => { setKind(k); setPage(1); }} className={cx('rounded-md px-3 py-1 text-sm font-medium', kind === k ? 'bg-white shadow-sm' : 'text-slate-600')}>{k === 'domains' ? 'Domains' : 'Emails'}</button>
+            <button key={k} type="button" onClick={() => { setKind(k); setPage(1); }} className={cx('rounded-md px-3 py-1 text-sm font-medium', kind === k ? 'bg-white shadow-sm' : 'text-slate-600')}>{k === 'domains' ? 'Domains' : 'Emails'}</button>
           ))}
         </div>
         <div className="relative w-64"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" /><Input className="pl-9" placeholder="Search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} /></div>
+        {kind === 'domains' && <span className="text-xs text-slate-500">Automatic unsubscribes are tracked individually under Emails.</span>}
       </div>
-      {list.data?.data.length === 0 ? <EmptyState title={`No blacklisted ${kind}`} description="Add competitors, existing customers or anyone who asked not to be contacted." /> : (
+      {list.data?.data.length === 0 ? (
+        <EmptyState
+          title={`No email-blocked ${kind}`}
+          description={<>Add existing customers, opt-outs or anyone you must never email. Matching queued emails are cancelled automatically. To hide companies from prospecting searches instead, use <Link to="/settings/searches?tab=exclusions" className="font-medium text-slate-800 underline hover:text-brand-600">Exclude from searches</Link>.</>}
+        />
+      ) : (
         <>
           <Table>
             <thead><tr><Th>{kind === 'emails' ? 'Email' : 'Domain'}</Th>{kind === 'emails' && <Th>Reason</Th>}<Th>Added</Th><Th /></tr></thead>
             <tbody>
               {list.data?.data.map((r: any) => (
-                <tr key={r.id}><Td className="font-medium text-slate-900">{r[field]}</Td>{kind === 'emails' && <Td>{r.reason === 'unsubscribed' ? <Badge tone="red">Unsubscribed{r.source ? ` · ${r.source}` : ''}</Badge> : r.reason === 'blacklisted' ? <Badge>Blacklisted{r.source ? ` · ${r.source}` : ''}</Badge> : <span className="text-slate-500">Added by hand</span>}</Td>}<Td>{fmtDate(r.created_at)}</Td><Td className="text-right"><Button size="sm" variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => remove(r)}>Remove</Button></Td></tr>
+                <tr key={r.id}>
+                  <Td className="font-medium text-slate-900">{r[field]}</Td>
+                  {kind === 'emails' && (
+                    <Td>
+                      {r.reason === 'unsubscribed'
+                        ? <Badge tone="red">Unsubscribed{r.source ? ` · ${r.source}` : ''}</Badge>
+                        : r.reason === 'blacklisted'
+                          ? <Badge>Blocked manually{r.source ? ` · ${r.source}` : ''}</Badge>
+                          : <Badge>Blocked manually</Badge>}
+                    </Td>
+                  )}
+                  <Td>{fmtDate(r.created_at)}</Td>
+                  <Td className="text-right"><Button size="sm" variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => remove(r)}>Remove</Button></Td>
+                </tr>
               ))}
             </tbody>
           </Table>
           <Pagination meta={list.data?.meta} onPage={setPage} />
         </>
       )}
-      <Modal open={open} onClose={() => setOpen(false)} title={`Add ${kind}`} description="Paste one per line, or separated by commas."
-        footer={<><Button onClick={() => setOpen(false)}>Cancel</Button><Button variant="primary" loading={add.isPending} disabled={!bulk.trim()} onClick={() => add.mutate()}>Add</Button></>}>
-        <Textarea rows={8} value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={kind === 'emails' ? 'ceo@competitor.com\nfriend@company.com' : 'competitor.com\ncustomer.com'} />
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title={`Block ${kind} from email`}
+        description="Paste one per line, or separated by commas."
+        footer={<><Button onClick={() => setOpen(false)}>Cancel</Button><Button variant="primary" loading={add.isPending} disabled={!bulk.trim()} onClick={() => add.mutate()}>Block {kind}</Button></>}
+      >
+        <div className="space-y-3">
+          <Alert tone="yellow" title="Affects existing leads and queued emails">
+            Matching existing leads will not be emailed and any scheduled or queued campaign messages to them are cancelled immediately. This does not hide results in prospecting searches — use <Link to="/settings/searches?tab=exclusions" className="font-medium underline" onClick={() => setOpen(false)}>Exclude from searches</Link> for sourcing. Manual blocks stay clearly labelled apart from automatic unsubscribes.
+          </Alert>
+          <Textarea autoFocus rows={8} value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={kind === 'emails' ? 'customer@company.com\noptout@example.com' : 'existingcustomer.com\ndonotemail.com'} />
+        </div>
       </Modal>
     </Card>
   );

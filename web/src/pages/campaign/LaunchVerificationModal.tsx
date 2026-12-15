@@ -5,6 +5,7 @@ import { api, errorMessage } from '../../lib/api.ts';
 import { fmtNumber } from '../../lib/format.ts';
 import { Alert, Button, Modal, cx, useUi } from '../../components/ui.tsx';
 import type { Campaign } from './types.ts';
+import { ReadOnlyNotice, useCampaignPermissions } from './permissions.tsx';
 
 export interface LeadVerificationSummary {
   total: number;
@@ -46,6 +47,7 @@ export function LaunchVerificationModal({
 }) {
   const qc = useQueryClient();
   const { toast } = useUi();
+  const { isViewer } = useCampaignPermissions();
   const [current, setCurrent] = useState<LeadVerificationSummary>(counts);
   const [verifySummary, setVerifySummary] = useState<VerifySummary | null>(null);
   const [proceeding, setProceeding] = useState(false);
@@ -104,29 +106,36 @@ export function LaunchVerificationModal({
       description={`Campaign: ${campaign.name}`}
       size="md"
       footer={
-        <>
-          <Button onClick={onClose} disabled={verify.isPending || proceeding}>Cancel</Button>
-          {stillUnverified && (
+        isViewer ? (
+          <>
+            <ReadOnlyNotice action="verify leads or launch campaigns" className="mr-auto" />
+            <Button onClick={onClose}>Close</Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={onClose} disabled={verify.isPending || proceeding}>Cancel</Button>
+            {stillUnverified && (
+              <Button
+                variant="primary"
+                icon={<ShieldCheck className="size-4" />}
+                loading={verify.isPending}
+                disabled={proceeding}
+                onClick={() => verify.mutate()}
+              >
+                Verify leads first
+              </Button>
+            )}
             <Button
-              variant="primary"
-              icon={<ShieldCheck className="size-4" />}
-              loading={verify.isPending}
-              disabled={proceeding}
-              onClick={() => verify.mutate()}
+              variant={allClean ? 'primary' : 'secondary'}
+              icon={mode === 'launch' ? <Rocket className="size-4" /> : <Play className="size-4" />}
+              loading={proceeding}
+              disabled={verify.isPending || noSendableLeft}
+              onClick={handleProceed}
             >
-              Verify leads first
+              {proceedLabel}
             </Button>
-          )}
-          <Button
-            variant={allClean ? 'primary' : 'secondary'}
-            icon={mode === 'launch' ? <Rocket className="size-4" /> : <Play className="size-4" />}
-            loading={proceeding}
-            disabled={verify.isPending || noSendableLeft}
-            onClick={handleProceed}
-          >
-            {proceedLabel}
-          </Button>
-        </>
+          </>
+        )
       }
     >
       <div className="space-y-4">
@@ -198,7 +207,7 @@ export function LaunchVerificationModal({
 
         {!allClean && !noSendableLeft && (
           <p className="text-xs text-slate-500">
-            Kinetic does not verify leads automatically before sending. Click <b>Verify leads first</b> to check and stop invalid addresses, or choose <b>{proceedLabel}</b> to send as-is.
+            This is a non-blocking warning — Kinetic does not verify leads automatically before sending. Click <b>Verify leads first</b> to check and stop invalid addresses, or choose <b>{proceedLabel}</b> to send as-is.
           </p>
         )}
       </div>

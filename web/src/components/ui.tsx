@@ -1,6 +1,6 @@
 import {
-  createContext, forwardRef, useCallback, useContext, useEffect, useId, useRef, useState,
-  type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes,
+  createContext, forwardRef, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
+  type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type RefObject, type SelectHTMLAttributes, type TextareaHTMLAttributes,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, Check, ChevronDown, ChevronLeft, ChevronRight, CheckCircle2, Info, Loader2, X } from 'lucide-react';
@@ -50,7 +50,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 
 export function IconButton({ label, className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
   return (
-    <button type="button" aria-label={label} title={label} className={cx('inline-flex size-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800', className)} {...rest} />
+    <button type="button" aria-label={label} title={label} className={cx('inline-flex size-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500', className)} {...rest} />
   );
 }
 
@@ -153,14 +153,14 @@ export function Badge({ tone = 'gray', children, className, dot }: { tone?: Tone
 export function Card({ children, className, title, actions, description, padded = true }: { children: ReactNode; className?: string; title?: ReactNode; actions?: ReactNode; description?: ReactNode; padded?: boolean }) {
   return (
     // Unpadded cards hold tables and lists edge to edge inside the border.
-    <section className={cx('rounded-2xl border border-slate-200 bg-white', !padded && 'overflow-clip', className)}>
+    <section className={cx('min-w-0 rounded-2xl border border-slate-200 bg-white', !padded && 'overflow-clip', className)}>
       {(title || actions) && (
-        <header className={cx('flex items-start justify-between gap-4 px-5 pt-4', padded ? 'pb-0' : 'pb-3')}>
-          <div>
+        <header className={cx('flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5 px-5 pt-4 sm:flex-nowrap', padded ? 'pb-0' : 'pb-3')}>
+          <div className="min-w-0">
             {title && <h3 className="text-[15px] font-semibold text-slate-900">{title}</h3>}
             {description && <p className="mt-0.5 text-[13px] text-slate-500">{description}</p>}
           </div>
-          {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+          {actions && <div className="flex max-w-full flex-wrap items-center gap-2 sm:shrink-0">{actions}</div>}
         </header>
       )}
       <div className={padded ? 'p-5' : ''}>{children}</div>
@@ -237,16 +237,59 @@ export function ProgressBar({ value, tone = 'blue' }: { value: number; tone?: 'b
 export interface TabItem { id: string; label: string; icon?: ReactNode; count?: number }
 
 export function Tabs({ items, value, onChange, className }: { items: TabItem[]; value: string; onChange: (id: string) => void; className?: string }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef(new Map<string, HTMLButtonElement>());
+  const itemsKey = items.map((t) => `${t.id}:${t.count ?? ''}`).join('|');
+
+  const scrollActiveIntoView = useCallback(() => {
+    const list = listRef.current;
+    const activeEl = tabRefs.current.get(value);
+    if (!list || !activeEl || list.scrollWidth <= list.clientWidth) return;
+    const listRect = list.getBoundingClientRect();
+    const elRect = activeEl.getBoundingClientRect();
+    if (listRect.width === 0 || elRect.width === 0) return;
+    const pad = 8;
+    if (elRect.left >= listRect.left + pad && elRect.right <= listRect.right - pad) return;
+    const elLeftInList = elRect.left - listRect.left + list.scrollLeft;
+    const target = elLeftInList - (list.clientWidth - elRect.width) / 2;
+    const maxScroll = Math.max(0, list.scrollWidth - list.clientWidth);
+    list.scrollLeft = Math.max(0, Math.min(maxScroll, target));
+  }, [value]);
+
+  useLayoutEffect(() => {
+    scrollActiveIntoView();
+    const raf = window.requestAnimationFrame(scrollActiveIntoView);
+    return () => window.cancelAnimationFrame(raf);
+  }, [scrollActiveIntoView, itemsKey]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const onResize = () => scrollActiveIntoView();
+    window.addEventListener('resize', onResize);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    ro?.observe(list);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      ro?.disconnect();
+    };
+  }, [scrollActiveIntoView]);
+
   return (
-    <div className={cx('inline-flex max-w-full gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 scroll-thin', className)} role="tablist">
+    <div ref={listRef} className={cx('inline-flex max-w-full gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 scroll-thin', className)} role="tablist">
       {items.map((t) => (
         <button
           key={t.id}
+          ref={(el) => {
+            if (el) tabRefs.current.set(t.id, el);
+            else tabRefs.current.delete(t.id);
+          }}
+          type="button"
           role="tab"
           aria-selected={value === t.id}
           onClick={() => onChange(t.id)}
           className={cx(
-            'inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
+            'inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
             value === t.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900',
           )}
         >
@@ -315,30 +358,192 @@ export function Pagination({ meta, onPage, sticky }: { meta?: { current_page: nu
 // ---------------------------------------------------------------------------
 // Overlays
 // ---------------------------------------------------------------------------
-function useEscape(onClose: () => void, active: boolean) {
+interface OverlayEntry {
+  id: symbol;
+  kind: 'dialog' | 'popover';
+  panel: () => HTMLElement | null;
+}
+
+const overlayStack: OverlayEntry[] = [];
+
+function topOverlay(): OverlayEntry | undefined {
+  return overlayStack[overlayStack.length - 1];
+}
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'area[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  'iframe',
+  'summary',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+function isFocusableVisible(el: HTMLElement, root: HTMLElement): boolean {
+  if (el.tabIndex < 0) return false;
+  let cur: HTMLElement | null = el;
+  while (cur && cur !== root) {
+    if (cur.hidden || cur.getAttribute('aria-hidden') === 'true' || cur.hasAttribute('inert')) return false;
+    const style = window.getComputedStyle(cur);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    cur = cur.parentElement;
+  }
+  return true;
+}
+
+function getFocusable(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => isFocusableVisible(el, root));
+}
+
+function useDialogFocus(
+  open: boolean,
+  onClose: () => void,
+  panelRef: RefObject<HTMLElement | null>,
+  bodyRef?: RefObject<HTMLElement | null>,
+) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Capture the opener before React commits the portal so child autoFocus does not overwrite it.
+  const wasOpenRef = useRef(false);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  if (open && !wasOpenRef.current) {
+    if (!returnFocusRef.current) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body) {
+        returnFocusRef.current = active;
+      }
+    }
+  } else if (!open && wasOpenRef.current) {
+    wasOpenRef.current = false;
+  }
+
   useEffect(() => {
-    if (!active) return;
-    const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
-  }, [onClose, active]);
+    if (!open) {
+      returnFocusRef.current = null;
+      return;
+    }
+    wasOpenRef.current = true;
+    const panel = panelRef.current;
+    if (!panel) return;
+
+    const id = Symbol('dialog');
+    overlayStack.push({ id, kind: 'dialog', panel: () => panelRef.current });
+
+    // Preserve any descendant that already took focus via autoFocus.
+    if (!panel.contains(document.activeElement)) {
+      const bodyFocusables = bodyRef?.current ? getFocusable(bodyRef.current) : [];
+      const initial = bodyFocusables[0] ?? getFocusable(panel)[0] ?? panel;
+      initial.focus({ preventScroll: true });
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (topOverlay()?.id !== id) return;
+      if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const currentPanel = panelRef.current;
+        if (!currentPanel) return;
+        const focusables = getFocusable(currentPanel);
+        if (focusables.length === 0) {
+          e.preventDefault();
+          currentPanel.focus({ preventScroll: true });
+          return;
+        }
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        const active = document.activeElement as HTMLElement | null;
+        if (!active || !currentPanel.contains(active)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+          return;
+        }
+        if (e.shiftKey) {
+          if (active === first || active === currentPanel) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    const onFocusIn = (e: FocusEvent) => {
+      if (topOverlay()?.id !== id) return;
+      const currentPanel = panelRef.current;
+      if (!currentPanel) return;
+      const target = e.target as Node | null;
+      if (target && currentPanel.contains(target)) return;
+      // Do not fight nested/external portalled dialogs, popovers, menus or listboxes (including during mount autoFocus).
+      if (target instanceof HTMLElement && target.closest('[data-overlay-portal], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
+      const fallback = getFocusable(currentPanel)[0] ?? currentPanel;
+      fallback.focus({ preventScroll: true });
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('focusin', onFocusIn);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('focusin', onFocusIn);
+      const idx = overlayStack.findIndex((o) => o.id === id);
+      if (idx !== -1) overlayStack.splice(idx, 1);
+
+      // Restore focus only on real close/unmount (not StrictMode dev re-run while still connected).
+      if (!panel.isConnected) {
+        wasOpenRef.current = false;
+        const prev = returnFocusRef.current;
+        returnFocusRef.current = null;
+        if (prev && prev.isConnected) {
+          const top = topOverlay();
+          const topPanel = top?.panel();
+          if (!top || (topPanel && topPanel.contains(prev))) {
+            prev.focus({ preventScroll: true });
+          }
+        }
+      }
+    };
+  }, [open, panelRef, bodyRef]);
 }
 
 export function Modal({ open, onClose, title, description, children, footer, size = 'md' }: { open: boolean; onClose: () => void; title: ReactNode; description?: ReactNode; children: ReactNode; footer?: ReactNode; size?: 'sm' | 'md' | 'lg' | 'xl' }) {
-  useEscape(onClose, open);
+  const titleId = useId();
+  const descId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(open, onClose, panelRef, bodyRef);
   if (!open) return null;
   const width = { sm: 'max-w-md', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-4xl' }[size];
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 pt-[8vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={cx('w-full rounded-2xl bg-white shadow-xl', width)} role="dialog" aria-modal="true">
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        className={cx('w-full rounded-2xl bg-white shadow-xl focus:outline-none', width)}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={description ? descId : undefined}
+      >
         <div className="flex items-start justify-between gap-4 px-6 pb-2 pt-5">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
-            {description && <p className="mt-1 text-sm text-slate-500">{description}</p>}
+            <h2 id={titleId} className="text-lg font-semibold text-slate-900">{title}</h2>
+            {description && <p id={descId} className="mt-1 text-sm text-slate-500">{description}</p>}
           </div>
           <IconButton label="Close" onClick={onClose}><X className="size-4" /></IconButton>
         </div>
-        <div className="px-6 py-4">{children}</div>
+        <div ref={bodyRef} className="px-6 py-4">{children}</div>
         {footer && <div className="flex justify-end gap-2 rounded-b-2xl border-t border-slate-100 bg-slate-50 px-6 py-3">{footer}</div>}
       </div>
     </div>,
@@ -347,22 +552,34 @@ export function Modal({ open, onClose, title, description, children, footer, siz
 }
 
 export function Drawer({ open, onClose, title, subtitle, children, actions, width = 'max-w-xl' }: { open: boolean; onClose: () => void; title: ReactNode; subtitle?: ReactNode; children: ReactNode; actions?: ReactNode; width?: string }) {
-  useEscape(onClose, open);
+  const titleId = useId();
+  const descId = useId();
+  const panelRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(open, onClose, panelRef, bodyRef);
   if (!open) return null;
   return createPortal(
     <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/30" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <aside className={cx('flex h-full w-full flex-col bg-white shadow-2xl', width)}>
+      <aside
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={subtitle ? descId : undefined}
+        className={cx('flex h-full w-full flex-col bg-white shadow-2xl focus:outline-none', width)}
+      >
         <header className="flex items-start justify-between gap-3 border-b border-slate-200 px-6 py-4">
           <div className="min-w-0">
-            <h2 className="truncate text-lg font-semibold text-slate-900">{title}</h2>
-            {subtitle && <div className="mt-0.5 truncate text-sm text-slate-500">{subtitle}</div>}
+            <h2 id={titleId} className="truncate text-lg font-semibold text-slate-900">{title}</h2>
+            {subtitle && <div id={descId} className="mt-0.5 truncate text-sm text-slate-500">{subtitle}</div>}
           </div>
           <div className="flex items-center gap-2">
             {actions}
             <IconButton label="Close" onClick={onClose}><X className="size-4" /></IconButton>
           </div>
         </header>
-        <div className="flex-1 overflow-y-auto px-6 py-5 scroll-thin">{children}</div>
+        <div ref={bodyRef} className="flex-1 overflow-y-auto px-6 py-5 scroll-thin">{children}</div>
       </aside>
     </div>,
     document.body,
@@ -378,6 +595,8 @@ export function Popover({ anchor, open, onClose, align = 'left', className, chil
   anchor: HTMLElement | null; open: boolean; onClose: () => void; align?: 'left' | 'right'; className?: string; children: ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const place = useCallback(() => {
     if (!anchor || !panel.current) return;
@@ -392,20 +611,40 @@ export function Popover({ anchor, open, onClose, align = 'left', className, chil
   useEffect(() => {
     if (!open) { setPos(null); return; }
     place();
+    const id = Symbol('popover');
+    overlayStack.push({ id, kind: 'popover', panel: () => panel.current });
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
       if (panel.current?.contains(t) || anchor?.contains(t)) return;
-      onClose();
+      onCloseRef.current();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || topOverlay()?.id !== id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const hadFocus = panel.current?.contains(document.activeElement);
+      onCloseRef.current();
+      if (hadFocus && anchor?.isConnected) {
+        const trigger = anchor.matches(FOCUSABLE_SELECTOR) ? anchor : getFocusable(anchor)[0];
+        trigger?.focus({ preventScroll: true });
+      }
     };
     document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKeyDown);
     window.addEventListener('scroll', place, true);
     window.addEventListener('resize', place);
-    return () => { document.removeEventListener('mousedown', onDown); window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); };
-  }, [open, place, anchor, onClose]);
-  useEscape(onClose, open);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+      const idx = overlayStack.findIndex((o) => o.id === id);
+      if (idx !== -1) overlayStack.splice(idx, 1);
+    };
+  }, [open, place, anchor]);
   if (!open) return null;
   return createPortal(
-    <div ref={panel} className={cx('fixed z-[60]', className)} style={pos ?? { top: -9999, left: -9999, visibility: 'hidden' }}>
+    <div ref={panel} data-overlay-portal="" className={cx('fixed z-[60]', className)} style={pos ?? { top: -9999, left: -9999, visibility: 'hidden' }}>
       {children}
     </div>,
     document.body,

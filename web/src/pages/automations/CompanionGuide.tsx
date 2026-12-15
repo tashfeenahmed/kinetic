@@ -73,7 +73,7 @@ export function CompanionGuide({ open, onClose, forReddit, newProfile }: { open:
         <p>Download the file, then double-click it to unzip. You get a folder called <b>kinetic-companion</b>.</p>
         <div className="mt-4">
           {s?.extension.available
-            ? <a href={s.extension.download_url} download><Button variant="primary" icon={<Download className="size-4" />}>Download kinetic-companion.zip{s.extension.version ? ` (v${s.extension.version})` : ''}</Button></a>
+            ? <div className="flex flex-wrap items-center gap-2"><a href={s.extension.download_url} download className="max-w-full"><Button variant="primary" className="h-auto min-h-9 max-w-full whitespace-normal py-1.5" icon={<Download className="size-4 shrink-0" />}>Download extension</Button></a><span className="break-all font-mono text-xs text-slate-500">kinetic-companion.zip{s.extension.version ? ` (v${s.extension.version})` : ''}</span></div>
             : <p className="text-amber-700">The extension is not built on this server yet.</p>}
         </div>
         {forReddit && <p className="mt-4 text-slate-500">Install it in the Chrome profile that is logged in to the Reddit account you will post from. For more accounts, repeat this in one Chrome profile per account.</p>}
@@ -103,15 +103,15 @@ export function CompanionGuide({ open, onClose, forReddit, newProfile }: { open:
       title: 'Pair it with Kinetic',
       body: <>
         <p>Paste these two into the extension and click <b>Pair</b>. When Chrome asks, allow access to Kinetic.</p>
-        <div className="mt-3 space-y-3 rounded-xl bg-slate-50 p-4">
-          <div><div className="mb-1 text-[11.5px] font-semibold uppercase tracking-wide text-slate-400">Kinetic URL</div><CopyText value={url} /></div>
-          <div>
+        <div className="mt-3 space-y-3 rounded-xl bg-slate-50 p-3 sm:p-4">
+          <div className="min-w-0"><div className="mb-1 text-[11.5px] font-semibold uppercase tracking-wide text-slate-400">Kinetic URL</div><CopyText value={url} /></div>
+          <div className="min-w-0">
             <div className="mb-1 text-[11.5px] font-semibold uppercase tracking-wide text-slate-400">Pairing code</div>
             {code && Date.parse(code.expires_at) > Date.now()
-              ? <div className="flex items-center gap-3"><span className="font-mono text-2xl font-semibold tracking-[0.2em] text-slate-900">{code.code}</span><CopyText value={code.code} /></div>
-              : <Button icon={<KeyRound className="size-4" />} loading={pair.isPending} onClick={() => pair.mutate()}>{code ? 'Code expired, get a new one' : 'Get a pairing code'}</Button>}
+              ? <div className="flex flex-wrap items-center gap-2 sm:gap-3"><span className="font-mono text-xl font-semibold tracking-[0.2em] text-slate-900 sm:text-2xl">{code.code}</span><CopyText value={code.code} /></div>
+              : <Button className="h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left" icon={<KeyRound className="size-4 shrink-0" />} loading={pair.isPending} onClick={() => pair.mutate()}>{code ? 'Code expired — new code' : 'Get a pairing code'}</Button>}
           </div>
-          {paired && <p className="flex items-center gap-2 font-medium text-emerald-700"><CheckCircle2 className="size-4" />Paired. This browser is connected.</p>}
+          {paired && <p className="flex items-center gap-2 font-medium text-emerald-700"><CheckCircle2 className="size-4 shrink-0" />Paired. This browser is connected.</p>}
         </div>
       </>,
       shot: <Shot {...SHOTS.pair} alt="Companion options: Kinetic URL and pairing code" />,
@@ -139,7 +139,7 @@ export function CompanionGuide({ open, onClose, forReddit, newProfile }: { open:
         {steps.map((_, j) => <button key={j} aria-label={`Step ${j + 1}`} onClick={() => setI(j)} className={cx('h-1.5 flex-1 rounded-full', j <= i ? 'bg-slate-900' : 'bg-slate-200')} />)}
       </div>
       <h3 className="mb-2 text-[17px] font-semibold text-slate-900">{step.title}</h3>
-      <div className="text-[14px] leading-relaxed text-slate-700">{step.body}</div>
+      <div className="min-w-0 break-words text-[14px] leading-relaxed text-slate-700">{step.body}</div>
       {step.shot && <div className="mt-4">{step.shot}</div>}
     </Modal>
   );

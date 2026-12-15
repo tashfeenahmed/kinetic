@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
+import { BookOpen, ChevronLeft, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
 import { fmtRelative } from '../../lib/format.ts';
 import { Badge, Button, EmptyState, Field, Input, Loading, Textarea, cx, useUi } from '../../components/ui.tsx';
@@ -32,7 +32,9 @@ export function AgentSkills() {
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<AgentSkill | 'new' | null>(null);
   const list = skills.data ?? [];
-  const current = list.find((s) => s.name === selected) ?? list[0];
+  const selectedSkill = selected ? list.find((s) => s.name === selected) ?? null : null;
+  const showDetailMobile = Boolean(editing || selectedSkill);
+  const current = selectedSkill ?? list[0];
 
   const remove = async (s: AgentSkill) => {
     if (!(await confirm({ title: `Delete skill “${s.name}”?`, message: 'The agent stops using it straight away.', confirmLabel: 'Delete skill', danger: true }))) return;
@@ -50,27 +52,41 @@ export function AgentSkills() {
 
   return (
     <div className="flex min-h-0 flex-1">
-      <aside className="flex w-[280px] shrink-0 flex-col border-r border-zinc-200/80 bg-[#fafafa]">
+      <aside className={cx('w-full shrink-0 flex-col border-r border-zinc-200/80 bg-[#fafafa] md:w-[280px]', showDetailMobile ? 'hidden md:flex' : 'flex')}>
         <div className="flex h-11 items-center px-2">
-          <button onClick={() => setEditing('new')} className="flex h-8 flex-1 items-center gap-2 rounded-[7px] px-2.5 text-[13px] font-medium text-zinc-700 hover:bg-zinc-200/50">
+          <button type="button" onClick={() => setEditing('new')} className="flex h-8 flex-1 items-center gap-2 rounded-[7px] px-2.5 text-[13px] font-medium text-zinc-700 hover:bg-zinc-200/50">
             <Plus className="size-4" /> New skill
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 scroll-thin">
-          <SkillGroup label="Your skills" skills={custom} current={current} onSelect={(n) => { setSelected(n); setEditing(null); }} empty="None yet — teach the agent your own playbooks." />
-          <SkillGroup label="Built-in" skills={builtin} current={current} onSelect={(n) => { setSelected(n); setEditing(null); }} />
+          <SkillGroup label="Your skills" skills={custom} current={current} hasExplicitSelection={Boolean(selectedSkill)} onSelect={(n) => { setSelected(n); setEditing(null); }} empty="None yet — teach the agent your own playbooks." />
+          <SkillGroup label="Built-in" skills={builtin} current={current} hasExplicitSelection={Boolean(selectedSkill)} onSelect={(n) => { setSelected(n); setEditing(null); }} />
         </div>
       </aside>
-      <div className="min-w-0 flex-1 overflow-y-auto scroll-thin">
-        <div className="mx-auto w-full max-w-[820px] px-6 py-6">
+      <div className={cx('min-w-0 flex-1 overflow-y-auto scroll-thin', !showDetailMobile && 'hidden md:block')}>
+        <div className="sticky top-0 z-10 flex h-11 items-center gap-2 border-b border-zinc-100 bg-white/90 px-4 backdrop-blur md:hidden">
+          <button
+            type="button"
+            onClick={() => { setEditing(null); setSelected(null); }}
+            className="-ml-1.5 inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[13px] font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+            aria-label="All skills"
+          >
+            <ChevronLeft className="size-4" />
+            All skills
+          </button>
+          <span className="min-w-0 flex-1 truncate text-right font-mono text-[12px] text-zinc-400">
+            {editing ? (editing === 'new' ? 'New skill' : editing.name) : current?.name}
+          </span>
+        </div>
+        <div className="mx-auto w-full max-w-[820px] px-4 py-5 sm:px-6 sm:py-6">
           {editing ? (
             <SkillForm skill={editing === 'new' ? null : editing} onDone={(name) => { setEditing(null); if (name) setSelected(name); }} />
           ) : current ? (
             <>
-              <div className="mb-4 flex items-start justify-between gap-4 border-b border-zinc-100 pb-4">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h2 className="font-mono text-[15px] font-semibold text-zinc-900">{current.name}</h2>
+              <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-zinc-100 pb-4">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="break-words font-mono text-[15px] font-semibold text-zinc-900">{current.name}</h2>
                     {current.builtin ? <Badge><Lock className="mr-1 inline size-3" />Built-in</Badge> : <Badge tone="blue">Custom</Badge>}
                   </div>
                   <p className="mt-1 text-[13px] text-zinc-500">{current.description}</p>
@@ -83,7 +99,9 @@ export function AgentSkills() {
                   </div>
                 )}
               </div>
-              <Markdown text={current.body || '_No instructions yet._'} />
+              <div className="min-w-0 break-words">
+                <Markdown text={current.body || '_No instructions yet._'} />
+              </div>
             </>
           ) : (
             <EmptyState icon={<BookOpen className="size-6" />} title="No skills" description="Skills are markdown playbooks the agent loads when a task needs them." />
@@ -94,14 +112,19 @@ export function AgentSkills() {
   );
 }
 
-function SkillGroup({ label, skills, current, onSelect, empty }: { label: string; skills: AgentSkill[]; current?: AgentSkill; onSelect: (name: string) => void; empty?: string }) {
+function SkillGroup({ label, skills, current, hasExplicitSelection, onSelect, empty }: { label: string; skills: AgentSkill[]; current?: AgentSkill; hasExplicitSelection: boolean; onSelect: (name: string) => void; empty?: string }) {
   return (
     <div className="mb-3">
       <div className="px-2.5 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[.06em] text-zinc-400">{label}</div>
       {!skills.length && empty && <p className="px-2.5 py-1 text-[12.5px] text-zinc-400">{empty}</p>}
       {skills.map((s) => (
-        <button key={s.name} onClick={() => onSelect(s.name)}
-          className={cx('block w-full rounded-[7px] px-2.5 py-1.5 text-left', current?.name === s.name ? 'bg-white shadow-sm ring-1 ring-zinc-200' : 'hover:bg-zinc-200/50')}>
+        <button key={s.name} type="button" onClick={() => onSelect(s.name)}
+          className={cx(
+            'block w-full rounded-[7px] px-2.5 py-1.5 text-left',
+            current?.name === s.name
+              ? (hasExplicitSelection ? 'bg-white shadow-sm ring-1 ring-zinc-200' : 'hover:bg-zinc-200/50 md:bg-white md:shadow-sm md:ring-1 md:ring-zinc-200')
+              : 'hover:bg-zinc-200/50',
+          )}>
           <div className="truncate font-mono text-[12.5px] text-zinc-800">{s.name}</div>
           <div className="line-clamp-2 text-[11.5px] leading-snug text-zinc-500">{s.description}</div>
         </button>

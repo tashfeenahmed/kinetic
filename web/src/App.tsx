@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ComponentType } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router';
+import { createBrowserRouter, RouterProvider, Navigate, Route, Routes, useLocation, useParams } from 'react-router';
 import { AuthProvider, useAuth } from './lib/auth.tsx';
 import { UiProvider, Loading } from './components/ui.tsx';
 import { AppLayout } from './components/Layout.tsx';
@@ -28,6 +28,9 @@ const WebhooksPage = page(() => import('./pages/Developers.tsx'), 'WebhooksPage'
 const SettingsPage = page(() => import('./pages/Settings.tsx'), 'SettingsPage');
 const HelpPage = page(() => import('./pages/Help.tsx'), 'HelpPage');
 const GtmTablePage = page(() => import('./gtm/index.tsx'), 'GtmTablePage');
+const TablesPage = page(() => import('./pages/Tables.tsx'), 'TablesPage');
+const NewTablePage = page(() => import('./pages/Tables.tsx'), 'NewTablePage');
+const NotFoundPage = page(() => import('./pages/NotFound.tsx'), 'NotFoundPage');
 const GtmSignalsPage = page(() => import('./gtm/index.tsx'), 'GtmSignalsPage');
 const GtmActivityPage = page(() => import('./gtm/index.tsx'), 'GtmActivityPage');
 const GtmFunctionsPage = page(() => import('./gtm/index.tsx'), 'GtmFunctionsPage');
@@ -63,6 +66,8 @@ function Gate() {
         <Route index element={<HomePage />} />
         <Route path="agent/:sessionId?" element={<AgentPage />} />
         <Route path="knowledge" element={<KnowledgePage />} />
+        <Route path="tables" element={<TablesPage />} />
+        <Route path="tables/new" element={<NewTablePage />} />
         <Route path="tables/:id" element={<GtmTablePage />} />
         <Route path="signals" element={<GtmSignalsPage />} />
         {/* Saved searches, Functions and Activity live under Settings; the old addresses redirect. */}
@@ -95,21 +100,19 @@ function Gate() {
         <Route path="reddit/accounts" element={<RedditPage />} />
         <Route path="reddit/settings" element={<RedditPage />} />
         <Route path="reddit/p/:projectId/:tab?" element={<RedditPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>
     </Suspense>
   );
 }
 
+// A data router lets campaign drafts block Back, Forward and in-app navigation consistently.
+const router = createBrowserRouter([{
+  path: '*',
+  element: <UiProvider><AuthProvider><Gate /></AuthProvider></UiProvider>,
+}]);
+
 export function App() {
-  return (
-    <BrowserRouter>
-      <UiProvider>
-        <AuthProvider>
-          <Gate />
-        </AuthProvider>
-      </UiProvider>
-    </BrowserRouter>
-  );
+  return <RouterProvider router={router} />;
 }

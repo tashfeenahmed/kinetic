@@ -1,9 +1,10 @@
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
+import { ArrowRight, Mail, MessagesSquare, Monitor, Server, Table2 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { api } from '../../lib/api.ts';
 import { fmtDateTime } from '../../lib/format.ts';
-import { Alert, Card, Loading, Stat, Table, Td, Th } from '../../components/ui.tsx';
+import { Alert, Badge, Card, Loading, Stat, Table, Td, Th } from '../../components/ui.tsx';
 import { Meter, SectionTitle, StatusBadge, useCompanionStatus, type LimitUse, type Run } from './shared.tsx';
 
 interface Stats {
@@ -14,27 +15,100 @@ interface Stats {
   pending_approvals: number;
 }
 
-/** Stats dashboard: limits used, jobs by status, 14-day activity, recent runs. */
+/** Stats dashboard: unified readiness banner, tool distinctions, limits used, 14-day activity, recent runs. */
 export function Overview() {
   const stats = useQuery({ queryKey: ['automations', 'stats'], queryFn: () => api.get<{ data: Stats }>('/api/automations/stats').then((r) => r.data), refetchInterval: 20_000 });
   const status = useCompanionStatus();
   if (stats.isLoading) return <Loading />;
   const s = stats.data;
   if (!s) return <Alert tone="red">Could not load automation stats.</Alert>;
-  const online = status.data?.online;
+  const online = !!status.data?.online;
+  const paused = !!status.data?.paused;
   const devices = status.data?.devices.length ?? 0;
 
   return (
     <div className="space-y-6">
-      {status.data?.paused && <Alert tone="yellow" title="All automations are paused">Resume them on the <Link className="underline" to="/automations/limits">Limits & safety</Link> tab.</Alert>}
-      {s.pending_approvals > 0 && <Alert tone="blue" title={`${s.pending_approvals} AI comment${s.pending_approvals === 1 ? '' : 's'} waiting for approval`} action={<Link to="/automations/approvals" className="shrink-0 text-[13px] font-medium underline">Review</Link>} />}
+      {paused && (
+        <Alert tone="yellow" title="All automations are paused" action={<Link className="shrink-0 text-[13px] font-medium underline" to="/automations/limits">Resume</Link>}>
+          No browser or scheduled automation tasks will run until you resume on Limits &amp; safety.
+        </Alert>
+      )}
+      {!paused && status.isSuccess && !devices && (
+        <Alert tone="yellow" title="No browser paired yet — server exports are available now"
+          action={<Link to="/automations/extension" className="shrink-0 text-[13px] font-medium underline">Pair browser</Link>}>
+          Server-side GitHub and Reddit exports (Search Export, User Profile &amp; Activity) work without the Companion extension. Browser-based exports, LinkedIn campaigns, and Reddit reply projects need a paired Chrome browser.
+        </Alert>
+      )}
+      {!paused && status.isSuccess && devices > 0 && !online && (
+        <Alert tone="yellow" title="Paired browser is offline"
+          action={<Link to="/automations/extension" className="shrink-0 text-[13px] font-medium underline">Check browser</Link>}>
+          Server-side exports can still run now. Browser exports and LinkedIn campaign actions queue until Chrome with Kinetic Companion is open.
+        </Alert>
+      )}
+      {s.pending_approvals > 0 && (
+        <Alert tone="blue" title={`${s.pending_approvals} AI comment${s.pending_approvals === 1 ? '' : 's'} waiting for approval`}
+          action={<Link to="/automations/approvals" className="shrink-0 text-[13px] font-medium underline">Review</Link>} />
+      )}
 
-      <div className="grid grid-cols-2 gap-4 rounded-2xl border border-zinc-200 bg-white p-5 sm:grid-cols-5">
-        <Stat label="Extension" value={devices ? (online ? 'Online' : 'Offline') : 'Not paired'} sub={devices ? `${devices} browser${devices === 1 ? '' : 's'}` : <Link to="/automations/extension" className="underline">Install</Link>} tone={devices && !online ? 'red' : undefined} />
+      <div className="grid grid-cols-2 gap-4 rounded-2xl border border-zinc-200 bg-white p-4 sm:grid-cols-5 sm:p-5">
+        <Stat label="Paired browser" value={paused ? 'Paused' : devices ? (online ? 'Online' : 'Offline') : 'Not paired'}
+          sub={devices ? `${devices} browser${devices === 1 ? '' : 's'}` : <Link to="/automations/extension" className="underline">Pair Companion</Link>}
+          tone={devices && !online ? 'red' : undefined} />
         <Stat label="Running" value={s.jobs.running + s.jobs.queued} sub={`${s.jobs.queued} queued`} />
         <Stat label="Paused" value={s.jobs.paused} />
         <Stat label="Completed" value={s.jobs.completed} />
         <Stat label="Failed" value={s.jobs.failed} tone={s.jobs.failed ? 'red' : undefined} />
+      </div>
+
+      {/* Clear runtime & output map across exports, Reddit reply projects, LinkedIn campaigns and Email campaigns */}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-4 text-[13px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-900"><Table2 className="size-4 text-zinc-500" />Reddit exports</span>
+            <Link to="/automations/catalogue" className="inline-flex items-center gap-1 text-[12.5px] font-medium text-zinc-800 hover:underline">Open catalogue <ArrowRight className="size-3.5" /></Link>
+          </div>
+          <p className="mt-1 text-zinc-600">Exports Reddit posts, comments, or user profiles into Kinetic tables.</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <Badge tone="green"><Server className="size-3" />Server: Search &amp; Users (ready now)</Badge>
+            <Badge tone={online ? 'green' : 'yellow'}><Monitor className="size-3" />Browser: Subreddits &amp; Commenters</Badge>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-zinc-200 bg-white p-4 text-[13px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-900"><MessagesSquare className="size-4 text-zinc-500" />Reddit reply projects</span>
+            <Link to="/reddit" className="inline-flex items-center gap-1 text-[12.5px] font-medium text-zinc-800 hover:underline">Open Reddit <ArrowRight className="size-3.5" /></Link>
+          </div>
+          <p className="mt-1 text-zinc-600">Scans conversations for your offer and writes manual reply drafts you review and post by hand.</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <Badge tone={online ? 'green' : 'yellow'}><Monitor className="size-3" />Paired browser + AI</Badge>
+            <Badge tone="gray">Output: Manual reply drafts</Badge>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-zinc-200 bg-white p-4 text-[13px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-900"><Monitor className="size-4 text-zinc-500" />LinkedIn campaigns</span>
+            <Link to="/automations/campaigns" className="inline-flex items-center gap-1 text-[12.5px] font-medium text-zinc-800 hover:underline">Open LinkedIn <ArrowRight className="size-3.5" /></Link>
+          </div>
+          <p className="mt-1 text-zinc-600">Automated profile visits, connection invites, and LinkedIn DMs within your daily caps.</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <Badge tone={online ? 'green' : 'yellow'}>Paired Chrome browser</Badge>
+            <Badge tone="gray">Output: LinkedIn outreach</Badge>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-zinc-200 bg-white p-4 text-[13px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-900"><Mail className="size-4 text-zinc-500" />Email campaigns</span>
+            <Link to="/campaigns" className="inline-flex items-center gap-1 text-[12.5px] font-medium text-zinc-800 hover:underline">Open Campaigns <ArrowRight className="size-3.5" /></Link>
+          </div>
+          <p className="mt-1 text-zinc-600">Multi-step cold email sequences sent from your connected sender mailboxes.</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <Badge tone="green"><Server className="size-3" />Server mailboxes (no extension)</Badge>
+            <Badge tone="gray">Output: Email sequences</Badge>
+          </div>
+        </div>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">

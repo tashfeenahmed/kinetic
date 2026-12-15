@@ -450,6 +450,66 @@ export function attachLeads(ctx: Ctx, workspaceId: number, campaignId: number, l
 }
 
 
+const KNOWN_LEAD_FILTER_KEYS = new Set(Object.keys(leadFilters.shape));
+const ARRAY_FILTER_KEYS = ['reply_category', 'email_provider', 'in_campaign_ids', 'not_in_campaign_ids', 'sender_email_ids'] as const;
+
+/**
+ * Selects every lead in `workspaceId` matching `rawFilters` using the exact same scoped filter
+ * logic as GET /api/leads (`leadWhere`), with no pagination truncation. Rejects empty, unknown,
+ * or malformed filters so a mis-specified filter can never silently select the full workspace.
+ */
+export function selectFilteredLeads(
+  ctx: Ctx,
+  workspaceId: number,
+  rawFilters: Record<string, unknown>,
+): { rows: Row[]; filters: z.infer<typeof leadFilters>; activeKeys: string[] } {
+  const cleaned: Record<string, unknown> = {};
+  for (const [k, raw] of Object.entries(rawFilters)) {
+    if (!KNOWN_LEAD_FILTER_KEYS.has(k)) {
+      throw badRequest(`Unknown lead filter "${k}".`);
+    }
+    const v = typeof raw === 'string' ? raw.trim() : raw;
+    if (v === '' || v == null || (Array.isArray(v) && v.length === 0)) {
+      throw badRequest(`Filter "${k}" cannot be empty.`);
+    }
+    cleaned[k] = v;
+  }
+  const filters = parse(leadFilters, cleaned);
+  for (const key of ['lead_list_id', 'campaign_id', 'tag_id'] as const) {
+    if (filters[key] !== undefined && filters[key] <= 0) {
+      throw badRequest(`Filter "${key}" must be a positive integer.`);
+    }
+  }
+  for (const key of ARRAY_FILTER_KEYS) {
+    if (key in cleaned && (!filters[key] || filters[key].length === 0)) {
+      throw badRequest(`Filter "${key}" is invalid or empty.`);
+    }
+  }
+  const { where, params, order } = leadWhere(ctx, workspaceId, filters);
+  // `where` always starts with `l.workspace_id = ?`; require at least one real filter predicate.
+  if (where.length <= 1) {
+    throw badRequest('Provide at least one active lead filter, or pass all: true for the full workspace.');
+  }
+  const activeKeys = Object.keys(cleaned).filter((k) => k !== 'sort');
+  const rows = ctx.db.all(`SELECT l.* FROM leads l WHERE ${where.join(' AND ')} ${order}`, params);
+  return { rows, filters, activeKeys };
+}
+
+/** Converts a lead DB row into a GTM table record (same columns as OutreachBridge.leadsForTable). */
+export function leadToTableRecord(l: Row): Record<string, unknown> {
+  return {
+    Email: l.email,
+    'First name': l.first_name,
+    'Last name': l.last_name,
+    'Full name': [l.first_name, l.last_name].filter(Boolean).join(' '),
+    Company: l.company,
+    Title: l.title,
+    'Company domain': domainOf(l.email),
+    'Lead status': l.status,
+    ...safeJson(l.custom_variables),
+  };
+}
+
 function safeJson(s: unknown): Record<string, unknown> {
   try { return JSON.parse(String(s || '{}')); } catch { return {}; }
 }

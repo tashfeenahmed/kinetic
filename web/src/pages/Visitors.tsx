@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, Eye, MousePointerClick, Radio, Search, Send, UserCheck } from 'lucide-react';
+import { Building2, Eye, Link2, MousePointerClick, Radio, Search, Send, UserCheck } from 'lucide-react';
 import { api, errorMessage, type Paginated } from '../lib/api.ts';
 import { fmtDateTime, fmtNumber, fmtRelative } from '../lib/format.ts';
 import { Page, PageHeader } from '../components/Layout.tsx';
@@ -32,20 +32,69 @@ interface FeedItem {
 }
 
 type Tab = 'companies' | 'people' | 'live' | 'sites' | 'settings';
+const VALID_TABS = new Set<Tab>(['companies', 'people', 'live', 'sites', 'settings']);
+
+function trackingSetupPath(pathname: string, search: string) {
+  const returnTo = `${pathname}${search}`;
+  return `/integrations?returnTo=${encodeURIComponent(returnTo)}#tracking`;
+}
 
 export function VisitorsPage() {
-  const [tab, setTab] = useState<Tab>('companies');
+  const location = useLocation();
+  const [params, setParams] = useSearchParams();
+  const tabParam = params.get('tab') as Tab | null;
+  const initialTab: Tab = tabParam && VALID_TABS.has(tabParam) ? tabParam : 'companies';
+  const [tab, setTab] = useState<Tab>(initialTab);
   const overview = useQuery({ queryKey: ['visitors', 'overview'], queryFn: () => api.get<Overview>('/api/visitors/overview'), refetchInterval: 30_000 });
   const o = overview.data;
   const noSites = o && o.sites === 0;
-  useEffect(() => { if (noSites) setTab('sites'); }, [noSites]);
+
+  useEffect(() => {
+    if (tabParam && VALID_TABS.has(tabParam) && tabParam !== tab) setTab(tabParam);
+  }, [tabParam]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (noSites && !tabParam) setTab('sites');
+  }, [noSites, tabParam]);
+
+  const changeTab = (nextTab: Tab) => {
+    setTab(nextTab);
+    const next = new URLSearchParams(params);
+    if (nextTab === 'companies') next.delete('tab');
+    else next.set('tab', nextTab);
+    setParams(next, { replace: true });
+  };
+
+  const trackingSetupTo = trackingSetupPath(location.pathname, location.search);
 
   return (
     <Page wide>
-      <PageHeader title="Visitors" subtitle="Companies and leads visiting your website — identified from their network and from email click-throughs, scored by intent." />
+      <PageHeader
+        title="Visitors"
+        subtitle="Companies and leads visiting your website — identified from their network and from email click-throughs, scored by intent."
+        actions={
+          <Link
+            to={trackingSetupTo}
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 text-[13px] font-medium text-slate-800 shadow-sm transition-colors hover:bg-slate-50"
+          >
+            <Link2 className="size-4 text-slate-500" />
+            Tracking public URL
+          </Link>
+        }
+      />
 
       {o && !o.tracking.reachable && <div className="mb-4"><TrackingNotice tracking={o.tracking} /></div>}
-      {o && o.tracking.reachable && !o.tracking.https && <div className="mb-4"><Alert tone="yellow" title="Tracking URL is not HTTPS">{o.tracking.problem}</Alert></div>}
+      {o && o.tracking.reachable && !o.tracking.https && (
+        <div className="mb-4">
+          <Alert
+            tone="yellow"
+            title="Tracking URL is not HTTPS"
+            action={<Link to={trackingSetupTo} className="whitespace-nowrap rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[13px] font-medium text-amber-900 hover:bg-amber-100/60">Set tracking URL</Link>}
+          >
+            {o.tracking.problem}
+          </Alert>
+        </div>
+      )}
 
       {o && (
         <div className="mb-5 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-200 sm:grid-cols-5">
@@ -57,7 +106,7 @@ export function VisitorsPage() {
         </div>
       )}
 
-      <Tabs className="mb-4" value={tab} onChange={(t) => setTab(t as Tab)} items={[
+      <Tabs className="mb-4" value={tab} onChange={(t) => changeTab(t as Tab)} items={[
         { id: 'companies', label: 'Companies', icon: <Building2 className="size-4" /> },
         { id: 'people', label: 'People', icon: <UserCheck className="size-4" /> },
         { id: 'live', label: 'Live', icon: <Radio className="size-4" /> },
@@ -75,10 +124,20 @@ export function VisitorsPage() {
 }
 
 export function TrackingNotice({ tracking }: { tracking: Tracking }) {
+  const location = useLocation();
+  const trackingSetupTo = trackingSetupPath(location.pathname, location.search);
   return (
-    <Alert tone="yellow" title="Your website can’t reach Kinetic yet">
+    <Alert
+      tone="yellow"
+      title="Your website can’t reach Kinetic yet"
+      action={
+        <Link to={trackingSetupTo} className="whitespace-nowrap rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[13px] font-medium text-amber-900 hover:bg-amber-100/60">
+          Set tracking URL
+        </Link>
+      }
+    >
       <p>{tracking.problem}</p>
-      <p className="mt-1.5">Quick option on the Pi: <code className="rounded bg-amber-100 px-1">cloudflared tunnel --url http://localhost:4400</code> (or a named tunnel on your own domain), then set <b>Tracking public URL</b> on the <Link to="/integrations" className="underline">Integrations</Link> page. Only <code className="rounded bg-amber-100 px-1">/v.js</code> and <code className="rounded bg-amber-100 px-1">/api/v/collect</code> need to be public.</p>
+      <p className="mt-1.5">Quick option on the Pi: <code className="rounded bg-amber-100 px-1">cloudflared tunnel --url http://localhost:4400</code> (or a named tunnel on your own domain), then set <b>Tracking public URL</b> on <Link to={trackingSetupTo} className="font-medium underline">Integrations</Link>. Only <code className="rounded bg-amber-100 px-1">/v.js</code> and <code className="rounded bg-amber-100 px-1">/api/v/collect</code> need to be public.</p>
     </Alert>
   );
 }

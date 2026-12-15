@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bookmark, ChevronDown, Plus, X } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
+import { useAuth } from '../../lib/auth.tsx';
 import { Button, cx, Field, Input, Menu, Modal, Popover, Select, useUi } from '../../components/ui.tsx';
 import { REPLY_LABELS } from '../../components/status.tsx';
 
@@ -214,6 +215,8 @@ interface View { id: number | string; name: string; filters: Record<string, unkn
 
 function ViewsMenu({ value, base, onApply }: { value: StatFilters; base: Record<string, string>; onApply: (f: Record<string, unknown>) => void }) {
   const qc = useQueryClient();
+  const { me } = useAuth();
+  const canEdit = me?.role !== 'viewer';
   const { toast, confirm } = useUi();
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState('');
@@ -228,6 +231,22 @@ function ViewsMenu({ value, base, onApply }: { value: StatFilters; base: Record<
   });
   const pick = (v: View) => { setActive(v); onApply(v.filters); };
   const saved = views.data ?? [];
+  const presetItems = (presets.data ?? []).map((p) => ({ label: p.name, onClick: () => pick(p) }));
+  const savedItems = saved.length ? ['divider' as const, ...saved.map((v) => ({ label: v.name, onClick: () => pick(v) }))] : [];
+  const editItems = canEdit ? [
+    'divider' as const,
+    { label: 'Save current filters as view…', disabled: !Object.keys(current).length, onClick: () => setSaving(true) },
+    ...(active && typeof active.id === 'number' ? [{
+      label: `Delete “${active.name}”`, danger: true,
+      onClick: async () => {
+        if (!(await confirm({ title: `Delete view “${active.name}”?`, message: 'Only the saved filter is removed.', confirmLabel: 'Delete', danger: true }))) return;
+        await api.del(`/api/lead-views/${active.id}`).catch((e) => toast(errorMessage(e), 'error'));
+        setActive(null);
+        qc.invalidateQueries({ queryKey: ['lead-views'] });
+      },
+    }] : []),
+  ] : [];
+  const items = [...presetItems, ...savedItems, ...editItems];
   return (
     <>
       <Menu
@@ -237,26 +256,14 @@ function ViewsMenu({ value, base, onApply }: { value: StatFilters; base: Record<
             <Bookmark className="size-3.5" /> {active?.name ?? 'Views'}
           </button>
         )}
-        items={[
-          ...(presets.data ?? []).map((p) => ({ label: p.name, onClick: () => pick(p) })),
-          ...(saved.length ? ['divider' as const, ...saved.map((v) => ({ label: v.name, onClick: () => pick(v) }))] : []),
-          'divider' as const,
-          { label: 'Save current filters as view…', disabled: !Object.keys(current).length, onClick: () => setSaving(true) },
-          ...(active && typeof active.id === 'number' ? [{
-            label: `Delete “${active.name}”`, danger: true,
-            onClick: async () => {
-              if (!(await confirm({ title: `Delete view “${active.name}”?`, message: 'Only the saved filter is removed.', confirmLabel: 'Delete', danger: true }))) return;
-              await api.del(`/api/lead-views/${active.id}`).catch((e) => toast(errorMessage(e), 'error'));
-              setActive(null);
-              qc.invalidateQueries({ queryKey: ['lead-views'] });
-            },
-          }] : []),
-        ]}
+        items={items.length ? items : [{ label: 'No saved views yet', disabled: true, onClick: () => {} }]}
       />
-      <Modal open={saving} onClose={() => setSaving(false)} title="Save view" size="sm"
-        footer={<><Button onClick={() => setSaving(false)}>Cancel</Button><Button variant="primary" loading={save.isPending} disabled={!name.trim()} onClick={() => save.mutate()}>Save</Button></>}>
-        <Field label="Name"><Input autoFocus value={name} placeholder="e.g. Warm, no reply" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) save.mutate(); }} /></Field>
-      </Modal>
+      {canEdit && (
+        <Modal open={saving} onClose={() => setSaving(false)} title="Save view" size="sm"
+          footer={<><Button onClick={() => setSaving(false)}>Cancel</Button><Button variant="primary" loading={save.isPending} disabled={!name.trim()} onClick={() => save.mutate()}>Save</Button></>}>
+          <Field label="Name"><Input autoFocus value={name} placeholder="e.g. Warm, no reply" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) save.mutate(); }} /></Field>
+        </Modal>
+      )}
     </>
   );
 }

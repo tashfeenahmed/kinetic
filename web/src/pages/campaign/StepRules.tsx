@@ -197,11 +197,12 @@ function ActionEditor({ a, onChange, stepCount, campaignId }: { a: Action; onCha
 const EMPTY: Branching = { rules: [], else: { type: 'continue' } };
 
 /** "Add condition" section of a step: readable if/then rows checked when the next step is due. */
-export function StepRulesEditor({ campaign, branching, onChange, stepIndex, stepCount, nextWait }: {
-  campaign: Campaign; branching?: Branching | null; onChange: (b: Branching | null) => void; stepIndex: number; stepCount: number; nextWait: number | null;
+export function StepRulesEditor({ campaign, branching, onChange, stepIndex, stepCount, nextWait, readOnly }: {
+  campaign: Campaign; branching?: Branching | null; onChange: (b: Branching | null) => void; stepIndex: number; stepCount: number; nextWait: number | null; readOnly?: boolean;
 }) {
   const b = branching ?? EMPTY;
   const set = (patch: Partial<Branching>) => {
+    if (readOnly) return;
     const next = { ...b, ...patch };
     onChange(next.rules.length || next.else.type !== 'continue' || next.max_visits || next.check_after_days !== undefined ? next : null);
   };
@@ -210,6 +211,15 @@ export function StepRulesEditor({ campaign, branching, onChange, stepIndex, step
   const when = isLast
     ? `${b.check_after_days ?? 3} day(s) after this step`
     : `when Step ${stepIndex + 2} is due (${nextWait ?? 0} day${nextWait === 1 ? '' : 's'} after this step)`;
+
+  if (readOnly) {
+    return (
+      <div className="space-y-2 rounded-lg border border-slate-200 p-4">
+        <div className="flex items-center gap-1.5 text-sm font-medium text-slate-800"><GitBranch className="size-4 text-violet-500" />Conditions</div>
+        {hasRules(branching) ? <RuleSummary branching={branching} /> : <div className="text-xs text-slate-500">No conditions configured for this step.</div>}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-2 rounded-lg border border-slate-200 p-4">

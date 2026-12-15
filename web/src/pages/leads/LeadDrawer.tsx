@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ban, Mail, MailOpen, MessageSquare, MoreHorizontal, Pencil, Plus, Send, ShieldCheck, Trash2, UserX, X } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
+import { useAuth } from '../../lib/auth.tsx';
 import { avatarColor, fmtDateTime, fmtNumber, fullName, initials } from '../../lib/format.ts';
 import { Badge, Button, cx, Drawer, EmptyState, Loading, Menu, useUi } from '../../components/ui.tsx';
 import { CampaignLeadStatus, CampaignStatus, LeadStatus, ReplyCategory } from '../../components/status.tsx';
@@ -14,6 +15,8 @@ interface TimelineItem { kind: 'sent' | 'reply'; at: string; subject: string; ca
 
 export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose: () => void }) {
   const qc = useQueryClient();
+  const { me } = useAuth();
+  const canEdit = me?.role !== 'viewer';
   const { toast, confirm } = useUi();
   const [editing, setEditing] = useState(false);
   const [tagging, setTagging] = useState(false);
@@ -60,7 +63,7 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
         onClose={onClose}
         title={l ? fullName(l) : 'Lead'}
         subtitle={l?.email}
-        actions={l && (
+        actions={l && (canEdit ? (
           <>
             <Button size="sm" icon={<ShieldCheck className="size-3.5" />} loading={verify.isPending} disabled={l.status === 'unsubscribed'} onClick={() => verify.mutate()}>Verify</Button>
             <Button size="sm" icon={<Pencil className="size-3.5" />} onClick={() => setEditing(true)}>Edit</Button>
@@ -92,7 +95,7 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
               ]}
             />
           </>
-        )}
+        ) : <Badge tone="gray">View-only</Badge>)}
       >
         {!l ? <Loading /> : (
           <div className="space-y-7">
@@ -103,6 +106,12 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
                 <div className="mt-1 text-sm text-slate-500">{[l.title, l.company].filter(Boolean).join(' at ') || 'No company details'}</div>
               </div>
             </div>
+
+            {!canEdit && (
+              <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                View-only access — ask a workspace admin for editor access to edit, verify, tag, or delete leads.
+              </p>
+            )}
 
             {l.suppressed && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-800">
@@ -139,14 +148,14 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
             <section>
               <div className="mb-2 flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-slate-900">Tags</h3>
-                <Button size="sm" variant="ghost" icon={<Plus className="size-4" />} onClick={() => setTagging(true)}>Add tag</Button>
+                {canEdit && <Button size="sm" variant="ghost" icon={<Plus className="size-4" />} onClick={() => setTagging(true)}>Add tag</Button>}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {l.tags.length === 0 && <span className="text-sm text-slate-400">No tags</span>}
                 {l.tags.map((t) => (
-                  <span key={t.id} className="inline-flex items-center gap-1 rounded-md bg-slate-100 py-0.5 pl-2 pr-1 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-200">
+                  <span key={t.id} className={cx('inline-flex items-center gap-1 rounded-md bg-slate-100 py-0.5 pl-2 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-200', canEdit ? 'pr-1' : 'pr-2')}>
                     {t.name}
-                    <button onClick={() => removeTag(t.id)} className="rounded p-0.5 hover:bg-slate-200" aria-label={`Remove ${t.name}`}><X className="size-3" /></button>
+                    {canEdit && <button onClick={() => removeTag(t.id)} className="rounded p-0.5 hover:bg-slate-200" aria-label={`Remove ${t.name}`}><X className="size-3" /></button>}
                   </span>
                 ))}
               </div>
@@ -197,10 +206,14 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
           </div>
         )}
       </Drawer>
-      <LeadFormModal open={editing} onClose={() => setEditing(false)} lead={l} />
-      <TagPickerModal open={tagging} onClose={() => setTagging(false)} title="Add tag" confirmLabel="Add tag"
-        onPick={async (tagId) => { await api.post('/api/tags/attach-to-leads', { tag_ids: [tagId], lead_ids: [leadId] }); refresh(); }} />
-      <AddToCampaignModal open={adding} onClose={() => setAdding(false)} leadIds={leadId ? [leadId] : []} />
+      {canEdit && (
+        <>
+          <LeadFormModal open={editing} onClose={() => setEditing(false)} lead={l} />
+          <TagPickerModal open={tagging} onClose={() => setTagging(false)} title="Add tag" confirmLabel="Add tag"
+            onPick={async (tagId) => { await api.post('/api/tags/attach-to-leads', { tag_ids: [tagId], lead_ids: [leadId] }); refresh(); }} />
+          <AddToCampaignModal open={adding} onClose={() => setAdding(false)} leadIds={leadId ? [leadId] : []} />
+        </>
+      )}
     </>
   );
 }

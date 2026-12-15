@@ -1,11 +1,13 @@
+import { buildAiSetupUrl, useTransientDraft } from '../../lib/promptDraft.ts';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUp, BookOpen, ChevronDown, ChevronRight, ExternalLink, Globe, Hand, PanelLeftClose, PanelLeft,
-  Plus, Search, ShieldAlert, Square, Table2, Trash2, Wrench,
+  Plus, Search, ShieldAlert, Square, Table2, Trash2, Wrench, X,
 } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
+import { useAuth } from '../../lib/auth.tsx';
 import { useEventStream } from '../../lib/useEventStream.ts';
 import { fmtRelative } from '../../lib/format.ts';
 import { Button, Shimmer, cx, useUi } from '../../components/ui.tsx';
@@ -21,31 +23,84 @@ const STARTERS = [
   'Summarise unread replies in my inbox',
 ];
 
-export function useAgentConfig() {
-  return useQuery({ queryKey: ['agent-config'], queryFn: () => api.get('/api/agent/config').then((r) => r.data as AgentConfig), staleTime: 5 * 60_000 });
+function readHistoryPref() {
+  try { return localStorage.getItem('k:agent-history') !== 'closed'; } catch { return true; }
 }
 
-/** Chat history (left) + conversation. */
+function writeHistoryPref(open: boolean) {
+  try { localStorage.setItem('k:agent-history', open ? 'open' : 'closed'); } catch { /* private mode */ }
+}
+
+export function useAgentConfig() {
+  return useQuery({
+    queryKey: ['agent-config'],
+    queryFn: () => api.get('/api/agent/config').then((r) => r.data as AgentConfig),
+    staleTime: 60_000,
+    refetchOnMount: 'always',
+  });
+}
+
+/** Chat history (left on desktop, slide-over drawer on mobile) + conversation. */
 export function AgentChat({ sessionId }: { sessionId: number | null }) {
-  const [historyOpen, setHistoryOpen] = useState(() => localStorage.getItem('k:agent-history') !== 'closed');
-  const toggleHistory = () => setHistoryOpen((o) => { localStorage.setItem('k:agent-history', o ? 'closed' : 'open'); return !o; });
+  const [historyOpen, setHistoryOpen] = useState(readHistoryPref);
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+
+  const toggleHistory = () => setHistoryOpen((o) => { writeHistoryPref(!o); return !o; });
+  const openMobileHistory = () => setMobileHistoryOpen(true);
+  const closeMobileHistory = () => setMobileHistoryOpen(false);
+
+  useEffect(() => { setMobileHistoryOpen(false); }, [sessionId]);
+
+  useEffect(() => {
+    if (!mobileHistoryOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobileHistoryOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileHistoryOpen]);
+
   return (
-    <div className="flex min-h-0 flex-1">
-      {historyOpen && <History sessionId={sessionId} onClose={toggleHistory} />}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {sessionId ? <Conversation key={sessionId} sessionId={sessionId} historyOpen={historyOpen} toggleHistory={toggleHistory} />
-          : <NewChat historyOpen={historyOpen} toggleHistory={toggleHistory} />}
+    <div className="flex min-h-0 flex-1 overflow-x-hidden">
+      {historyOpen && (
+        <div className="hidden md:flex">
+          <History sessionId={sessionId} onClose={toggleHistory} />
+        </div>
+      )}
+      {mobileHistoryOpen && (
+        <div
+          className="fixed inset-0 z-40 flex bg-slate-900/30 md:hidden"
+          onMouseDown={(e) => { if (e.target === e.currentTarget) closeMobileHistory(); }}
+        >
+          <div role="dialog" aria-modal="true" aria-label="Chat history" className="flex h-full w-[280px] max-w-[85vw]">
+            <History sessionId={sessionId} onClose={closeMobileHistory} onNavigate={closeMobileHistory} mobile />
+          </div>
+          <button
+            type="button"
+            className="m-3 h-fit rounded-md bg-white p-1.5 text-zinc-700 shadow-sm"
+            onClick={closeMobileHistory}
+            aria-label="Close chat history"
+          >
+            <X className="size-5" />
+          </button>
+        </div>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
+        {sessionId
+          ? <Conversation key={sessionId} sessionId={sessionId} historyOpen={historyOpen} toggleHistory={toggleHistory} openMobileHistory={openMobileHistory} />
+          : <NewChat historyOpen={historyOpen} toggleHistory={toggleHistory} openMobileHistory={openMobileHistory} />}
       </div>
     </div>
   );
 }
 
-function History({ sessionId, onClose }: { sessionId: number | null; onClose: () => void }) {
+function History({ sessionId, onClose, onNavigate, mobile }: { sessionId: number | null; onClose: () => void; onNavigate?: () => void; mobile?: boolean }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const { me } = useAuth();
+  const isViewer = me?.role === 'viewer';
   const { confirm, toast } = useUi();
   const sessions = useQuery({ queryKey: ['agent-sessions'], queryFn: () => api.get('/api/agent/sessions').then((r) => r.data as AgentSession[]), refetchInterval: 15_000 });
   const remove = async (s: AgentSession) => {
+    if (isViewer) return;
     if (!(await confirm({ title: `Delete “${s.title}”?`, message: 'The conversation is deleted. Tables and campaigns it created are kept.', confirmLabel: 'Delete chat', danger: true }))) return;
     try {
       await api.del(`/api/agent/sessions/${s.id}`);
@@ -54,25 +109,43 @@ function History({ sessionId, onClose }: { sessionId: number | null; onClose: ()
     } catch (e) { toast(errorMessage(e), 'error'); }
   };
   return (
-    <aside className="flex w-[248px] shrink-0 flex-col border-r border-zinc-200/80 bg-[#fafafa]">
+    <aside className={cx('flex h-full shrink-0 flex-col border-r border-zinc-200/80 bg-[#fafafa]', mobile ? 'w-full' : 'w-[248px]')}>
       <div className="flex h-11 items-center gap-1 px-2">
-        <button onClick={() => navigate('/agent')} className="flex h-8 flex-1 items-center gap-2 rounded-[7px] px-2.5 text-[13px] font-medium text-zinc-700 hover:bg-zinc-200/50">
-          <Plus className="size-4" /> New chat
-        </button>
-        <button onClick={onClose} className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/60" title="Hide chat history" aria-label="Hide chat history"><PanelLeftClose className="size-4" /></button>
+        {!isViewer ? (
+          <button
+            type="button"
+            onClick={() => { navigate('/agent'); onNavigate?.(); }}
+            className="flex h-8 flex-1 items-center gap-2 rounded-[7px] px-2.5 text-[13px] font-medium text-zinc-700 hover:bg-zinc-200/50"
+          >
+            <Plus className="size-4" /> New chat
+          </button>
+        ) : (
+          <span className="flex-1 px-2.5 text-[13px] font-medium text-zinc-700">Chat history</span>
+        )}
+        <button type="button" onClick={onClose} className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/60" title="Hide chat history" aria-label="Hide chat history"><PanelLeftClose className="size-4" /></button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 scroll-thin">
         {sessions.data?.length === 0 && <p className="px-2.5 py-2 text-[12.5px] text-zinc-400">No chats yet</p>}
         {sessions.data?.map((s) => (
           <div key={s.id} className={cx('group flex items-center rounded-[7px]', s.id === sessionId ? 'bg-white shadow-sm ring-1 ring-zinc-200' : 'hover:bg-zinc-200/50')}>
-            <Link to={`/agent/${s.id}`} className="min-w-0 flex-1 px-2.5 py-1.5">
+            <Link to={`/agent/${s.id}`} onClick={onNavigate} className="min-w-0 flex-1 px-2.5 py-1.5">
               <div className="flex items-center gap-1.5">
                 {s.status === 'waiting' && <Hand className="size-3 shrink-0 text-amber-500" />}
                 <span className="truncate text-[13px] text-zinc-800">{s.status === 'running' ? <Shimmer>{s.title}</Shimmer> : s.title}</span>
               </div>
               <div className="text-[11.5px] text-zinc-400">{fmtRelative(s.updated_at)}</div>
             </Link>
-            <button onClick={() => remove(s)} className="mr-1 hidden rounded p-1 text-zinc-400 hover:bg-zinc-200 hover:text-red-600 group-hover:block" title="Delete chat" aria-label="Delete chat"><Trash2 className="size-3.5" /></button>
+            {!isViewer && (
+              <button
+                type="button"
+                onClick={() => remove(s)}
+                className={cx('mr-1 rounded p-1 text-zinc-400 hover:bg-zinc-200 hover:text-red-600', mobile ? 'block' : 'hidden group-hover:block')}
+                title="Delete chat"
+                aria-label="Delete chat"
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            )}
           </div>
         ))}
       </div>
@@ -80,48 +153,112 @@ function History({ sessionId, onClose }: { sessionId: number | null; onClose: ()
   );
 }
 
-function TopBar({ title, historyOpen, toggleHistory, right }: { title: string; historyOpen: boolean; toggleHistory: () => void; right?: ReactNode }) {
+function TopBar({ title, historyOpen, toggleHistory, openMobileHistory, right }: {
+  title: string; historyOpen: boolean; toggleHistory: () => void; openMobileHistory: () => void; right?: ReactNode;
+}) {
   return (
     <div className="flex h-11 shrink-0 items-center gap-2 border-b border-zinc-100 px-3">
-      {!historyOpen && <button onClick={toggleHistory} className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100" title="Show chat history" aria-label="Show chat history"><PanelLeft className="size-4" /></button>}
+      <button type="button" onClick={openMobileHistory} className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 md:hidden" title="Chat history" aria-label="Open chat history">
+        <PanelLeft className="size-4" />
+      </button>
+      {!historyOpen && (
+        <button type="button" onClick={toggleHistory} className="hidden rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 md:inline-flex" title="Show chat history" aria-label="Show chat history">
+          <PanelLeft className="size-4" />
+        </button>
+      )}
       <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-zinc-800">{title}</span>
       {right}
     </div>
   );
 }
 
-function NewChat({ historyOpen, toggleHistory }: { historyOpen: boolean; toggleHistory: () => void }) {
+function NewChat({ historyOpen, toggleHistory, openMobileHistory }: { historyOpen: boolean; toggleHistory: () => void; openMobileHistory: () => void }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const qc = useQueryClient();
+  const { me } = useAuth();
+  const isViewer = me?.role === 'viewer';
   const { toast } = useUi();
   const config = useAgentConfig();
   const [model, setModel] = useState('');
   const [busy, setBusy] = useState(false);
-  const start = async (text: string) => {
+  const draftKey = me ? `${me.id}:${me.current_workspace_id}:new` : null;
+  const [text, setText, clearDraft] = useTransientDraft(draftKey);
+
+  const connectAiTo = buildAiSetupUrl(location.pathname, location.search);
+  const noAi = config.data != null && !config.data.aiReady;
+  const configLoaded = config.data != null;
+
+  const start = async (prompt: string) => {
+    const trimmed = prompt.trim();
+    if (isViewer || busy || !configLoaded) return;
+    if (!config.data?.aiReady) {
+      if (trimmed) setText(trimmed);
+      navigate(connectAiTo);
+      return;
+    }
+    if (!trimmed) return;
     setBusy(true);
     try {
-      const r = await api.post('/api/agent/sessions', { message: text, model: model || null });
+      const r = await api.post('/api/agent/sessions', { message: trimmed, model: model || null });
+      clearDraft();
       await qc.invalidateQueries({ queryKey: ['agent-sessions'] });
       navigate(`/agent/${r.data.id}`);
     } catch (e) { toast(errorMessage(e), 'error'); setBusy(false); }
   };
+
+  if (isViewer) {
+    return (
+      <>
+        <TopBar title="Agent" historyOpen={historyOpen} toggleHistory={toggleHistory} openMobileHistory={openMobileHistory} />
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-10 text-center">
+          <div className="w-full max-w-[440px]">
+            <h1 className="text-[18px] font-semibold tracking-tight text-zinc-900">Read-only access</h1>
+            <p className="mt-1.5 text-[13.5px] text-zinc-500">Viewers can open existing conversations from chat history, but cannot start new agent chats.</p>
+          </div>
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
-      <TopBar title="New chat" historyOpen={historyOpen} toggleHistory={toggleHistory} />
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-10">
+      <TopBar title="New chat" historyOpen={historyOpen} toggleHistory={toggleHistory} openMobileHistory={openMobileHistory} />
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-3 py-6 sm:px-4 sm:py-10">
         <div className="w-full max-w-[680px]">
           <div className="mb-6 text-center">
             <h1 className="text-[22px] font-semibold tracking-tight text-zinc-900">What should we build?</h1>
           </div>
-          {config.data && !config.data.aiReady && (
-            <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
-              Add an OpenRouter key (or a local model URL) on the <Link to="/integrations" className="font-medium underline">Integrations</Link> page to use the agent.
+          {noAi && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
+              <span className="min-w-0 flex-1">
+                Add an OpenRouter key (or a local model URL) to use the agent.{text.trim() ? ' Your prompt will be here when you return.' : ''}
+              </span>
             </div>
           )}
-          <Composer onSend={start} busy={busy} model={model} setModel={setModel} config={config.data} autoFocus />
+          <Composer
+            text={text}
+            onTextChange={setText}
+            onSend={start}
+            busy={busy}
+            model={model}
+            setModel={setModel}
+            config={config.data}
+            noAi={noAi}
+            connectAiTo={connectAiTo}
+            autoFocus
+          />
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             {STARTERS.map((s) => (
-              <button key={s} disabled={busy} onClick={() => start(s)} className="rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50">{s}</button>
+              <button
+                key={s}
+                type="button"
+                disabled={busy || !configLoaded}
+                onClick={() => void start(s)}
+                className="max-w-full rounded-2xl border border-zinc-200 bg-white px-3 py-1.5 text-center text-[12.5px] text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
+              >
+                {s}
+              </button>
             ))}
           </div>
         </div>
@@ -130,11 +267,13 @@ function NewChat({ historyOpen, toggleHistory }: { historyOpen: boolean; toggleH
   );
 }
 
-function Composer({ onSend, onStop, busy, running, model, setModel, config, autoFocus, placeholder }: {
+function Composer({ text, onTextChange, onSend, onStop, busy, running, model, setModel, config, noAi, connectAiTo, autoFocus, placeholder }: {
+  text: string; onTextChange: (v: string) => void;
   onSend: (text: string) => void | Promise<void>; onStop?: () => void; busy?: boolean; running?: boolean;
-  model: string; setModel: (m: string) => void; config?: AgentConfig; autoFocus?: boolean; placeholder?: string;
+  model: string; setModel: (m: string) => void; config?: AgentConfig; noAi?: boolean; connectAiTo?: string;
+  autoFocus?: boolean; placeholder?: string;
 }) {
-  const [text, setText] = useState('');
+  const navigate = useNavigate();
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -143,35 +282,43 @@ function Composer({ onSend, onStop, busy, running, model, setModel, config, auto
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   }, [text]);
   const send = () => {
+    if (busy || running) return;
+    if (noAi && connectAiTo) {
+      navigate(connectAiTo);
+      return;
+    }
+    if (!config?.aiReady) return;
     const t = text.trim();
-    if (!t || busy || running) return;
-    setText('');
+    if (!t) return;
     void onSend(t);
   };
   const defaultLabel = config ? `Default · ${config.defaultModel.split('/').pop()}` : 'Default model';
   return (
     <div className="rounded-xl border border-zinc-200 bg-white shadow-sm focus-within:border-zinc-300 focus-within:ring-2 focus-within:ring-zinc-900/5">
       <textarea
-        ref={ref} rows={2} value={text} autoFocus={autoFocus} onChange={(e) => setText(e.target.value)}
+        ref={ref} rows={2} value={text} autoFocus={autoFocus} onChange={(e) => onTextChange(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
         placeholder={placeholder ?? 'Ask the agent to build, enrich, find or draft…'}
         className="block w-full resize-none rounded-t-xl bg-transparent px-3.5 pt-3 text-[13.5px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
       />
-      <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1">
-        <div className="relative flex items-center">
+      <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
+        <div className="relative flex min-w-0 flex-1 items-center sm:flex-initial">
           <select value={model} onChange={(e) => setModel(e.target.value)} title="Model for this chat"
-            className="h-7 max-w-[220px] appearance-none truncate rounded-md border border-transparent bg-zinc-100 pl-2 pr-6 py-0 text-[12px] leading-7 text-zinc-700 hover:bg-zinc-200/70 focus:outline-none">
+            className="h-7 w-full min-w-0 max-w-[220px] appearance-none truncate rounded-md border border-transparent bg-zinc-100 pl-2 pr-6 py-0 text-[12px] leading-7 text-zinc-700 hover:bg-zinc-200/70 focus:outline-none">
             <option value="">{defaultLabel}</option>
             {config?.models.slice(0, 60).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
             {model && !config?.models.some((m) => m.id === model) && <option value={model}>{model}</option>}
           </select>
           <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
         </div>
-        <span className="flex-1" />
         {running ? (
-          <button onClick={onStop} className="flex size-8 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-700" title="Stop" aria-label="Stop"><Square className="size-3.5 fill-current" /></button>
+          <button type="button" onClick={onStop} className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-700" title="Stop" aria-label="Stop"><Square className="size-3.5 fill-current" /></button>
+        ) : noAi && connectAiTo ? (
+          <Link to={connectAiTo} className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900 px-3 text-[12.5px] font-medium text-white hover:bg-zinc-800">
+            Connect AI
+          </Link>
         ) : (
-          <button onClick={send} disabled={!text.trim() || busy} className="flex size-8 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-700 disabled:bg-zinc-200 disabled:text-zinc-400" title="Send (Enter)" aria-label="Send">
+          <button type="button" onClick={send} disabled={!text.trim() || busy || !config?.aiReady} className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-700 disabled:bg-zinc-200 disabled:text-zinc-400" title="Send (Enter)" aria-label="Send">
             <ArrowUp className="size-4" />
           </button>
         )}
@@ -201,19 +348,31 @@ function useSessionStream(sessionId: number) {
   }, () => { void qc.invalidateQueries({ queryKey: ['agent-session', sessionId] }); });
 }
 
-function Conversation({ sessionId, historyOpen, toggleHistory }: { sessionId: number; historyOpen: boolean; toggleHistory: () => void }) {
+function Conversation({ sessionId, historyOpen, toggleHistory, openMobileHistory }: {
+  sessionId: number; historyOpen: boolean; toggleHistory: () => void; openMobileHistory: () => void;
+}) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { me } = useAuth();
+  const isViewer = me?.role === 'viewer';
   const { toast } = useUi();
   const config = useAgentConfig();
   const q = useQuery({ queryKey: ['agent-session', sessionId], queryFn: () => api.get(`/api/agent/sessions/${sessionId}`).then((r) => r.data as AgentSession) });
   useSessionStream(sessionId);
   const s = q.data;
   const [model, setModel] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const draftKey = me ? `${me.id}:${me.current_workspace_id}:session:${sessionId}` : null;
+  const [text, setText, clearDraft] = useTransientDraft(draftKey);
   const chosenModel = model ?? s?.model ?? '';
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const messages = s?.messages ?? [];
   const running = s?.status === 'running';
+
+  const connectAiTo = buildAiSetupUrl(location.pathname, location.search);
+  const noAi = config.data != null && !config.data.aiReady;
 
   useEffect(() => {
     const el = scroller.current;
@@ -222,11 +381,26 @@ function Conversation({ sessionId, historyOpen, toggleHistory }: { sessionId: nu
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['agent-session', sessionId] });
   const send = async (content: string) => {
+    if (isViewer || sending || !config.data) return;
+    if (!config.data.aiReady) {
+      if (content.trim()) setText(content);
+      navigate(connectAiTo);
+      return;
+    }
     stick.current = true;
-    try { await api.post(`/api/agent/sessions/${sessionId}/messages`, { content, model: chosenModel || null }); await refresh(); } catch (e) { toast(errorMessage(e), 'error'); }
+    setSending(true);
+    try {
+      await api.post(`/api/agent/sessions/${sessionId}/messages`, { content, model: chosenModel || null });
+      clearDraft();
+      await refresh();
+    } catch (e) { toast(errorMessage(e), 'error'); } finally { setSending(false); }
   };
-  const stop = async () => { try { await api.post(`/api/agent/sessions/${sessionId}/stop`); await refresh(); } catch (e) { toast(errorMessage(e), 'error'); } };
+  const stop = async () => {
+    if (isViewer) return;
+    try { await api.post(`/api/agent/sessions/${sessionId}/stop`); await refresh(); } catch (e) { toast(errorMessage(e), 'error'); }
+  };
   const answer = async (messageId: number, body: { answer?: string; approve?: boolean }) => {
+    if (isViewer) return;
     stick.current = true;
     try { await api.post(`/api/agent/sessions/${sessionId}/answer`, { message_id: messageId, ...body }); await refresh(); } catch (e) { toast(errorMessage(e), 'error'); }
   };
@@ -235,29 +409,55 @@ function Conversation({ sessionId, historyOpen, toggleHistory }: { sessionId: nu
   const lastTool = messages.at(-1);
   const thinking = running && !(lastTool?.role === 'tool' && lastTool.status === 'running');
 
-  if (q.isError) return <div className="p-8 text-[13.5px] text-zinc-500">This chat could not be loaded. <Link to="/agent" className="text-brand-600">Start a new one</Link>.</div>;
+  if (q.isError) return (
+    <>
+      <TopBar title="Chat" historyOpen={historyOpen} toggleHistory={toggleHistory} openMobileHistory={openMobileHistory} />
+      <div className="p-8 text-[13.5px] text-zinc-500">
+        This chat could not be loaded.{!isViewer && <> <Link to="/agent" className="text-brand-600">Start a new one</Link>.</>}
+      </div>
+    </>
+  );
 
   return (
     <>
-      <TopBar title={s?.title ?? 'Loading…'} historyOpen={historyOpen} toggleHistory={toggleHistory}
-        right={s && <span className="shrink-0 text-[11.5px] text-zinc-400" title={`${s.usage.prompt_tokens.toLocaleString()} prompt + ${s.usage.completion_tokens.toLocaleString()} completion tokens`}>
+      <TopBar title={s?.title ?? 'Loading…'} historyOpen={historyOpen} toggleHistory={toggleHistory} openMobileHistory={openMobileHistory}
+        right={s && <span className="hidden shrink-0 text-[11.5px] text-zinc-400 sm:inline" title={`${s.usage.prompt_tokens.toLocaleString()} prompt + ${s.usage.completion_tokens.toLocaleString()} completion tokens`}>
           {(s.usage.prompt_tokens + s.usage.completion_tokens).toLocaleString()} tokens{s.usage.cost_usd > 0 ? ` · $${s.usage.cost_usd.toFixed(s.usage.cost_usd < 0.1 ? 4 : 2)}` : ''}
         </span>} />
       <div ref={scroller} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} className="min-h-0 flex-1 overflow-y-auto scroll-thin">
-        <div className="mx-auto w-full max-w-[760px] px-4 py-6">
+        <div className="mx-auto w-full max-w-[760px] px-3 py-6 sm:px-4">
           {items.map((it) => it.kind === 'user'
-            ? <div key={it.msg.id} className="mb-5 flex justify-end"><div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-zinc-100 px-3.5 py-2 text-[13.5px] text-zinc-900">{it.msg.content}</div></div>
-            : <AssistantTurn key={it.key} messages={it.msgs} onAnswer={answer} />)}
+            ? <div key={it.msg.id} className="mb-5 flex justify-end"><div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-zinc-100 px-3.5 py-2 text-[13.5px] text-zinc-900">{it.msg.content}</div></div>
+            : <AssistantTurn key={it.key} messages={it.msgs} onAnswer={answer} readOnly={isViewer} />)}
           {thinking && <div className="py-1 text-[13px]"><Shimmer>Thinking…</Shimmer></div>}
           {s?.status === 'error' && s.error && !messages.at(-1)?.meta?.error && <div className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-700">{s.error}</div>}
         </div>
       </div>
-      <div className="shrink-0 px-4 pb-4">
-        <div className="mx-auto w-full max-w-[760px]">
-          <Composer onSend={send} onStop={stop} running={running} model={chosenModel} setModel={setModel} config={config.data}
-            placeholder={s?.status === 'waiting' ? 'Answer above, or type to move on…' : undefined} />
+      {!isViewer && (
+        <div className="shrink-0 px-3 pb-3 sm:px-4 sm:pb-4">
+          <div className="mx-auto w-full max-w-[760px]">
+            {noAi && (
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900">
+                <span className="min-w-0 flex-1">Connect an AI key to continue this chat.{text.trim() ? ' Your message will be here when you return.' : ''}</span>
+              </div>
+            )}
+            <Composer
+              text={text}
+              onTextChange={setText}
+              onSend={send}
+              onStop={stop}
+              busy={sending}
+              running={running}
+              model={chosenModel}
+              setModel={setModel}
+              config={config.data}
+              noAi={noAi}
+              connectAiTo={connectAiTo}
+              placeholder={s?.status === 'waiting' ? 'Answer above, or type to move on…' : undefined}
+            />
+          </div>
         </div>
-      </div>
+      )}
     </>
   );
 }
@@ -276,14 +476,14 @@ function groupMessages(msgs: AgentMessage[]): Item[] {
   return out;
 }
 
-function AssistantTurn({ messages, onAnswer }: { messages: AgentMessage[]; onAnswer: (id: number, b: { answer?: string; approve?: boolean }) => Promise<void> }) {
+function AssistantTurn({ messages, onAnswer, readOnly }: { messages: AgentMessage[]; onAnswer: (id: number, b: { answer?: string; approve?: boolean }) => Promise<void>; readOnly?: boolean }) {
   return (
     <div className="mb-5 flex flex-col gap-1">
       {messages.map((m) => {
         if (m.role === 'assistant') return m.content.trim()
           ? <div key={m.id} className={cx('py-0.5', m.meta?.error && 'text-red-700')}><Markdown text={m.content} /></div>
           : null;
-        if (m.status === 'waiting' && m.meta.pause) return <PauseCard key={m.id} msg={m} onAnswer={onAnswer} />;
+        if (m.status === 'waiting' && m.meta.pause) return <PauseCard key={m.id} msg={m} onAnswer={onAnswer} readOnly={readOnly} />;
         return <ToolStep key={m.id} msg={m} />;
       })}
     </div>
@@ -335,11 +535,15 @@ function Pre({ label, text }: { label: string; text: string }) {
   );
 }
 
-function PauseCard({ msg, onAnswer }: { msg: AgentMessage; onAnswer: (id: number, b: { answer?: string; approve?: boolean }) => Promise<void> }) {
+function PauseCard({ msg, onAnswer, readOnly }: { msg: AgentMessage; onAnswer: (id: number, b: { answer?: string; approve?: boolean }) => Promise<void>; readOnly?: boolean }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const pause = msg.meta.pause!;
-  const go = async (b: { answer?: string; approve?: boolean }) => { setBusy(true); try { await onAnswer(msg.id, b); } finally { setBusy(false); } };
+  const go = async (b: { answer?: string; approve?: boolean }) => {
+    if (readOnly) return;
+    setBusy(true);
+    try { await onAnswer(msg.id, b); } finally { setBusy(false); }
+  };
 
   if (pause.type === 'approval') {
     const r = pause.request;
@@ -351,12 +555,16 @@ function PauseCard({ msg, onAnswer }: { msg: AgentMessage; onAnswer: (id: number
           <div className="min-w-0 flex-1">
             <div className="text-[13px] font-medium text-zinc-900">Approve this action?</div>
             <div className="text-[12.5px] text-zinc-600">{pause.reason}</div>
-            <div className="mt-1.5 font-mono text-[12px] text-zinc-800">{r.method} {r.path}{r.query ? `?${new URLSearchParams(r.query as any).toString()}` : ''}</div>
+            <div className="mt-1.5 break-all font-mono text-[12px] text-zinc-800">{r.method} {r.path}{r.query ? `?${new URLSearchParams(r.query as any).toString()}` : ''}</div>
             {body && body !== '{}' && <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-white/70 p-2 font-mono text-[11.5px] text-zinc-700 ring-1 ring-amber-100 scroll-thin">{body.length > 3000 ? `${body.slice(0, 3000)}…` : body}</pre>}
-            <div className="mt-2.5 flex gap-2">
-              <Button size="sm" variant="primary" loading={busy} onClick={() => go({ approve: true })}>Approve</Button>
-              <Button size="sm" disabled={busy} onClick={() => go({ approve: false })}>Decline</Button>
-            </div>
+            {readOnly ? (
+              <p className="mt-2 text-[12px] text-zinc-500">Waiting for an editor or admin to respond.</p>
+            ) : (
+              <div className="mt-2.5 flex gap-2">
+                <Button size="sm" variant="primary" loading={busy} onClick={() => go({ approve: true })}>Approve</Button>
+                <Button size="sm" disabled={busy} onClick={() => go({ approve: false })}>Decline</Button>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -368,16 +576,22 @@ function PauseCard({ msg, onAnswer }: { msg: AgentMessage; onAnswer: (id: number
         <Hand className="mt-0.5 size-4 shrink-0 text-zinc-500" />
         <div className="min-w-0 flex-1">
           <div className="whitespace-pre-wrap text-[13.5px] text-zinc-900">{pause.question}</div>
-          {pause.options.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {pause.options.map((o) => <Button key={o} size="sm" disabled={busy} onClick={() => go({ answer: o })}>{o}</Button>)}
-            </div>
+          {readOnly ? (
+            <p className="mt-2 text-[12px] text-zinc-500">Waiting for an editor or admin to respond.</p>
+          ) : (
+            <>
+              {pause.options.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {pause.options.map((o) => <Button key={o} size="sm" disabled={busy} onClick={() => go({ answer: o })}>{o}</Button>)}
+                </div>
+              )}
+              <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void go({ answer: text.trim() }); }}>
+                <input value={text} onChange={(e) => setText(e.target.value)} placeholder={pause.options.length ? 'Or type an answer…' : 'Type your answer…'}
+                  className="h-8 min-w-0 flex-1 rounded-lg border border-zinc-200 px-2.5 text-[13px] focus:border-zinc-300 focus:outline-none" />
+                <Button size="sm" type="submit" variant="primary" disabled={!text.trim()} loading={busy}>Reply</Button>
+              </form>
+            </>
           )}
-          <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void go({ answer: text.trim() }); }}>
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder={pause.options.length ? 'Or type an answer…' : 'Type your answer…'}
-              className="h-8 min-w-0 flex-1 rounded-lg border border-zinc-200 px-2.5 text-[13px] focus:border-zinc-300 focus:outline-none" />
-            <Button size="sm" type="submit" variant="primary" disabled={!text.trim()} loading={busy}>Reply</Button>
-          </form>
         </div>
       </div>
     </div>
