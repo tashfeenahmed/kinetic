@@ -84,7 +84,7 @@ export function ScheduleTab({ campaign }: { campaign: Campaign }) {
                   type="button"
                   disabled={isViewer}
                   onClick={() => set({ [d]: !form[d] } as Partial<Schedule>)}
-                  className={cx('h-9 w-14 rounded-lg border text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70', form[d] ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50')}
+                  className={cx('min-h-10 min-w-[54px] rounded-[13px] text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-70', form[d] ? 'bg-[#354fe7] text-white' : 'bg-[#f2f3f5] text-slate-700 hover:bg-slate-200/70')}
                 >
                   {SHORT[d]}
                 </button>
@@ -132,9 +132,9 @@ export function ScheduleTab({ campaign }: { campaign: Campaign }) {
         ) : (
           <ul className="space-y-2">
             {templates.data.map((t) => (
-              <li key={t.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
+              <li key={t.id} className="flex items-center justify-between gap-3 rounded-[13px] bg-[#f2f3f5] px-3.5 py-2.5">
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-slate-800">{t.name}</div>
+                  <div className="truncate text-sm font-medium text-slate-900">{t.name}</div>
                   <div className="truncate text-xs text-slate-500">
                     {WEEKDAYS.filter((d) => t[d]).map((d) => SHORT[d]).join(' ')} · {t.start_time}–{t.end_time} · {t.timezone.replace(/_/g, ' ')}
                   </div>

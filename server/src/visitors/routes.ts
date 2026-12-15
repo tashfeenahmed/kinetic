@@ -62,6 +62,54 @@ const listQuery = z.object({
   site_id: z.coerce.number().int().positive().optional(),
 });
 
+const overviewQuery = z.object({
+  trend_days: z.enum(['7', '30', '90']).transform(Number).optional(),
+  site_id: listQuery.shape.site_id,
+});
+
+const DAY_MS = 86_400_000;
+
+interface TrendBucket {
+  sessions: number;
+  companies: number;
+  people: number;
+  high_intent: number;
+}
+
+function visitorTrend(ctx: Ctx, ws: number, days: number, alertThreshold: number, now: Date, siteId?: number) {
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const start = today - (days - 1) * DAY_MS;
+  const dateAt = (offset: number) => new Date(start + offset * DAY_MS).toISOString().slice(0, 10);
+  const counts = `COUNT(*) AS sessions, COUNT(DISTINCT c.id) AS companies,
+    COUNT(DISTINCT s.person_id) AS people,
+    COUNT(DISTINCT CASE WHEN c.score >= ? THEN c.id END) AS high_intent`;
+  const fromWhere = `FROM visitor_sessions s
+    LEFT JOIN visitor_companies c ON c.id = s.company_id AND c.workspace_id = s.workspace_id
+    WHERE s.workspace_id = ? AND s.started_at >= ? AND s.started_at < ?${siteId ? ' AND s.site_id = ?' : ''}`;
+  const params = [alertThreshold, ws, dateAt(0), dateAt(days)];
+  if (siteId) params.push(siteId);
+
+  // Count across the entire period separately. Returning visitors can appear on several days.
+  const total = ctx.db.get<TrendBucket>(`SELECT ${counts} ${fromWhere}`, params)!;
+  const rows = ctx.db.all<TrendBucket & { date: string }>(
+    `SELECT substr(s.started_at, 1, 10) AS date, ${counts} ${fromWhere} GROUP BY date`, params);
+  const byDay = new Map(rows.map((row) => [row.date, row]));
+  const daily = Array.from({ length: days }, (_, i) => {
+    const date = dateAt(i);
+    return byDay.get(date) ?? { date, sessions: 0, companies: 0, people: 0, high_intent: 0 };
+  });
+  return { days, ...total, daily };
+}
+
+function siteFilter(ctx: Ctx, ws: number, q: z.infer<typeof listQuery>, params: any[], kind: 'company' | 'person') {
+  if (!q.site_id) return '';
+  params.push(ws, q.site_id);
+  if (q.days) params.push(new Date(ctx.now().getTime() - q.days * DAY_MS).toISOString());
+  return ` AND ${kind === 'company' ? 'id' : 'p.id'} IN (
+    SELECT ${kind}_id FROM visitor_sessions WHERE workspace_id = ? AND site_id = ?${q.days ? ' AND last_seen_at >= ?' : ''}
+  )`;
+}
+
 function cors(req: FastifyRequest, reply: FastifyReply) {
   const origin = req.headers.origin;
   reply.header('access-control-allow-origin', origin && origin !== 'null' ? origin : '*');
@@ -126,8 +174,10 @@ export function visitorRoutes(app: FastifyInstance, ctx: Ctx) {
   // ---------- overview & settings ----------
   r.get('/api/visitors/overview', 'Website visitors overview: totals, tracking URL status and setup notice', (req) => {
     const ws = auth(req).workspaceId;
-    const day = new Date(ctx.now().getTime() - 86_400_000).toISOString();
-    const week = new Date(ctx.now().getTime() - 7 * 86_400_000).toISOString();
+    const q = parse(overviewQuery, req.query);
+    const now = ctx.now();
+    const day = new Date(now.getTime() - DAY_MS).toISOString();
+    const week = new Date(now.getTime() - 7 * DAY_MS).toISOString();
     const n = (sql: string, p: any[]) => db.get<{ n: number }>(sql, p)!.n;
     const settings = getVisitorSettings(ctx, ws);
     return {
@@ -144,8 +194,9 @@ export function visitorRoutes(app: FastifyInstance, ctx: Ctx) {
         return t ? Math.round((i / t) * 100) : 0;
       })(),
       settings,
+      ...(q.trend_days ? { trend: visitorTrend(ctx, ws, q.trend_days, settings.alert_threshold, now, q.site_id) } : {}),
     };
-  });
+  }, { query: overviewQuery });
 
   r.get('/api/visitors/settings', 'Website visitor settings (alerts, retention, Do-Not-Track, auto-push)', (req) => getVisitorSettings(ctx, auth(req).workspaceId));
 
@@ -203,7 +254,7 @@ export function visitorRoutes(app: FastifyInstance, ctx: Ctx) {
     if (q.search) { sql += ` AND (name LIKE ? ${LIKE_ESCAPE} OR domain LIKE ? ${LIKE_ESCAPE})`; params.push(contains(q.search), contains(q.search)); }
     if (q.min_score != null) { sql += ' AND score >= ?'; params.push(q.min_score); }
     if (q.days) { sql += ' AND last_seen_at >= ?'; params.push(new Date(ctx.now().getTime() - q.days * 86_400_000).toISOString()); }
-    if (q.site_id) { sql += ' AND id IN (SELECT company_id FROM visitor_sessions WHERE site_id = ? AND company_id IS NOT NULL)'; params.push(q.site_id); }
+    sql += siteFilter(ctx, ws, q, params, 'company');
     sql += ' ORDER BY score DESC, last_seen_at DESC';
     return paginate(ctx, sql, params, q, (c) => companySummary(ctx, c));
   }, { query: listQuery });
@@ -238,6 +289,7 @@ export function visitorRoutes(app: FastifyInstance, ctx: Ctx) {
     if (q.search) { sql += ` AND (p.email LIKE ? ${LIKE_ESCAPE} OR l.first_name LIKE ? ${LIKE_ESCAPE} OR l.last_name LIKE ? ${LIKE_ESCAPE} OR c.name LIKE ? ${LIKE_ESCAPE})`; params.push(...Array(4).fill(contains(q.search))); }
     if (q.min_score != null) { sql += ' AND p.score >= ?'; params.push(q.min_score); }
     if (q.days) { sql += ' AND p.last_seen_at >= ?'; params.push(new Date(ctx.now().getTime() - q.days * 86_400_000).toISOString()); }
+    sql += siteFilter(ctx, ws, q, params, 'person');
     sql += ' ORDER BY p.last_seen_at DESC';
     return paginate(ctx, sql, params, q, (p) => personSummary(ctx, p));
   }, { query: listQuery });

@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AtSign, Plus, Search, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
 import { fmtNumber } from '../../lib/format.ts';
-import { Badge, Button, Card, Checkbox, EmptyState, Input, Loading, Modal, Select, Table, Td, Th, useUi } from '../../components/ui.tsx';
+import { Alert, Badge, Button, Card, Checkbox, EmptyState, Input, Loading, Modal, Select, Table, Td, Th, useUi } from '../../components/ui.tsx';
 import { SenderStatus, providerLabel } from '../../components/status.tsx';
 import type { Campaign } from './types.ts';
 import { buildReturnToUrl } from './launchChecks.ts';
@@ -98,6 +98,7 @@ function AddSendersModal({ campaign, attached, onClose }: { campaign: Campaign; 
 
 export function SendersTab({ campaign }: { campaign: Campaign }) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const { toast, confirm } = useUi();
   const { isViewer } = useCampaignPermissions();
   const [adding, setAdding] = useState(false);
@@ -119,6 +120,17 @@ export function SendersTab({ campaign }: { campaign: Campaign }) {
     }
   };
   if (q.isLoading) return <Loading />;
+  if (q.isError) {
+    return (
+      <Alert
+        tone="red"
+        title="Could not load sender mailboxes"
+        action={<Button onClick={() => void q.refetch()} loading={q.isFetching}>Retry</Button>}
+      >
+        {errorMessage(q.error)}
+      </Alert>
+    );
+  }
   const rows = q.data ?? [];
   const connected = rows.filter((r) => r.status === 'Connected');
   const limits = connected.reduce((n, r) => n + r.daily_limit, 0);
@@ -148,12 +160,7 @@ export function SendersTab({ campaign }: { campaign: Campaign }) {
             <ReadOnlyNotice action="manage sender emails" />
           ) : (
             <>
-              <Link
-                to={connectMailboxHref}
-                className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-800 shadow-sm transition-colors hover:bg-slate-50"
-              >
-                Connect mailbox
-              </Link>
+              <Button onClick={() => navigate(connectMailboxHref)}>Connect mailbox</Button>
               <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add sender emails</Button>
             </>
           )}
@@ -179,22 +186,13 @@ export function SendersTab({ campaign }: { campaign: Campaign }) {
             action={
               <div className="flex flex-wrap items-center justify-center gap-2">
                 {noWorkspaceMailboxes ? (
-                  <Link
-                    to={connectMailboxHref}
-                    className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-zinc-900 px-3.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-zinc-800"
-                  >
-                    <Plus className="size-4" />
+                  <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate(connectMailboxHref)}>
                     Connect a mailbox
-                  </Link>
+                  </Button>
                 ) : (
                   <>
                     <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add sender emails</Button>
-                    <Link
-                      to={connectMailboxHref}
-                      className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-800 shadow-sm transition-colors hover:bg-slate-50"
-                    >
-                      Connect new mailbox
-                    </Link>
+                    <Button onClick={() => navigate(connectMailboxHref)}>Connect new mailbox</Button>
                   </>
                 )}
               </div>

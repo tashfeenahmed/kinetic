@@ -18,7 +18,7 @@ export interface Phantom {
   id: string; network: Network; site: string; category: Category; label: string; description: string;
   runner: 'extension' | 'server'; action: string | null; perTarget: boolean; fields: PhantomField[];
   outputs: { key: string; label: string }[]; dedupeKey: string; watchable: boolean; sends?: boolean;
-  ready: boolean; needs_extension: boolean;
+  ready: boolean; needs_extension: boolean; ai_ready?: boolean;
 }
 export type JobStatus = 'draft' | 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
 export interface Job {
@@ -49,6 +49,17 @@ export interface CompanionSettings {
   max_actions_per_hour: number; paused: boolean; scrape_outside_hours: boolean;
 }
 
+export interface RecentRun extends Run {
+  job_id: number; job_name: string; phantom: string;
+}
+export interface AutomationStats {
+  limits: LimitUse[];
+  jobs: Record<JobStatus, number>;
+  days: { date: string; runs: number; results: number; actions: number }[];
+  recent_runs: RecentRun[];
+  pending_approvals: number;
+}
+
 // ---- queries -------------------------------------------------------------------------
 
 export function usePhantoms() {
@@ -59,11 +70,19 @@ export function usePhantoms() {
   });
 }
 
-export function useCompanionStatus() {
+export function useCompanionStatus(refetchMs = 15_000) {
   return useQuery({
     queryKey: ['automations', 'status'],
     queryFn: () => api.get<{ data: CompanionStatus }>('/api/companion/status').then((r) => r.data),
-    refetchInterval: 15_000,
+    refetchInterval: refetchMs,
+  });
+}
+
+export function useAutomationStats() {
+  return useQuery({
+    queryKey: ['automations', 'stats'],
+    queryFn: () => api.get<{ data: AutomationStats }>('/api/automations/stats').then((r) => r.data),
+    refetchInterval: 20_000,
   });
 }
 
@@ -86,22 +105,53 @@ export const NETWORK_LABEL: Record<Network, string> = {
 };
 
 const NETWORK_STYLE: Record<Network, { bg: string; icon?: typeof Linkedin; mono?: string }> = {
-  linkedin: { bg: 'bg-[#0a66c2]', icon: Linkedin },
+  linkedin: { bg: 'bg-[#0a66c2]', mono: 'in' },
   sales_navigator: { bg: 'bg-[#0b3b6f]', icon: Linkedin },
   instagram: { bg: 'bg-gradient-to-br from-[#f58529] via-[#dd2a7b] to-[#8134af]', icon: Instagram },
-  x: { bg: 'bg-zinc-900', icon: Twitter },
+  x: { bg: 'bg-[#18181b]', icon: Twitter },
   facebook: { bg: 'bg-[#1877f2]', icon: Facebook },
   whatsapp: { bg: 'bg-[#25d366]', icon: MessageCircle },
-  reddit: { bg: 'bg-[#ff4500]', mono: 'r/' },
-  github: { bg: 'bg-zinc-800', icon: Github },
+  reddit: { bg: 'bg-[#fa5523]' },
+  github: { bg: 'bg-[#18181b]', icon: Github },
 };
 
-export function NetworkIcon({ network, size = 28 }: { network: Network; size?: number }) {
-  const s = NETWORK_STYLE[network] ?? { bg: 'bg-zinc-400', mono: '?' };
-  const Icon = s.icon;
+function RedditMark({ size }: { size: number }) {
+  const px = Math.round(size * 0.66);
   return (
-    <span className={cx('inline-flex shrink-0 items-center justify-center rounded-[7px] text-white', s.bg)} style={{ width: size, height: size }}>
-      {Icon ? <Icon style={{ width: size * 0.55, height: size * 0.55 }} strokeWidth={2} /> : <span className="font-bold" style={{ fontSize: size * 0.42 }}>{s.mono}</span>}
+    <svg width={px} height={px} viewBox="0 0 30 30" aria-hidden="true">
+      <g fill="white">
+        <ellipse cx="15" cy="17" rx="10.5" ry="7.5" />
+        <circle cx="5" cy="15" r="3" />
+        <circle cx="25" cy="15" r="3" />
+        <circle cx="22" cy="6.5" r="2.2" />
+      </g>
+      <path d="M15 11l1.5-6 5 1.4" stroke="white" fill="none" strokeWidth="1.5" />
+      <g fill="#fa5523">
+        <circle cx="11" cy="16.5" r="1.65" />
+        <circle cx="19" cy="16.5" r="1.65" />
+      </g>
+      <path d="M11 20q4 3 8 0" fill="none" stroke="#fa5523" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function NetworkIcon({ network, size = 28 }: { network: Network; size?: number }) {
+  const s = NETWORK_STYLE[network] ?? { bg: 'bg-slate-400', mono: '?' };
+  const Icon = s.icon;
+  const radius = size >= 36 ? 'rounded-[12px]' : size >= 28 ? 'rounded-[10px]' : 'rounded-[7px]';
+  return (
+    <span
+      className={cx('inline-flex shrink-0 items-center justify-center text-white', radius, s.bg)}
+      style={{ width: size, height: size }}
+      aria-hidden="true"
+    >
+      {network === 'reddit' ? (
+        <RedditMark size={size} />
+      ) : Icon ? (
+        <Icon style={{ width: size * 0.54, height: size * 0.54 }} strokeWidth={2} />
+      ) : (
+        <span className="font-bold leading-none tracking-tight" style={{ fontSize: size * 0.48 }}>{s.mono}</span>
+      )}
     </span>
   );
 }
@@ -124,7 +174,7 @@ export function CategoryChip({ category }: { category: Category }) {
 export function SectionTitle({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
   return (
     <div className="mb-3 flex items-center justify-between gap-3">
-      <h2 className="text-[14px] font-semibold text-zinc-900">{children}</h2>
+      <h2 className="text-[16px] font-semibold tracking-tight text-slate-900">{children}</h2>
       {actions}
     </div>
   );
@@ -133,15 +183,15 @@ export function SectionTitle({ children, actions }: { children: ReactNode; actio
 /** Thin labelled meter: used / limit. */
 export function Meter({ label, used, limit, sub }: { label: string; used: number; limit: number | null; sub?: ReactNode }) {
   const pct = limit ? Math.min(100, (used / limit) * 100) : 0;
-  const color = pct >= 100 ? 'bg-red-500' : pct >= 80 ? 'bg-amber-500' : 'bg-zinc-800';
+  const color = pct >= 100 ? 'bg-red-500' : pct >= 80 ? 'bg-amber-500' : 'bg-[#354fe7]';
   return (
     <div>
-      <div className="mb-1 flex items-baseline justify-between gap-2 text-[12.5px]">
-        <span className="truncate text-zinc-600">{label}</span>
-        <span className="shrink-0 tabular-nums text-zinc-900">{used.toLocaleString()}<span className="text-zinc-400"> / {limit == null ? '∞' : limit.toLocaleString()}</span></span>
+      <div className="mb-1.5 flex items-baseline justify-between gap-2 text-[13px]">
+        <span className="truncate text-slate-600">{label}</span>
+        <span className="shrink-0 font-medium tabular-nums text-slate-900">{used.toLocaleString()}<span className="font-normal text-slate-400"> / {limit == null ? '∞' : limit.toLocaleString()}</span></span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-zinc-100"><div className={cx('h-full rounded-full', color)} style={{ width: `${pct}%` }} /></div>
-      {sub && <div className="mt-0.5 text-[11.5px] text-zinc-400">{sub}</div>}
+      <div className="h-2 overflow-hidden rounded-full bg-[#f2f3f5]"><div className={cx('h-full rounded-full transition-all', color)} style={{ width: `${pct}%` }} /></div>
+      {sub && <div className="mt-1 text-[11.5px] text-slate-400">{sub}</div>}
     </div>
   );
 }

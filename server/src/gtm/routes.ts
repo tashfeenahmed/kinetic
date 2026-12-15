@@ -25,6 +25,7 @@ import { filterExcluded } from '../sourcing/exclusions.ts';
 import { isSourcingMode, sourcingFind } from '../sourcing/routes.ts';
 import { appendNewRows, runSource } from '../sourcing/sources.ts';
 import { actionNeeds, missingConnections, requireConnected } from './requirements.ts';
+import { listSignals, signalsQuery } from './signals.ts';
 
 const id = z.coerce.number().int().positive();
 /** Phone numbers and emails a page showed only partly: "01 286...", "j***@acme.com", "087 XXX XXXX". */
@@ -593,32 +594,12 @@ export function gtmRoutes(app: FastifyInstance, ctx: Ctx) {
     }
   });
 
-  /** Signals feed: values that changed from a previous value, newest first. */
+  /** Signals feed: values that changed from a previous value and outreach events, newest first. */
   r.get('/api/gtm/signals', 'Signals feed: table changes and outreach events', async (req) => {
     const a = auth(req);
-    const q = z.object({ limit: z.coerce.number().max(500).default(100) }).parse(req.query);
-    const rows = store.db.all(`SELECT c.row_id, c.column_id, c.value, c.prev_value, c.changed_at, col.name AS column_name, col.type, t.id AS table_id, t.name AS table_name
-      FROM gtm_cells c JOIN gtm_columns col ON col.id = c.column_id JOIN gtm_tables t ON t.id = col.table_id
-      WHERE t.workspace_id = ? AND c.prev_value IS NOT NULL AND c.changed_at IS NOT NULL AND col.type IN ('signal', 'enrich', 'ai', 'http')
-      ORDER BY c.changed_at DESC LIMIT ?`, [a.workspaceId, q.limit]);
-    // Label each row by its first non-empty text cell (usually the company, person or email).
-    const tableItems = rows.map((r) => {
-      const label = store.db.get<{ value: string }>(`SELECT c.value FROM gtm_cells c JOIN gtm_columns col ON col.id = c.column_id
-        WHERE c.row_id = ? AND col.type = 'text' AND c.value IS NOT NULL AND c.value != '""' ORDER BY col.position LIMIT 1`, [r.row_id])?.value;
-      return { source: 'table', tableId: r.table_id, table: r.table_name, rowId: r.row_id, row: label ? JSON.parse(label) : `Row ${r.row_id}`, column: r.column_name, type: r.type, from: unwrap(JSON.parse(r.prev_value)), to: unwrap(JSON.parse(r.value)), at: r.changed_at };
-    });
-    // Outreach moments that matter: replies, interest, bounces, unsubscribes, first contact.
-    const OUTREACH = { LEAD_REPLIED: 'Replied', LEAD_INTERESTED: 'Interested', EMAIL_BOUNCED: 'Bounced', LEAD_UNSUBSCRIBED: 'Unsubscribed', LEAD_FIRST_CONTACTED: 'First contacted' } as Record<string, string>;
-    const events = store.db.all(`SELECT e.type, e.data, e.created_at, e.lead_id, e.campaign_id, e.reply_id, l.email, l.first_name, l.last_name, l.company, c.name AS campaign
-      FROM events e LEFT JOIN leads l ON l.id = e.lead_id LEFT JOIN campaigns c ON c.id = e.campaign_id
-      WHERE e.workspace_id = ? AND e.type IN (${Object.keys(OUTREACH).map(() => '?').join(',')}) ORDER BY e.created_at DESC LIMIT ?`, [a.workspaceId, ...Object.keys(OUTREACH), q.limit]);
-    const outreach = events.map((e) => {
-      const d = JSON.parse(e.data || '{}');
-      const who = [e.first_name, e.last_name].filter(Boolean).join(' ') || e.email || d.from_email || d.lead_email || 'Unknown';
-      return { source: 'outreach', type: 'outreach', event: e.type, label: OUTREACH[e.type], row: e.company ? `${who} · ${e.company}` : who, column: OUTREACH[e.type], table: e.campaign ?? 'Outreach', campaignId: e.campaign_id, leadId: e.lead_id, replyId: e.reply_id, from: null, to: d.subject ?? d.diagnostic ?? e.campaign ?? '', at: e.created_at };
-    });
-    return [...tableItems, ...outreach].sort((x: any, y: any) => String(y.at).localeCompare(String(x.at))).slice(0, q.limit);
-  });
+    const q = signalsQuery.parse(req.query ?? {});
+    return listSignals(store.db, a.workspaceId, q, ctx.now());
+  }, { query: signalsQuery });
 
   /** Integration logos: fetched once from Google's favicon service, then served from disk. */
   // Provider logos plus the other brands shown on the Integrations page.

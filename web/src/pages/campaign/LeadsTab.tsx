@@ -4,7 +4,7 @@ import { ArrowRightLeft, Clock, GitBranch, Pause, Play, Plus, Search, Send, Shie
 import { useOpenInTable } from '../../components/openInTable.ts';
 import { api, errorMessage, type Paginated } from '../../lib/api.ts';
 import { fmtDateTime, fmtNumber, fullName } from '../../lib/format.ts';
-import { Badge, Button, Card, Checkbox, EmptyState, Field, Input, Loading, Menu, Modal, Pagination, Select, Table, Td, Th, cx, useUi } from '../../components/ui.tsx';
+import { Alert, Badge, Button, Card, Checkbox, EmptyState, Field, Input, Loading, Menu, Modal, Pagination, Select, Table, Td, Th, cx, useUi } from '../../components/ui.tsx';
 import { CampaignLeadStatus } from '../../components/status.tsx';
 import type { Campaign } from './types.ts';
 import { AddLeadsModal } from './AddLeadsModal.tsx';
@@ -230,8 +230,8 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
       </Card>
 
       {!isViewer && selected.size > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-4 py-2.5 text-sm">
-          <span className="font-medium text-brand-700">{selected.size} selected</span>
+        <div className="flex flex-wrap items-center gap-2 rounded-[18px] bg-[#e8ecfc] px-4 py-3 text-sm">
+          <span className="font-semibold text-[#354fe7]">{selected.size} selected</span>
           <div className="flex-1" />
           <Button size="sm" icon={<ShieldCheck className="size-3.5" />} loading={verify.isPending} onClick={() => verify.mutate(ids)}>Verify</Button>
           <Button size="sm" icon={<Ban className="size-3.5" />} onClick={() => act('stop', ids)}>Stop future emails</Button>
@@ -244,7 +244,15 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
       )}
 
       <div className="min-w-0">
-        {list.isLoading ? <Loading /> : rows.length === 0 ? (
+        {list.isLoading ? <Loading /> : list.isError ? (
+          <Alert
+            tone="red"
+            title="Could not load leads"
+            action={<Button onClick={() => void list.refetch()} loading={list.isFetching}>Retry</Button>}
+          >
+            {errorMessage(list.error)}
+          </Alert>
+        ) : rows.length === 0 ? (
           <Card>
             {filtered ? (
               <EmptyState icon={<Search className="size-5" />} title="No leads match these filters" />
@@ -260,11 +268,11 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
             )}
           </Card>
         ) : (
-          <>
+          <Card padded={false}>
             <Table>
               <thead>
                 <tr>
-                  {!isViewer && <Th className="w-10 pl-0"><Checkbox checked={allOnPage} indeterminate={!allOnPage && rows.some((r) => selected.has(r.id))} onChange={toggleAll} label="Select all" /></Th>}
+                  {!isViewer && <Th className="w-10"><Checkbox checked={allOnPage} indeterminate={!allOnPage && rows.some((r) => selected.has(r.id))} onChange={toggleAll} label="Select all" /></Th>}
                   <Th>Lead</Th>
                   <Th>Status</Th>
                   <Th>Tags</Th>
@@ -277,8 +285,8 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.campaign_lead_id} className={!isViewer && selected.has(r.id) ? 'bg-brand-50/40' : 'hover:bg-slate-50/60'}>
-                    {!isViewer && <Td className="pl-0"><Checkbox checked={selected.has(r.id)} onChange={(v) => setSelected((s) => { const n = new Set(s); v ? n.add(r.id) : n.delete(r.id); return n; })} label={`Select ${r.email}`} /></Td>}
+                  <tr key={r.campaign_lead_id} className={!isViewer && selected.has(r.id) ? 'bg-[#e8ecfc]/45' : 'hover:bg-[#f2f3f5]/60'}>
+                    {!isViewer && <Td><Checkbox checked={selected.has(r.id)} onChange={(v) => setSelected((s) => { const n = new Set(s); v ? n.add(r.id) : n.delete(r.id); return n; })} label={`Select ${r.email}`} /></Td>}
                     <Td>
                       <div className="font-medium text-slate-900">{fullName(r) === r.email ? r.email.split('@')[0] : fullName(r)}</div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[13px] text-slate-500">
@@ -291,7 +299,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
                             type="button"
                             disabled={verifyingId !== null || verify.isPending}
                             onClick={() => verifyOne(r.id)}
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-brand-600 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-[#354fe7] hover:bg-[#e8ecfc] disabled:opacity-50"
                             title="Verify this email address in place"
                           >
                             <ShieldCheck className="size-3" />
@@ -339,12 +347,12 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
               </tbody>
             </Table>
             <Pagination meta={list.data?.meta} onPage={setPage} />
-          </>
+          </Card>
         )}
       </div>
 
       {!isViewer && filtered && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[18px] bg-white px-4 py-3 text-xs text-slate-600">
           <span>Select rows above to copy only those leads. This button copies the full campaign.</span>
           <Button size="sm" icon={<Table2 className="size-3.5" />} disabled={totalLeads === 0} loading={openInTable.isPending} onClick={() => openInTable.mutate({ campaign_id: campaign.id })} title="Create a table with all leads in this campaign (ignores active filters)">Create table from all leads ({fmtNumber(totalLeads)})</Button>
         </div>

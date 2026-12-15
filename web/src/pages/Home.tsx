@@ -1,80 +1,266 @@
-import { buildAiSetupUrl, useTransientDraft } from '../lib/promptDraft.ts';
-import { useRef, useState, type RefObject } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import {
-  ArrowRight, ArrowUp, AtSign, Globe, Building2, CheckCircle2, ChevronRight, Circle, FileText, Flame, Inbox, Mail, Radar, Rocket,
-  Sparkles, Table2, Upload, Users, Bookmark, MoreHorizontal, ListChecks, Ban, CalendarCheck, Trophy,
-} from 'lucide-react';
-import { api, errorMessage } from '../lib/api.ts';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import { ListChecks, Plus, RefreshCw, Send, Table2, Upload } from 'lucide-react';
+import { api, errorMessage, type Paginated } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
-import { avatarColor, fmtDate, fmtNumber, fmtPct, fmtRelative, initials } from '../lib/format.ts';
+import { fmtNumber } from '../lib/format.ts';
+import { buildAiSetupUrl } from '../lib/promptDraft.ts';
 import { Page } from '../components/Layout.tsx';
-import { Alert, Badge, Button, Card, EmptyState, IconButton, Loading, Menu, ProgressBar, Select, cx, useUi } from '../components/ui.tsx';
-import { CampaignStatus, ReplyCategory } from '../components/status.tsx';
+import { Alert, Button, Select } from '../components/ui.tsx';
 import { useGtmTables } from '../gtm/lib/queries.ts';
+import { NewCampaignModal } from './Campaigns.tsx';
+import type { Campaign } from './campaign/types.ts';
+import { OutreachPerformanceCard, RecentListsCard } from './home/OutreachPerformanceCard.tsx';
+import { UpNextCard } from './home/UpNextCard.tsx';
+import { RecentCampaignsCard } from './home/RecentCampaignsCard.tsx';
+import { SetupBanner } from './home/SetupBanner.tsx';
+import { FindBox, WorkspaceInsightsCard } from './home/LowerWorkspaceSection.tsx';
+import {
+  formatLocalLongDate,
+  formatShortValue,
+  timeOfDayGreeting,
+  type ChartPoint,
+  type HomeRedditOverview,
+  type HomeReply,
+  type HomeSignal,
+  type HomeVisitorCompany,
+  type HomeVisitorOverview,
+  type UpNextItem,
+  type WorkspaceStats,
+} from './home/types.ts';
 
-/**
- * Home = the whole pipeline on one page:
- * find prospects → enrich in tables → send campaigns → work replies.
- */
+const WEEK_MS = 7 * 86_400_000;
 
-const SERIES = [
-  { key: 'sent', label: 'Sent', color: '#3b5bfd' },
-  { key: 'replied', label: 'Replies', color: '#14b8a6' },
-  { key: 'interested', label: 'Interested', color: '#f59e0b' },
-  { key: 'bounced', label: 'Bounced', color: '#ef4444' },
-] as const;
+function readDismissed(workspaceId: number | undefined): boolean {
+  if (!workspaceId) return false;
+  try {
+    return localStorage.getItem(`k:home:setup-dismissed:${workspaceId}`) === '1';
+  } catch {
+    return false;
+  }
+}
 
-const EXAMPLES = [
-  '50 Irish POS companies and their CEOs',
-  'Tech companies that raised money this week (US, UK, France)',
-  'Dental clinics in Manchester with a website',
-  'UK SaaS companies hiring SDRs',
-  'Companies like linear.app',
-  'Engineering leaders at vercel.com',
-];
-
-const TEMPLATES = [
-  { id: 'company_research', icon: Building2, title: 'Research companies', desc: 'Firmographics, tech stack, open roles and an AI summary.' },
-  { id: 'find_emails', icon: Mail, title: 'Find work emails', desc: 'Name + domain → verified email → LinkedIn.' },
-  { id: 'signals', icon: Radar, title: 'Monitor accounts', desc: 'Hiring, news, SEC filings, tech changes — alerts on change.' },
-  { id: 'people', icon: Users, title: 'Blank people list', desc: 'Name, company, domain, title, LinkedIn.' },
-];
+function writeDismissed(workspaceId: number | undefined, dismissed: boolean) {
+  if (!workspaceId) return;
+  try {
+    if (dismissed) localStorage.setItem(`k:home:setup-dismissed:${workspaceId}`, '1');
+    else localStorage.removeItem(`k:home:setup-dismissed:${workspaceId}`);
+  } catch {
+    // Private browsing or storage disabled
+  }
+}
 
 export function HomePage() {
   const { me } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const isViewer = me?.role === 'viewer';
+  const isAdmin = me?.role === 'admin';
+  const workspaceId = me?.current_workspace_id;
+
   const [days, setDays] = useState(30);
+  const [creatingCampaign, setCreatingCampaign] = useState(false);
+  const [setupDismissed, setSetupDismissed] = useState(() => readDismissed(workspaceId));
   const findInputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    setSetupDismissed(readDismissed(workspaceId));
+  }, [workspaceId]);
+
+  const updateSetupDismissed = (next: boolean) => {
+    setSetupDismissed(next);
+    writeDismissed(workspaceId, next);
+  };
+
   const tables = useGtmTables();
+
   const agentConfig = useQuery({
     queryKey: ['agent-config'],
     queryFn: () => api.get('/api/agent/config').then((r) => r.data as { aiReady: boolean }),
     staleTime: 60_000,
     refetchOnMount: 'always',
+    enabled: !isViewer,
   });
-  const stats = useQuery({ queryKey: ['ws-stats', days], queryFn: () => api.get('/api/workspaces/v1.1/stats', { days }).then((r) => r.data) });
-  const chart = useQuery({ queryKey: ['ws-chart', days], queryFn: () => api.get('/api/workspaces/v1.1/line-area-chart-stats', { days }).then((r) => r.data as any[]) });
-  const replies = useQuery({ queryKey: ['dash-replies'], queryFn: () => api.get('/api/replies', { folder: 'inbox', status: 'not_automated', per_page: 5 }).then((r) => r.data as any[]) });
-  const campaigns = useQuery({ queryKey: ['dash-campaigns'], queryFn: () => api.get('/api/campaigns', { status: 'active', per_page: 5 }).then((r) => r.data as any[]) });
-  const allCampaigns = useQuery({ queryKey: ['dash-campaign-count'], queryFn: () => api.get('/api/campaigns', { per_page: 1 }).then((r) => r.meta.total as number) });
-  const warmup = useQuery({ queryKey: ['dash-warmup'], queryFn: () => api.get('/api/warmup/sender-emails').then((r) => (r.data as any[]).filter((s) => s.warmup_enabled).length) });
-  const domainCount = useQuery({ queryKey: ['domains-count'], queryFn: () => api.get('/api/domains').then((r) => (r.data as any[]).filter((d) => d.id).length) });
-  const signals = useQuery({ queryKey: ['home-signals'], queryFn: () => api.get<any[]>('/api/gtm/signals', { limit: 6 }), refetchInterval: 60_000 });
+
+  const stats = useQuery({
+    queryKey: ['ws-stats', days],
+    queryFn: () => api.get('/api/workspaces/v1.1/stats', { days }).then((r) => r.data as WorkspaceStats),
+  });
+
+  const chart = useQuery({
+    queryKey: ['ws-chart', days],
+    queryFn: () => api.get('/api/workspaces/v1.1/line-area-chart-stats', { days }).then((r) => r.data as ChartPoint[]),
+  });
+
+  const replies = useQuery({
+    queryKey: ['dash-replies'],
+    queryFn: () => api.get<{ data: HomeReply[] }>('/api/replies', { folder: 'inbox', status: 'not_automated', per_page: 6 }),
+  });
+
+  const campaigns = useQuery({
+    queryKey: ['campaigns', 'home-recent'],
+    queryFn: () => api.get<Paginated<Campaign>>('/api/campaigns', { per_page: 5 }),
+  });
+
+  const warmup = useQuery({
+    queryKey: ['dash-warmup'],
+    queryFn: () => api.get('/api/warmup/sender-emails').then((r) => (r.data as { warmup_enabled?: boolean }[]).filter((s) => s.warmup_enabled).length),
+    enabled: !isViewer,
+  });
+
+  const domainCount = useQuery({
+    queryKey: ['domains-count'],
+    queryFn: () => api.get('/api/domains').then((r) => (r.data as { id?: number }[]).filter((d) => d.id).length),
+    enabled: !isViewer,
+  });
+
+  const signals = useQuery({
+    queryKey: ['home-signals'],
+    queryFn: () => api.get<HomeSignal[]>('/api/gtm/signals', { limit: 6 }),
+    refetchInterval: 60_000,
+  });
+
+  const visitorsOverview = useQuery({
+    queryKey: ['visitors', 'overview'],
+    queryFn: () => api.get<HomeVisitorOverview>('/api/visitors/overview'),
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const visitorCompanies = useQuery({
+    queryKey: ['visitors', 'home-companies'],
+    queryFn: () => api.get<Paginated<HomeVisitorCompany>>('/api/visitors/companies', { per_page: 3, days: 7 }),
+    enabled: (visitorsOverview.data?.sites ?? 0) > 0,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const redditOverview = useQuery({
+    queryKey: ['reddit', 'home-overview'],
+    queryFn: () => api.get<{ data: HomeRedditOverview }>('/api/reddit/overview').then((r) => r.data),
+    staleTime: 60_000,
+    retry: false,
+  });
 
   const s = stats.data;
   const tableList = tables.data ?? [];
   const nonEmptyTables = tableList.filter((t) => (t.row_count ?? 0) > 0);
   const emptyTable = tableList.find((t) => (t.row_count ?? 0) === 0) ?? null;
-  const prospects = tableList.reduce((n, t) => n + (t.row_count ?? 0), 0);
+  const recentCampaigns = campaigns.data?.data ?? [];
+  const totalCampaigns = campaigns.data?.meta?.total ?? recentCampaigns.length;
+  const firstDraftCampaign = recentCampaigns.find((c) => c.status === 'draft') ?? null;
+
   const connectAiTo = buildAiSetupUrl(location.pathname, location.search);
   const aiReady = agentConfig.data?.aiReady === true;
   const noAi = agentConfig.data != null && !agentConfig.data.aiReady;
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+
+  const now = new Date();
+  const localDate = formatLocalLongDate(now);
+  const greeting = timeOfDayGreeting(now);
+  const firstName = me?.name?.trim().split(/\s+/)[0] ?? '';
+
+  const setupDoneCount = s
+    ? [
+        nonEmptyTables.length > 0 || (s.total_leads ?? 0) > 0,
+        (s.connected_senders ?? 0) > 0,
+        totalCampaigns > 0,
+        (s.launched_campaigns ?? 0) > 0,
+      ].filter(Boolean).length
+    : 4;
+  const setupNeeded = !isViewer && s != null && setupDoneCount < 4;
+
+  const chartHasValues = (chart.data ?? []).some((p) => p.sent > 0 || p.replied > 0 || p.interested > 0);
+  const hasOutreachActivity = s == null
+    ? true
+    : (s.emails_sent ?? 0) > 0 || (s.unique_replies ?? 0) > 0 || (s.interested ?? 0) > 0 || (s.launched_campaigns ?? 0) > 0 || chartHasValues;
+
+  const upNextItems = useMemo<UpNextItem[]>(() => {
+    const nowMs = Date.now();
+    const replyList = replies.data?.data ?? [];
+    const unreadReplies = replyList.filter((r) => !r.read);
+    const actionableReadReplies = replyList.filter((r) => {
+      if (!r.read) return false;
+      const age = nowMs - Date.parse(r.received_at);
+      return r.interested || r.category === 'meeting_request' || r.category === 'more_info' || (!Number.isNaN(age) && age <= WEEK_MS);
+    });
+
+    const toReplyItem = (r: HomeReply): UpNextItem => ({
+      id: `reply-${r.id}`,
+      kind: 'reply',
+      title: r.from_name?.trim() || r.from_email,
+      subtitle: r.preview?.trim() || r.subject?.trim() || 'New reply in inbox',
+      at: r.received_at,
+      to: `/inbox?reply=${r.id}`,
+      unread: !r.read,
+      avatarSeed: r.from_email,
+    });
+
+    const threshold = visitorsOverview.data?.settings?.alert_threshold ?? 60;
+    const highIntentVisitors: UpNextItem[] = (visitorCompanies.data?.data ?? [])
+      .filter((c) => c.score >= threshold)
+      .slice(0, 2)
+      .map((c) => {
+        const topPage = c.top_pages?.[0]?.path;
+        return {
+          id: `visitor-${c.id}`,
+          kind: 'visitor',
+          title: c.name,
+          subtitle: topPage
+            ? `Visited ${topPage} · ${fmtNumber(c.visits)} ${c.visits === 1 ? 'visit' : 'visits'}`
+            : `Visited ${fmtNumber(c.visits)} ${c.visits === 1 ? 'time' : 'times'} this week`,
+          at: c.last_seen_at,
+          to: '/visitors',
+        };
+      });
+
+    const redditItems: UpNextItem[] = (redditOverview.data?.projects ?? [])
+      .filter((p) => (p.counts?.new ?? 0) > 0)
+      .slice(0, 2)
+      .map((p) => {
+        const n = p.counts?.new ?? 0;
+        return {
+          id: `reddit-${p.id}`,
+          kind: 'reddit',
+          title: p.name,
+          subtitle: `${fmtNumber(n)} ${n === 1 ? 'conversation' : 'conversations'} to review`,
+          at: p.last_scan_at,
+          to: `/reddit/p/${p.id}/review`,
+        };
+      });
+
+    const recentSignals: UpNextItem[] = (signals.data ?? [])
+      .filter((x) => {
+        if (x.source === 'outreach') return false;
+        if (!x.at) return true;
+        const age = nowMs - Date.parse(x.at);
+        return !Number.isNaN(age) && age <= WEEK_MS;
+      })
+      .slice(0, 2)
+      .map((x, idx) => ({
+        id: `signal-${x.tableId ?? idx}-${x.at ?? idx}`,
+        kind: 'signal',
+        title: String(x.row || x.table || 'Account signal'),
+        subtitle: x.column
+          ? `${x.column}${formatShortValue(x.to) ? ` · ${formatShortValue(x.to)}` : ''}`
+          : (formatShortValue(x.to) || 'Account updated'),
+        at: x.at ?? null,
+        to: x.tableId ? `/tables/${x.tableId}` : '/signals',
+      }));
+
+    const out: UpNextItem[] = [];
+    for (const r of unreadReplies.slice(0, 3)) out.push(toReplyItem(r));
+    if (out.length < 2) {
+      for (const r of actionableReadReplies.slice(0, 2 - out.length)) out.push(toReplyItem(r));
+    }
+    for (const v of highIntentVisitors) if (out.length < 5) out.push(v);
+    for (const rd of redditItems) if (out.length < 5) out.push(rd);
+    for (const r of unreadReplies.slice(3)) if (out.length < 5) out.push(toReplyItem(r));
+    for (const sg of recentSignals) if (out.length < 5) out.push(sg);
+    return out;
+  }, [replies.data, visitorsOverview.data, visitorCompanies.data, redditOverview.data, signals.data]);
+
+  const upNextLoading = replies.isLoading && !replies.data;
 
   const focusFind = () => {
     const el = findInputRef.current;
@@ -86,548 +272,229 @@ export function HomePage() {
 
   return (
     <Page>
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{greeting}{me?.name ? `, ${me.name.split(' ')[0]}` : ''}</h1>
-          <p className="mt-1 text-[15px] text-slate-500">Find prospects, enrich them in tables, reach out, and work the replies — all from here.</p>
+      <div className="space-y-5">
+        {/* Greeting header */}
+        <section className="relative min-h-[132px] overflow-hidden rounded-[23px] bg-white px-5 py-4 sm:px-7 sm:py-6">
+          <img
+            src="/workspace-hills.svg"
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute right-0 bottom-0 h-[44%] w-[58%] select-none object-fill max-sm:mask-t-from-80% sm:h-full"
+          />
+          <div className="relative z-10 max-w-xl break-words sm:w-1/2">
+            <div className="text-[13px] font-medium text-slate-500">{localDate}</div>
+            <h1 className="mt-1.5 text-[26px] font-bold leading-tight tracking-[-0.03em] text-slate-900 sm:text-[32px]">
+              {greeting}{firstName ? `, ${firstName}` : ''}
+            </h1>
+            <p className="mt-2 text-xs text-slate-700 sm:text-sm">
+              {upNextLoading
+                ? 'Checking your follow-ups…'
+                : upNextItems.length > 0
+                  ? `${upNextItems.length} ${upNextItems.length === 1 ? 'follow-up' : 'follow-ups'} for today`
+                  : 'You’re all caught up for today.'}
+            </p>
+          </div>
+        </section>
+
+        {/* Quick actions & date range */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="home-actions flex flex-wrap items-center gap-1.5 sm:gap-2.5">
+            {!isViewer ? (
+              <>
+                <Button
+                  variant="primary"
+                  icon={<Plus className="size-4" />}
+                  onClick={() => setCreatingCampaign(true)}
+                  className="min-h-[40px] rounded-[13px]"
+                >
+                  New campaign
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon={<Upload className="size-4" />}
+                  onClick={() => navigate('/leads?import=1')}
+                  className="min-h-[40px] rounded-[13px]"
+                >
+                  Import leads
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon={<Table2 className="size-4" />}
+                  onClick={() => navigate('/tables/new')}
+                  className="min-h-[40px] rounded-[13px]"
+                >
+                  New table
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="secondary"
+                  icon={<Send className="size-4" />}
+                  onClick={() => navigate('/campaigns')}
+                  className="min-h-[40px] rounded-[13px]"
+                >
+                  Campaigns
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon={<Table2 className="size-4" />}
+                  onClick={() => navigate('/tables')}
+                  className="min-h-[40px] rounded-[13px]"
+                >
+                  Tables
+                </Button>
+              </>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {setupNeeded && setupDismissed && (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<ListChecks className="size-4" />}
+                onClick={() => updateSetupDismissed(false)}
+                className="min-h-[40px] rounded-[13px]"
+              >
+                Show setup
+              </Button>
+            )}
+            {(hasOutreachActivity || days !== 30) && (
+              <Select
+                aria-label="Reporting period"
+                value={String(days)}
+                onChange={(e) => setDays(Number(e.target.value))}
+                className="w-40"
+              >
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="90">Last 90 days</option>
+              </Select>
+            )}
+          </div>
         </div>
-        <Select value={String(days)} onChange={(e) => setDays(Number(e.target.value))} className="w-40">
-          <option value="7">Last 7 days</option>
-          <option value="30">Last 30 days</option>
-          <option value="90">Last 90 days</option>
-        </Select>
-      </div>
 
-      {!isViewer && s && (
-        <GetStarted
-          counts={{
-            nonEmptyTables: nonEmptyTables.length,
-            totalTables: tableList.length,
-            leads: s.total_leads ?? 0,
-            domains: domainCount.data ?? 0,
-            connectedSenders: s.connected_senders ?? 0,
-            warmup: warmup.data ?? 0,
-            campaigns: allCampaigns.data ?? 0,
-            active: s.launched_campaigns ?? 0,
-          }}
-          emptyTable={emptyTable}
-          noAi={noAi}
-          connectAiTo={connectAiTo}
-          onFocusFind={focusFind}
-        />
-      )}
+        {/* Compact dismissible setup row */}
+        {setupNeeded && !setupDismissed && s && (
+          <SetupBanner
+            counts={{
+              nonEmptyTables: nonEmptyTables.length,
+              totalTables: tableList.length,
+              leads: s.total_leads ?? 0,
+              domains: domainCount.data ?? 0,
+              connectedSenders: s.connected_senders ?? 0,
+              warmup: warmup.data ?? 0,
+              campaigns: totalCampaigns,
+              active: s.launched_campaigns ?? 0,
+            }}
+            emptyTable={emptyTable}
+            draftCampaignId={firstDraftCampaign?.id ?? null}
+            noAi={noAi}
+            connectAiTo={connectAiTo}
+            isAdmin={isAdmin}
+            onFocusFind={focusFind}
+            onCreateCampaign={() => setCreatingCampaign(true)}
+            onDismiss={() => updateSetupDismissed(true)}
+          />
+        )}
 
-      {s?.disconnected_senders > 0 && (
-        <div className="mb-6">
-          <Alert tone="red" title={`${s.disconnected_senders} sender ${s.disconnected_senders === 1 ? 'email is' : 'emails are'} disconnected`} action={!isViewer ? <Link to="/sender-emails"><Button size="sm">Fix now</Button></Link> : undefined}>
+        {/* Critical mailbox alert */}
+        {s && s.disconnected_senders > 0 && (
+          <Alert
+            tone="red"
+            title={`${s.disconnected_senders} sender ${s.disconnected_senders === 1 ? 'email is' : 'emails are'} disconnected`}
+            action={!isViewer ? (
+              <Button size="sm" onClick={() => navigate('/sender-emails')}>
+                Fix now
+              </Button>
+            ) : undefined}
+          >
             Campaigns skip disconnected mailboxes until you reconnect them.
           </Alert>
-        </div>
-      )}
+        )}
 
-      {!isViewer && (
-        <FindBox
-          inputRef={findInputRef}
-          aiReady={aiReady}
-          noAi={noAi}
-          configLoaded={agentConfig.data != null}
-          connectAiTo={connectAiTo}
-          hasTables={tableList.length > 0}
-        />
-      )}
+        {/* Workspace stats fetch error */}
+        {stats.isError && (
+          <Alert
+            tone="red"
+            title="Could not load workspace stats"
+            action={
+              <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} onClick={() => void stats.refetch()}>
+                Retry
+              </Button>
+            }
+          >
+            {errorMessage(stats.error)}
+          </Alert>
+        )}
 
-      {/* The pipeline, left to right */}
-      <h2 className="mb-3 mt-10 text-[15px] font-semibold text-slate-900">Your pipeline</h2>
-      {!s ? <Loading /> : (
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-7">
-          <Stage to={tableList[0] ? `/tables/${tableList[0].id}` : '/tables'} icon={Table2} label="Prospects in tables" value={prospects} hint={`${tableList.length} ${tableList.length === 1 ? 'table' : 'tables'}`} />
-          <Stage to="/leads" icon={Users} label="Leads" value={s.total_leads} hint="ready for campaigns" />
-          <Stage to="/campaigns" icon={Rocket} label="Contacted" value={s.leads_contacted} hint={`${fmtNumber(s.emails_sent)} sent · ${fmtPct(s.bounce_rate)} bounced`} tone={s.bounce_rate > 3 ? 'warn' : undefined} />
-          <Stage to={`/inbox?status=not_automated&days=${days}`} icon={Inbox} label="Replied" value={s.unique_replies} hint={`${fmtPct(s.reply_rate)} reply rate`} />
-          <Stage to={`/inbox?status=interested&days=${days}`} icon={CheckCircle2} label="Interested" value={s.interested} hint={`${fmtPct(s.interested_rate)} of contacted`} />
-          <Stage to={`/pipeline?stage=meeting&days=${days}`} icon={CalendarCheck} label="Meetings" value={s.meetings} hint={`${fmtNumber(s.open_deals)} open ${s.open_deals === 1 ? 'deal' : 'deals'}`} />
-          <Stage to={`/pipeline?stage=won&days=${days}`} icon={Trophy} label="Won" value={s.won} hint={s.won_value ? `${fmtNumber(s.won_value)} in value` : 'deals closed'} last />
-        </div>
-      )}
-
-      <Card title="Sending activity" className="mt-6" actions={
-        <div className="hidden gap-4 text-xs text-slate-500 sm:flex">
-          {SERIES.map((x) => <span key={x.key} className="flex items-center gap-1.5"><span className="size-2 rounded-full" style={{ background: x.color }} />{x.label}</span>)}
-        </div>
-      }>
-        <div className="h-64 pb-4">
-          {chart.data ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chart.data} margin={{ left: -20, right: 8, top: 8 }}>
-                <defs>
-                  {SERIES.map((x) => (
-                    <linearGradient key={x.key} id={`g-${x.key}`} x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={x.color} stopOpacity={0.16} />
-                      <stop offset="100%" stopColor={x.color} stopOpacity={0} />
-                    </linearGradient>
-                  ))}
-                </defs>
-                <CartesianGrid stroke="#f4f4f5" vertical={false} />
-                <XAxis dataKey="date" tickFormatter={(d) => fmtDate(d)} tick={{ fontSize: 12, fill: '#71717a' }} tickLine={false} axisLine={false} minTickGap={24} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#71717a' }} tickLine={false} axisLine={false} />
-                <Tooltip labelFormatter={(d) => fmtDate(String(d), { weekday: 'short', month: 'short', day: 'numeric' })} contentStyle={{ borderRadius: 8, border: '1px solid #e4e4e7', fontSize: 13 }} />
-                {SERIES.map((x) => <Area key={x.key} type="monotone" dataKey={x.key} name={x.label} stroke={x.color} strokeWidth={2} fill={`url(#g-${x.key})`} />)}
-              </AreaChart>
-            </ResponsiveContainer>
-          ) : <Loading />}
-        </div>
-      </Card>
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <Card title="Replies to handle" description="Newest human replies across all campaigns" padded={false} actions={<Link to="/inbox" className="text-sm font-medium text-brand-600 hover:text-brand-700">Open inbox</Link>}>
-          {replies.data?.length === 0 && <EmptyState icon={<Inbox className="size-5" />} title="No replies yet" description="Replies from your leads land here and in the Master Inbox." />}
-          <ul className="divide-y divide-slate-100">
-            {replies.data?.map((r) => (
-              <li key={r.id}>
-                <Link to={`/inbox?reply=${r.id}`} className="flex items-start gap-3 px-5 py-3 hover:bg-slate-50">
-                  <div className={cx('flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white', avatarColor(r.from_email))}>{initials(r.from_name || r.from_email)}</div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className={cx('truncate text-sm', r.read ? 'text-slate-700' : 'font-semibold text-slate-900')}>{r.from_name || r.from_email}</span>
-                      <ReplyCategory status={r.category} />
-                    </div>
-                    <div className="truncate text-[13px] text-slate-500">{r.preview}</div>
-                  </div>
-                  <span className="shrink-0 text-xs text-slate-400">{fmtRelative(r.received_at)}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Card>
-
-        <Card title="Active campaigns" description="Sending right now" padded={false} actions={<Link to="/campaigns" className="text-sm font-medium text-brand-600 hover:text-brand-700">All campaigns</Link>}>
-          {campaigns.data?.length === 0 && <EmptyState icon={<FileText className="size-5" />} title="No active campaigns" description="Send rows from a table to a campaign, then launch it." />}
-          <ul className="divide-y divide-slate-100">
-            {campaigns.data?.map((c) => (
-              <li key={c.id}>
-                <Link to={`/campaigns/${c.id}/stats`} className="block px-5 py-3 hover:bg-slate-50">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="truncate text-sm font-medium text-slate-900">{c.name}</span>
-                    <CampaignStatus status={c.status} />
-                  </div>
-                  <div className="mt-2 flex items-center gap-3">
-                    <ProgressBar value={c.stats.progress_percentage} />
-                    <span className="w-10 shrink-0 text-right text-xs text-slate-500">{Math.round(c.stats.progress_percentage)}%</span>
-                  </div>
-                  <div className="mt-1.5 flex gap-4 text-xs text-slate-500">
-                    <span>{fmtNumber(c.stats.emails_sent)} sent</span>
-                    <span>{fmtPct(c.stats.unique_replies_per_contact_percentage)} replied</span>
-                    <span>{fmtNumber(c.stats.interested)} interested</span>
-                  </div>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      </div>
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <Card
-          title="Your tables"
-          description="Prospect lists you're enriching"
-          padded={false}
-          actions={
-            <div className="flex items-center gap-3">
-              <Link to="/tables" className="text-sm font-medium text-brand-600 hover:text-brand-700">All tables</Link>
-              {!isViewer && <Link to="/tables/new" className="text-sm font-medium text-slate-700 hover:text-slate-900">New table</Link>}
-            </div>
-          }
-        >
-          {tableList.length === 0 && (
-            <EmptyState
-              icon={<Table2 className="size-5" />}
-              title="No tables yet"
-              description={isViewer ? 'Research tables created in this workspace will appear here.' : 'Start a research table or import a CSV to build your first prospect list.'}
-              action={!isViewer ? <Link to="/tables/new"><Button size="sm" variant="primary">Start a research table</Button></Link> : undefined}
+        {/* Primary 2-column grid: Outreach performance (or Recent lists) + Up next */}
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+          {hasOutreachActivity ? (
+            <OutreachPerformanceCard
+              days={days}
+              stats={s}
+              statsLoading={stats.isLoading}
+              chartData={chart.data}
+              chartLoading={chart.isLoading}
+              chartError={chart.isError ? errorMessage(chart.error) : null}
+              onRetryChart={() => void chart.refetch()}
+            />
+          ) : (
+            <RecentListsCard
+              tables={tableList}
+              loading={tables.isLoading}
+              isViewer={isViewer}
             />
           )}
-          <ul className="divide-y divide-slate-100">
-            {tableList.slice(0, 6).map((t) => (
-              <li key={t.id}>
-                <Link to={`/tables/${t.id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50">
-                  <Table2 className="size-4 text-slate-400" />
-                  <span className="flex-1 truncate text-sm font-medium text-slate-900">{t.name}</span>
-                  <span className="text-xs text-slate-500">
-                    {t.row_count > 0 ? `${fmtNumber(t.row_count)} rows · ${fmtRelative(t.updated_at)}` : !isViewer ? '0 rows · Add your first row' : '0 rows'}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Card>
 
-        <Card title="Latest signals" description="Changes on your accounts and outreach moments" padded={false} actions={<Link to="/signals" className="text-sm font-medium text-brand-600 hover:text-brand-700">All signals</Link>}>
-          {signals.data?.length === 0 && <EmptyState icon={<Radar className="size-5" />} title="No signals yet" description="Add Signals to a company table to watch hiring, news, funding and tech changes." />}
-          <ul className="divide-y divide-slate-100">
-            {signals.data?.map((x, i) => (
-              <li key={i}>
-                <Link to={x.source === 'outreach' ? (x.replyId ? '/inbox' : x.campaignId ? `/campaigns/${x.campaignId}` : '/leads') : `/tables/${x.tableId}`} className="flex items-start gap-3 px-5 py-3 hover:bg-slate-50">
-                  {x.source === 'outreach' ? <Mail className="mt-0.5 size-4 text-teal-600" /> : <Radar className="mt-0.5 size-4 text-orange-500" />}
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm text-slate-900"><span className="font-medium">{String(x.row)}</span> · {x.source === 'outreach' ? x.label : x.column}</div>
-                    <div className="truncate text-[13px] text-slate-500">{x.source === 'outreach' ? x.table : `${short(x.to)}`}</div>
-                  </div>
-                  <span className="shrink-0 text-xs text-slate-400">{fmtRelative(x.at)}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Card>
+          <UpNextCard
+            items={upNextItems}
+            loading={upNextLoading}
+            error={replies.isError ? errorMessage(replies.error) : null}
+            onRetry={() => void replies.refetch()}
+          />
+        </div>
+
+        {/* Recent campaigns */}
+        <RecentCampaignsCard
+          campaigns={campaigns.data?.data}
+          loading={campaigns.isLoading}
+          error={campaigns.isError ? errorMessage(campaigns.error) : null}
+          isViewer={isViewer}
+          onRetry={() => void campaigns.refetch()}
+          onCreateCampaign={() => setCreatingCampaign(true)}
+        />
+
+        {/* Lower ancillary workflows: AI prospect finder + Workspace insights/imports */}
+        {!isViewer && (
+          <FindBox
+            inputRef={findInputRef}
+            aiReady={aiReady}
+            noAi={noAi}
+            configLoaded={agentConfig.data != null}
+            connectAiTo={connectAiTo}
+            hasTables={tableList.length > 0}
+          />
+        )}
+
+        <WorkspaceInsightsCard
+          days={days}
+          stats={s}
+          statsLoading={stats.isLoading}
+          tables={tableList}
+          tablesLoading={tables.isLoading}
+          signals={signals.data}
+          signalsLoading={signals.isLoading}
+          signalsError={signals.isError ? errorMessage(signals.error) : null}
+          isViewer={isViewer}
+        />
       </div>
 
       {!isViewer && (
-        <>
-          <h2 className="mb-3 mt-10 text-[15px] font-semibold text-slate-900">Start something new</h2>
-          <Templates />
-        </>
+        <NewCampaignModal open={creatingCampaign} onClose={() => setCreatingCampaign(false)} />
       )}
     </Page>
-  );
-}
-
-function short(v: unknown): string {
-  const h = v && typeof v === 'object' && !Array.isArray(v) && 'value' in (v as any) ? (v as any).value : v;
-  if (h == null) return '';
-  return Array.isArray(h) ? h.join(', ') : typeof h === 'object' ? JSON.stringify(h) : String(h);
-}
-
-function Stage({ to, icon: Icon, label, value, hint, tone, last }: { to: string; icon: typeof Users; label: string; value: number; hint: string; tone?: 'warn'; last?: boolean }) {
-  return (
-    <Link to={to} className="group relative rounded-2xl border border-slate-200 bg-white p-4 transition-colors hover:border-slate-300 hover:shadow-sm">
-      <div className="flex items-center gap-2 text-[13px] text-slate-500"><Icon className="size-4" strokeWidth={1.75} />{label}</div>
-      <div className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-900">{fmtNumber(value ?? 0)}</div>
-      <div className={cx('mt-0.5 text-xs', tone === 'warn' ? 'text-red-600' : 'text-slate-400')}>{hint}</div>
-      {!last && <ChevronRight className="absolute -right-[13px] top-1/2 z-10 hidden size-5 -translate-y-1/2 rounded-full border border-slate-200 bg-white p-0.5 text-slate-400 md:block" />}
-    </Link>
-  );
-}
-
-interface GetStartedCounts {
-  nonEmptyTables: number;
-  totalTables: number;
-  leads: number;
-  domains: number;
-  connectedSenders: number;
-  warmup: number;
-  campaigns: number;
-  active: number;
-}
-
-function GetStarted({
-  counts,
-  emptyTable,
-  noAi,
-  connectAiTo,
-  onFocusFind,
-}: {
-  counts: GetStartedCounts;
-  emptyTable: { id: number; name: string; row_count: number } | null;
-  noAi: boolean;
-  connectAiTo: string;
-  onFocusFind: () => void;
-}) {
-  const { me } = useAuth();
-  const hasUsableList = counts.nonEmptyTables > 0 || counts.leads > 0;
-  const hasConnectedSender = counts.connectedSenders > 0;
-  const hasCampaign = counts.campaigns > 0;
-  const hasActiveCampaign = counts.active > 0;
-
-  const doneCount = [hasUsableList, hasConnectedSender, hasCampaign, hasActiveCampaign].filter(Boolean).length;
-  if (doneCount === 4) return null;
-
-  const chipCls = 'inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-50';
-  const primaryChipCls = 'inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800';
-
-  return (
-    <Card title="Get started" description={`${doneCount} of 4 core steps done`} className="mb-6">
-      <ProgressBar value={(doneCount / 4) * 100} />
-
-      <div className="mt-4 grid gap-3 lg:grid-cols-2">
-        {/* Step 1: Build a prospect list */}
-        <div className={cx('rounded-xl border p-4', hasUsableList ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-white')}>
-          <div className="flex items-center gap-2">
-            {hasUsableList ? <CheckCircle2 className="size-4 shrink-0 text-emerald-600" /> : <Circle className="size-4 shrink-0 text-slate-300" />}
-            <span className={cx('text-sm font-medium', hasUsableList ? 'text-emerald-800' : 'text-slate-900')}>1. Build a prospect list</span>
-          </div>
-          {!hasUsableList && emptyTable ? (
-            <p className="mt-1 text-[13px] text-amber-800">
-              “{emptyTable.name}” is empty. Add a contact or company to complete this step.
-            </p>
-          ) : (
-            <p className="mt-1 text-[13px] text-slate-500">
-              {hasUsableList
-                ? `${counts.nonEmptyTables > 0 ? `${counts.nonEmptyTables} ${counts.nonEmptyTables === 1 ? 'table' : 'tables'} with rows` : ''}${counts.nonEmptyTables > 0 && counts.leads > 0 ? ' · ' : ''}${counts.leads > 0 ? `${fmtNumber(counts.leads)} leads` : ''}`
-                : 'Start with a CSV, build a research table, or find prospects with AI.'}
-            </p>
-          )}
-          <div className="mt-3 flex flex-wrap gap-2">
-            {!hasUsableList && emptyTable && (
-              <Link to={`/tables/${emptyTable.id}`} className={primaryChipCls}>
-                <Table2 className="size-3.5" /> Add your first row
-              </Link>
-            )}
-            <Link to="/leads?import=1" className={chipCls}>
-              <Upload className="size-3.5" /> Import contacts
-            </Link>
-            <Link to="/tables/new" className={chipCls}>
-              <Table2 className="size-3.5" /> Start a research table
-            </Link>
-            {noAi ? (
-              <Link to={connectAiTo} className={chipCls}>
-                <Sparkles className="size-3.5" /> Connect AI
-              </Link>
-            ) : (
-              <button type="button" onClick={onFocusFind} className={chipCls}>
-                <Sparkles className="size-3.5" /> Find with AI
-              </button>
-            )}
-            {counts.totalTables > 0 && (
-              <Link to="/tables" className={chipCls}>
-                Browse tables
-              </Link>
-            )}
-          </div>
-        </div>
-
-        {/* Step 2: Connect a mailbox (existing mailbox vs optional new domain) */}
-        <div className={cx('rounded-xl border p-4', hasConnectedSender ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-white')}>
-          <div className="flex items-center gap-2">
-            {hasConnectedSender ? <CheckCircle2 className="size-4 shrink-0 text-emerald-600" /> : <Circle className="size-4 shrink-0 text-slate-300" />}
-            <span className={cx('text-sm font-medium', hasConnectedSender ? 'text-emerald-800' : 'text-slate-900')}>2. Connect a mailbox</span>
-          </div>
-          <p className="mt-1 text-[13px] text-slate-500">
-            {hasConnectedSender
-              ? `${counts.connectedSenders} connected ${counts.connectedSenders === 1 ? 'mailbox' : 'mailboxes'} ready to send${counts.domains > 0 ? ` · ${counts.domains} ${counts.domains === 1 ? 'domain' : 'domains'} managed` : ''}.`
-              : 'Use one existing mailbox to start drafting right away. Setting up a new sending domain is optional.'}
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Link to="/sender-emails" className={hasConnectedSender ? chipCls : primaryChipCls}>
-              <AtSign className="size-3.5" /> Use an existing mailbox
-            </Link>
-            <Link to="/sender-emails" className={chipCls}>
-              <Globe className="size-3.5" /> Set up a new domain <span className="text-slate-400">(optional)</span>
-            </Link>
-          </div>
-        </div>
-
-        {/* Step 3: Create a campaign */}
-        <Link to="/campaigns" className={cx('rounded-xl border p-4 transition-colors', hasCampaign ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50')}>
-          <div className="flex items-center gap-2">
-            {hasCampaign ? <CheckCircle2 className="size-4 shrink-0 text-emerald-600" /> : <Circle className="size-4 shrink-0 text-slate-300" />}
-            <span className={cx('text-sm font-medium', hasCampaign ? 'text-emerald-800' : 'text-slate-900')}>3. Create a campaign</span>
-          </div>
-          <p className="mt-1 text-[13px] text-slate-500">
-            {hasCampaign ? `${counts.campaigns} ${counts.campaigns === 1 ? 'campaign' : 'campaigns'} created.` : 'Write your sequence and add rows from a table or leads list. Works with a single connected mailbox.'}
-          </p>
-        </Link>
-
-        {/* Step 4: Launch */}
-        <Link to="/campaigns" className={cx('rounded-xl border p-4 transition-colors', hasActiveCampaign ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50')}>
-          <div className="flex items-center gap-2">
-            {hasActiveCampaign ? <CheckCircle2 className="size-4 shrink-0 text-emerald-600" /> : <Circle className="size-4 shrink-0 text-slate-300" />}
-            <span className={cx('text-sm font-medium', hasActiveCampaign ? 'text-emerald-800' : 'text-slate-900')}>4. Launch</span>
-          </div>
-          <p className="mt-1 text-[13px] text-slate-500">
-            {hasActiveCampaign ? `${counts.active} active ${counts.active === 1 ? 'campaign' : 'campaigns'} sending.` : 'Review the pre-flight checklist and start sending.'}
-          </p>
-        </Link>
-      </div>
-
-      {/* Optional / conditional warmup guidance */}
-      <div className="mt-3 flex flex-col gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <Flame className={cx('size-4 shrink-0', counts.warmup >= 2 ? 'text-emerald-600' : 'text-amber-500')} />
-            <span className="text-sm font-medium text-slate-800">Email warmup</span>
-            <Badge tone={counts.warmup >= 2 ? 'green' : 'gray'}>{counts.warmup >= 2 ? `Active · ${counts.warmup} mailboxes` : 'Optional · requires 2+ mailboxes'}</Badge>
-          </div>
-          <p className="mt-0.5 text-[13px] text-slate-500">
-            {counts.warmup >= 2
-              ? `Warmup is running across ${counts.warmup} mailboxes to build sender reputation.`
-              : counts.connectedSenders < 2
-                ? 'Warmup needs at least 2 connected mailboxes so they can exchange mail in the pool. Not required to draft or send from one existing mailbox.'
-                : 'Recommended for new domains or fresh inboxes: turn on warmup on at least 2 mailboxes for 2–4 weeks.'}
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {counts.connectedSenders < 2 && (
-            <Link to="/sender-emails" className={chipCls}>Add another mailbox</Link>
-          )}
-          <Link to="/warmup" className={chipCls}>Open warmup</Link>
-        </div>
-      </div>
-
-      {me?.role === 'admin' && (
-        <p className="mt-3 text-[13px] text-slate-500">
-          Working with others? <Link to="/settings/workspace" className="font-medium text-brand-600 hover:underline">Add teammates</Link> as admins, editors or viewers.
-        </p>
-      )}
-    </Card>
-  );
-}
-
-/** "Find new prospects" is the agent's input: one open field; the agent picks sources, builds the table and enriches it. */
-function FindBox({
-  inputRef,
-  aiReady,
-  noAi,
-  configLoaded,
-  connectAiTo,
-  hasTables,
-}: {
-  inputRef: RefObject<HTMLTextAreaElement | null>;
-  aiReady: boolean;
-  noAi: boolean;
-  configLoaded: boolean;
-  connectAiTo: string;
-  hasTables: boolean;
-}) {
-  const { me } = useAuth();
-  const draftKey = me ? `${me.id}:${me.current_workspace_id}:home` : null;
-  const [q, setQ, clearDraft] = useTransientDraft(draftKey);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  const navigate = useNavigate();
-  const qc = useQueryClient();
-
-  async function start() {
-    const text = q.trim();
-    if (busy) return;
-    if (!configLoaded) return;
-    if (!aiReady) {
-      navigate(connectAiTo);
-      return;
-    }
-    if (!text) return;
-    setBusy(true);
-    setErr('');
-    try {
-      const r = await api.post<{ data: { id: number } }>('/api/agent/sessions', { message: text });
-      clearDraft();
-      await qc.invalidateQueries({ queryKey: ['agent-sessions'] });
-      navigate(`/agent/${r.data.id}`);
-    } catch (e) {
-      setErr(errorMessage(e));
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div id="find" className="scroll-mt-6">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-[0_12px_40px_rgba(16,16,20,.08)] focus-within:border-slate-300">
-        <div className="mb-2 flex items-center gap-2">
-          <span className="flex-1 text-[15px] font-semibold text-slate-900">Find new prospects</span>
-          <Menu trigger={(open) => <IconButton label="Saved searches" onClick={open} className="size-7"><MoreHorizontal className="size-4" /></IconButton>} items={[
-            {
-              label: q.trim() ? 'Save this search' : 'New saved search',
-              icon: <Bookmark className="size-4" />,
-              onClick: () => navigate('/settings/searches?new=1', { state: { query: q.trim() } }),
-            },
-            'divider',
-            { label: 'Saved searches', icon: <ListChecks className="size-4" />, onClick: () => navigate('/settings/searches') },
-            { label: 'Exclusions', icon: <Ban className="size-4" />, onClick: () => navigate('/settings/searches?tab=exclusions') },
-          ]} />
-        </div>
-        <textarea
-          ref={inputRef}
-          rows={2}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void start();
-            }
-          }}
-          placeholder="Companies, people, local businesses, jobs… e.g. 50 Irish POS companies and their CEOs"
-          className="w-full resize-none border-0 bg-transparent p-0 text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-0"
-        />
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <span className="min-w-0 flex-1 text-xs text-slate-500">
-            {noAi
-              ? (q.trim()
-                ? 'Connect AI to run your search. Your draft will be here when you return.'
-                : 'Connect OpenRouter or a local model to search with AI.')
-              : 'The agent finds them, builds the table and enriches it. Enter to send, Shift+Enter for a new line.'}
-          </span>
-          {noAi ? (
-            <Link to={connectAiTo} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-[13px] font-medium text-white hover:bg-zinc-800">
-              Connect AI
-            </Link>
-          ) : (
-            <button onClick={() => void start()} disabled={busy || !configLoaded || !q.trim()} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-40" aria-label="Find" title="Find (Enter)">
-              <ArrowUp className="size-4" />
-            </button>
-          )}
-        </div>
-        {noAi && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-xs">
-            <span className="text-slate-500">Work without AI:</span>
-            <Link to="/leads?import=1" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-100">
-              <Upload className="size-3.5" /> Import contacts
-            </Link>
-            <Link to="/tables/new" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-100">
-              <Table2 className="size-3.5" /> Start a research table
-            </Link>
-            {hasTables && (
-              <Link to="/tables" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-100">
-                Open tables
-              </Link>
-            )}
-          </div>
-        )}
-        {err && <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900">{err}</p>}
-      </div>
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        {EXAMPLES.map((x) => (
-          <button
-            key={x}
-            type="button"
-            onClick={() => { setQ(x); inputRef.current?.focus(); }}
-            className="rounded-full border border-slate-200 bg-white px-3 py-1 text-left text-[12.5px] text-slate-600 hover:border-slate-300 hover:text-slate-900"
-          >
-            {x}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function Templates() {
-  const navigate = useNavigate();
-  const qc = useQueryClient();
-  const { toast } = useUi();
-  const [busyId, setBusyId] = useState<string | null>(null);
-  async function create(id: string, title: string) {
-    if (busyId) return;
-    setBusyId(id);
-    try {
-      const t = await api.post<{ id: number }>('/api/gtm/tables', { name: title, template: id });
-      await qc.invalidateQueries({ queryKey: ['gtm-tables'] });
-      navigate(`/tables/${t.id}${id === 'signals' ? '?signals=1' : ''}`);
-    } catch (e) {
-      toast(errorMessage(e), 'error');
-      setBusyId(null);
-    }
-  }
-  return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {TEMPLATES.map((t) => (
-        <button key={t.id} type="button" disabled={busyId != null} onClick={() => void create(t.id, t.title)} className="rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-slate-300 hover:shadow-sm disabled:opacity-60">
-          <span className="flex size-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600"><t.icon className="size-4" /></span>
-          <div className="mt-2.5 text-sm font-semibold text-slate-900">{t.title}</div>
-          <div className="mt-0.5 text-[13px] text-slate-500">{t.desc}</div>
-        </button>
-      ))}
-      <Link to="/leads?import=1" className="flex items-center justify-between rounded-2xl border border-dashed border-slate-300 p-4 text-sm font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 sm:col-span-2 lg:col-span-4">
-        Already have a CSV or leads? Import contacts or open them from the Leads page <ArrowRight className="size-4" />
-      </Link>
-    </div>
   );
 }

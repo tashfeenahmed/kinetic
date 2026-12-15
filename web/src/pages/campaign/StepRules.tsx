@@ -214,18 +214,18 @@ export function StepRulesEditor({ campaign, branching, onChange, stepIndex, step
 
   if (readOnly) {
     return (
-      <div className="space-y-2 rounded-lg border border-slate-200 p-4">
-        <div className="flex items-center gap-1.5 text-sm font-medium text-slate-800"><GitBranch className="size-4 text-violet-500" />Conditions</div>
+      <div className="space-y-2 rounded-[16px] bg-[#f2f3f5] p-4">
+        <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900"><GitBranch className="size-4 text-violet-600" />Conditions</div>
         {hasRules(branching) ? <RuleSummary branching={branching} /> : <div className="text-xs text-slate-500">No conditions configured for this step.</div>}
       </div>
     );
   }
 
   return (
-    <div className="space-y-2 rounded-lg border border-slate-200 p-4">
-      <div className="flex items-center justify-between">
+    <div className="space-y-3 rounded-[16px] bg-[#f2f3f5] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="flex items-center gap-1.5 text-sm font-medium text-slate-800"><GitBranch className="size-4 text-violet-500" />Conditions</div>
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900"><GitBranch className="size-4 text-violet-600" />Conditions</div>
           <div className="text-xs text-slate-500">Checked {when}. The first rule that matches wins.</div>
         </div>
         <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => set({ rules: [...b.rules, { when: [{ type: 'opened', negate: true }], match: 'all', then: { type: stepCount > stepIndex + 2 ? 'jump' : 'end', ...(stepCount > stepIndex + 2 ? { step: stepIndex + 3 } : {}) } as Action }] })}>
@@ -234,42 +234,42 @@ export function StepRulesEditor({ campaign, branching, onChange, stepIndex, step
       </div>
 
       {b.rules.map((r, i) => (
-        <div key={i} className="rounded-md bg-slate-50 p-2.5">
+        <div key={i} className="rounded-[13px] bg-white p-3">
           <div className="flex items-start gap-2">
-            <div className="flex-1 space-y-1.5">
+            <div className="flex-1 space-y-2">
               {r.when.map((c, ci) => (
                 <div key={ci} className="flex flex-wrap items-center gap-1.5">
                   <span className="w-10 shrink-0 text-[13px] font-medium text-slate-500">
                     {ci === 0 ? 'If' : (
-                      <button type="button" className="text-violet-600 hover:underline" onClick={() => setRule(i, { ...r, match: r.match === 'all' ? 'any' : 'all' })} title="Switch between and / or">
+                      <button type="button" className="font-semibold text-[#354fe7] hover:underline" onClick={() => setRule(i, { ...r, match: r.match === 'all' ? 'any' : 'all' })} title="Switch between and / or">
                         {r.match === 'all' ? 'and' : 'or'}
                       </button>
                     )}
                   </span>
                   <div className="min-w-0 flex-1"><ConditionEditor c={c} onChange={(nc) => setRule(i, { ...r, when: r.when.map((x, j) => (j === ci ? nc : x)) })} /></div>
-                  {r.when.length > 1 && <button type="button" className="text-slate-400 hover:text-slate-700" onClick={() => setRule(i, { ...r, when: r.when.filter((_, j) => j !== ci) })} aria-label="Remove condition"><X className="size-3.5" /></button>}
+                  {r.when.length > 1 && <button type="button" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" onClick={() => setRule(i, { ...r, when: r.when.filter((_, j) => j !== ci) })} aria-label="Remove condition"><X className="size-3.5" /></button>}
                 </div>
               ))}
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="w-10 shrink-0 text-[13px] font-medium text-slate-500">→</span>
                 <div className="min-w-0 flex-1"><ActionEditor a={r.then} onChange={(a) => setRule(i, { ...r, then: a })} stepCount={stepCount} campaignId={campaign.id} /></div>
-                <button type="button" className="ml-1 text-[12px] text-slate-500 hover:text-slate-800" onClick={() => setRule(i, { ...r, when: [...r.when, { type: 'opened', negate: true }] })}>+ and/or</button>
+                <button type="button" className="ml-1 rounded-lg px-2 py-1 text-[12px] font-medium text-slate-600 hover:bg-[#f2f3f5] hover:text-slate-900" onClick={() => setRule(i, { ...r, when: [...r.when, { type: 'opened', negate: true }] })}>+ and/or</button>
               </div>
             </div>
-            <button type="button" className="text-slate-400 hover:text-red-600" onClick={() => setRule(i, null)} aria-label="Remove rule"><X className="size-4" /></button>
+            <button type="button" className="rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-600" onClick={() => setRule(i, null)} aria-label="Remove rule"><X className="size-4" /></button>
           </div>
         </div>
       ))}
 
       {(b.rules.length > 0 || b.else.type !== 'continue') && (
-        <div className="flex flex-wrap items-center gap-1.5 px-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-[13px] bg-white px-3 py-2.5">
           <span className="w-10 shrink-0 text-[13px] font-medium text-slate-500">Else</span>
           <ActionEditor a={b.else} onChange={(a) => set({ else: a })} stepCount={stepCount} campaignId={campaign.id} />
         </div>
       )}
 
       {(b.rules.length > 0 || isLast) && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-100 pt-2 text-[12px] text-slate-500">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-[12px] text-slate-600">
           {isLast && (
             <label className="flex items-center gap-1.5">Check after
               <SmallInput w="w-16" type="number" min={0} value={b.check_after_days ?? 3} onChange={(e) => set({ check_after_days: Math.max(0, Number(e.target.value) || 0) })} /> days

@@ -34,6 +34,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       type={type}
       disabled={disabled || loading}
+      data-variant={variant}
       className={cx(
         'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed',
         size === 'sm' ? 'h-8 px-2.5 text-[13px]' : 'h-9 px-3.5 text-sm',
@@ -57,7 +58,7 @@ export function IconButton({ label, className, ...rest }: ButtonHTMLAttributes<H
 // ---------------------------------------------------------------------------
 // Form controls
 // ---------------------------------------------------------------------------
-const fieldBase = 'w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:bg-slate-50 disabled:text-slate-500';
+const fieldBase = 'field-control w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:bg-slate-50 disabled:text-slate-500';
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }>(function Input({ className, invalid, ...rest }, ref) {
   return <input ref={ref} className={cx(fieldBase, 'h-9', invalid && 'border-red-400 focus:border-red-500 focus:ring-red-500/20', className)} {...rest} />;
@@ -143,7 +144,7 @@ const TONES: Record<Tone, string> = {
 
 export function Badge({ tone = 'gray', children, className, dot }: { tone?: Tone; children: ReactNode; className?: string; dot?: boolean }) {
   return (
-    <span className={cx('inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium', TONES[tone], className)}>
+    <span className={cx('status-badge inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium', TONES[tone], className)}>
       {dot && <span className="size-1.5 rounded-full bg-current" />}
       {children}
     </span>
@@ -153,7 +154,7 @@ export function Badge({ tone = 'gray', children, className, dot }: { tone?: Tone
 export function Card({ children, className, title, actions, description, padded = true }: { children: ReactNode; className?: string; title?: ReactNode; actions?: ReactNode; description?: ReactNode; padded?: boolean }) {
   return (
     // Unpadded cards hold tables and lists edge to edge inside the border.
-    <section className={cx('min-w-0 rounded-2xl border border-slate-200 bg-white', !padded && 'overflow-clip', className)}>
+    <section className={cx('panel-card min-w-0 rounded-2xl border border-slate-200 bg-white', !padded && 'overflow-clip', className)}>
       {(title || actions) && (
         <header className={cx('flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5 px-5 pt-4 sm:flex-nowrap', padded ? 'pb-0' : 'pb-3')}>
           <div className="min-w-0">
@@ -276,7 +277,7 @@ export function Tabs({ items, value, onChange, className }: { items: TabItem[]; 
   }, [scrollActiveIntoView]);
 
   return (
-    <div ref={listRef} className={cx('inline-flex max-w-full gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 scroll-thin', className)} role="tablist">
+    <div ref={listRef} className={cx('tab-strip inline-flex max-w-full gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 scroll-thin', className)} role="tablist">
       {items.map((t) => (
         <button
           key={t.id}
@@ -308,7 +309,7 @@ export function Tabs({ items, value, onChange, className }: { items: TabItem[]; 
 export function Table({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div className={cx('overflow-x-auto scroll-thin', className)}>
-      <table className="w-full border-collapse text-left text-sm">{children}</table>
+      <table className="data-grid w-full border-collapse text-left text-sm">{children}</table>
     </div>
   );
 }

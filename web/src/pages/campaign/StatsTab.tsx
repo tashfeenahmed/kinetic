@@ -1,10 +1,11 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { api } from '../../lib/api.ts';
+import { ArrowRight, BarChart3, Trophy } from 'lucide-react';
+import { api, errorMessage } from '../../lib/api.ts';
 import { fmtDate, fmtNumber, fmtPct, plural } from '../../lib/format.ts';
-import { Badge, Card, Loading, Stat, Table, Td, Th, cx } from '../../components/ui.tsx';
-import { Trophy } from 'lucide-react';
+import { Alert, Badge, Button, Card, EmptyState, Loading, Stat, Table, Td, Th, cx } from '../../components/ui.tsx';
 import { type Campaign, type CampaignStats, METRIC_LABELS, type VariantStats, variantLetter } from './types.ts';
 import { useAbTests } from './AbTestPanel.tsx';
 
@@ -34,6 +35,7 @@ const rate = (n: number, d: number) => (d ? (n / d) * 100 : 0);
 
 export function StatsTab({ campaign }: { campaign: Campaign }) {
   const [days, setDays] = useState(30);
+  const navigate = useNavigate();
   const stats = useQuery({
     queryKey: ['campaign', campaign.id, 'stats'],
     queryFn: () => api.post(`/api/campaigns/${campaign.id}/stats`, {}).then((r) => r.data as CampaignStats & { sequence_step_stats: StepStat[] }),
@@ -43,10 +45,40 @@ export function StatsTab({ campaign }: { campaign: Campaign }) {
   const chart = useQuery({
     queryKey: ['campaign', campaign.id, 'chart', days],
     queryFn: () => api.get(`/api/campaigns/${campaign.id}/line-area-chart-stats`, { days }).then((r) => r.data as Record<string, any>[]),
+    enabled: !(campaign.status === 'draft' && campaign.stats.emails_sent === 0),
   });
 
   if (stats.isLoading) return <Loading />;
-  const s = stats.data!;
+  if (stats.isError || !stats.data) {
+    return (
+      <Alert
+        tone="red"
+        title="Could not load campaign results"
+        action={<Button onClick={() => void stats.refetch()} loading={stats.isFetching}>Retry</Button>}
+      >
+        {stats.isError ? errorMessage(stats.error) : 'No stats available.'}
+      </Alert>
+    );
+  }
+  const s = stats.data;
+
+  if (campaign.status === 'draft' && s.emails_sent === 0) {
+    return (
+      <Card>
+        <EmptyState
+          icon={<BarChart3 className="size-5" />}
+          title="This campaign is still a draft"
+          description="Delivery, reply, and interest rates appear after launch."
+          action={
+            <Button variant="primary" onClick={() => navigate(`/campaigns/${campaign.id}/review`)}>
+              Review campaign
+              <ArrowRight className="size-4" />
+            </Button>
+          }
+        />
+      </Card>
+    );
+  }
 
   // Label variants A, B, C within each step.
   const letters = new Map<number, string>();
@@ -63,22 +95,24 @@ export function StatsTab({ campaign }: { campaign: Campaign }) {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-4 rounded-2xl border border-slate-200 bg-white p-5 md:grid-cols-4 xl:grid-cols-7">
-        <Stat label="Sent" value={fmtNumber(s.emails_sent)} sub={`${plural(s.total_leads, 'lead')} total`} />
-        <Stat label="Contacted" value={fmtNumber(s.total_leads_contacted)} sub={`${fmtPct(s.progress_percentage)} finished`} />
-        <Stat label="Opened" value={campaign.open_tracking ? fmtPct(s.unique_opens_per_contact_percentage) : '—'} sub={campaign.open_tracking ? plural(s.unique_opens_per_contact, 'lead') : 'Tracking off'} />
-        <Stat label="Replied" value={fmtPct(s.unique_replies_per_contact_percentage)} sub={plural(s.unique_replies_per_contact, 'lead')} tone="blue" />
-        <Stat label="Interested" value={fmtPct(s.interested_percentage)} sub={plural(s.interested, 'lead')} tone="green" />
-        <Stat label="Bounced" value={fmtPct(s.bounced_percentage)} sub={plural(s.bounced, 'lead')} tone={s.bounced_percentage > 3 ? 'red' : undefined} />
-        <Stat label="Unsubscribed" value={fmtPct(s.unsubscribed_percentage)} sub={plural(s.unsubscribed, 'lead')} />
-      </div>
+      <Card>
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-7">
+          <Stat label="Sent" value={fmtNumber(s.emails_sent)} sub={`${plural(s.total_leads, 'lead')} total`} />
+          <Stat label="Contacted" value={fmtNumber(s.total_leads_contacted)} sub={`${fmtPct(s.progress_percentage)} finished`} />
+          <Stat label="Opened" value={campaign.open_tracking ? fmtPct(s.unique_opens_per_contact_percentage) : '—'} sub={campaign.open_tracking ? plural(s.unique_opens_per_contact, 'lead') : 'Tracking off'} />
+          <Stat label="Replied" value={fmtPct(s.unique_replies_per_contact_percentage)} sub={plural(s.unique_replies_per_contact, 'lead')} tone="blue" />
+          <Stat label="Interested" value={fmtPct(s.interested_percentage)} sub={plural(s.interested, 'lead')} tone="green" />
+          <Stat label="Bounced" value={fmtPct(s.bounced_percentage)} sub={plural(s.bounced, 'lead')} tone={s.bounced_percentage > 3 ? 'red' : undefined} />
+          <Stat label="Unsubscribed" value={fmtPct(s.unsubscribed_percentage)} sub={plural(s.unsubscribed, 'lead')} />
+        </div>
+      </Card>
 
       <Card
         title="Activity"
         actions={
-          <div className="flex gap-1 rounded-lg bg-slate-100 p-0.5">
+          <div className="flex gap-1 rounded-[13px] bg-[#f2f3f5] p-1">
             {[7, 30, 90].map((d) => (
-              <button key={d} onClick={() => setDays(d)} className={cx('rounded-md px-2.5 py-1 text-xs font-medium', days === d ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600')}>{d} days</button>
+              <button key={d} type="button" onClick={() => setDays(d)} className={cx('rounded-[10px] px-2.5 py-1 text-xs font-medium transition-colors', days === d ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900')}>{d} days</button>
             ))}
           </div>
         }

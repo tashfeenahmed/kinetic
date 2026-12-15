@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { Link, NavLink, Outlet, matchPath, useLocation, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Users, Send, Inbox, AtSign, Flame, Clock, Puzzle, Code2, ChevronDown, Settings, HelpCircle, LogOut,
@@ -187,7 +187,7 @@ function UserMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
   const collapsedTitle = `${me?.name ?? ''} · ${workspaceName}${isViewer ? ' (Read-only)' : me?.role ? ` (${roleLabel(me.role)})` : ''}`;
 
   return (
-    <div className="border-t border-zinc-200/80 px-2 py-1.5">
+    <div className="workspace-account border-t border-zinc-200/80 px-2 py-1.5">
       <button
         type="button"
         onClick={(e) => { setAnchor(e.currentTarget.getBoundingClientRect()); setOpen((o) => !o); }}
@@ -277,7 +277,7 @@ function UserMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
 }
 
 const itemClass = (active: boolean) => cx(
-  'relative flex h-[30px] items-center gap-2.5 whitespace-nowrap rounded-[7px] px-2.5 text-[13px] font-medium transition-colors',
+  'nav-item relative flex h-[30px] items-center gap-2.5 whitespace-nowrap rounded-[7px] px-2.5 text-[13px] font-medium transition-colors',
   active ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-zinc-200' : 'text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900',
 );
 const fade = (collapsed: boolean) => cx('transition-opacity duration-200', collapsed && 'pointer-events-none opacity-0');
@@ -418,7 +418,7 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
   };
 
   return (
-    <aside className={cx('flex h-full flex-col overflow-hidden border-r border-zinc-200/80 bg-[#fafafa] transition-[width] duration-200 ease-out motion-reduce:transition-none', collapsed ? 'w-[52px]' : 'w-[236px]')} onClick={(e) => { if ((e.target as HTMLElement).closest('a')) onNavigate?.(); }}>
+    <aside className={cx('workspace-nav flex h-full flex-col overflow-hidden border-r border-zinc-200/80 bg-[#fafafa] transition-[width] duration-200 ease-out motion-reduce:transition-none', collapsed ? 'w-[52px]' : 'w-[236px]')} onClick={(e) => { if ((e.target as HTMLElement).closest('a')) onNavigate?.(); }}>
       <div className="flex h-12 shrink-0 items-center whitespace-nowrap px-[10px]">
         {collapsed ? (
           <button type="button" onClick={onToggle} title="Expand sidebar" aria-label="Expand sidebar" className="group/logo relative flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-zinc-200/60">
@@ -607,15 +607,19 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
   );
 }
 
+// Keep the new surfaces local to the redesigned routes, including their deep links.
+const workspaceRoutes = ['/', '/campaigns/:id/:tab?', '/reddit/*', '/automations/*', '/visitors', '/signals'];
+
 export function AppLayout() {
   const { me } = useAuth();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('k:sidebar') === 'collapsed');
   const [mobileOpen, setMobileOpen] = useState(false);
   const toggle = () => setCollapsed((c) => { localStorage.setItem('k:sidebar', c ? 'open' : 'collapsed'); return !c; });
+  const workspace = workspaceRoutes.some((pattern) => matchPath(pattern, location.pathname));
   const isViewer = me?.role === 'viewer';
   return (
-    <div className="flex h-full">
+    <div className={cx('flex h-full', workspace && 'workspace-surface')}>
       <div className="hidden lg:block"><Sidebar collapsed={collapsed} onToggle={toggle} /></div>
       {mobileOpen && (
         <div className="fixed inset-0 z-40 flex bg-slate-900/30 lg:hidden" onMouseDown={(e) => e.target === e.currentTarget && setMobileOpen(false)}>
@@ -665,7 +669,7 @@ export function PageHeader({ crumbs, title, badge, subtitle, actions }: { crumbs
           ))}
         </nav>
       )}
-      <div className="flex flex-col gap-4 border-b border-slate-200 pb-6 sm:flex-row sm:items-start sm:justify-between">
+      <div className="page-title flex flex-col gap-4 border-b border-slate-200 pb-6 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>

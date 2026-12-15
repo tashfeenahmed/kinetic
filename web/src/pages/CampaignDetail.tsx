@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react';
 import { Link, useBlocker, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, Archive, ArrowRight, AtSign, BarChart3, CalendarDays, ChevronDown, Circle, CircleCheck, ClipboardCheck,
-  Copy, Inbox, ListOrdered, MessageSquare, Pause, Pencil, Play, Save, Settings, ShieldCheck, Trash2, Users,
+  Archive, ArrowRight, AtSign, ChevronDown, CircleAlert, CircleCheck, ClipboardCheck,
+  Copy, Inbox, MoreHorizontal, Pause, Pencil, Play, Save, Settings, Settings2, Trash2,
 } from 'lucide-react';
 import { api, errorMessage } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { fmtDateTime, fmtNumber } from '../lib/format.ts';
-import { Alert, Button, EmptyState, Field, Input, Loading, Menu, Modal, Tabs, cx, useUi } from '../components/ui.tsx';
+import { Alert, Button, EmptyState, Field, Input, Loading, Menu, Modal, Tabs, cx, useUi, type TabItem } from '../components/ui.tsx';
 import { CampaignStatus } from '../components/status.tsx';
 import { Page, PageHeader } from '../components/Layout.tsx';
 import { useCampaignActions } from './Campaigns.tsx';
@@ -29,161 +29,159 @@ import {
   clearSequenceDraft, useSaveSequenceDraft, hasDirtySequenceDraft, sequenceDraftKey, useSequenceDraft,
 } from './campaign/sequenceDraft.ts';
 
-const TABS = [
-  { id: 'sequence', label: 'Sequence', icon: <ListOrdered className="size-4" />, subtitle: 'Write the emails each lead receives, step by step' },
-  { id: 'sender-emails', label: 'Mailboxes', icon: <AtSign className="size-4" />, subtitle: 'Mailboxes this campaign sends from' },
-  { id: 'leads', label: 'Leads', icon: <Users className="size-4" />, subtitle: 'Manage your campaign contacts' },
-  { id: 'schedule', label: 'Schedule', icon: <CalendarDays className="size-4" />, subtitle: 'Choose the days and hours emails go out' },
-  { id: 'review', label: 'Review', icon: <ClipboardCheck className="size-4" />, subtitle: 'Review audience, senders and timing before launching' },
-  { id: 'stats', label: 'Stats', icon: <BarChart3 className="size-4" />, subtitle: 'How this campaign is performing' },
-  { id: 'replies', label: 'Replies', icon: <MessageSquare className="size-4" />, subtitle: 'Replies received from leads in this campaign' },
-  { id: 'settings', label: 'Settings', icon: <Settings className="size-4" />, subtitle: 'Sending limits, tracking and behaviour' },
-  { id: 'placement', label: 'Inbox Placement Tests', icon: <Inbox className="size-4" />, subtitle: 'Check whether your emails land in the inbox or spam' },
+const PRIMARY_TABS = [
+  { id: 'sequence', label: 'Sequence' },
+  { id: 'leads', label: 'Audience' },
+  { id: 'schedule', label: 'Schedule' },
+  { id: 'stats', label: 'Results' },
+  { id: 'replies', label: 'Replies' },
 ] as const;
 
-type TabId = (typeof TABS)[number]['id'];
+const OVERFLOW_TABS = [
+  { id: 'sender-emails', label: 'Mailboxes', icon: AtSign },
+  { id: 'review', label: 'Review', icon: ClipboardCheck },
+  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'placement', label: 'Inbox Placement Tests', icon: Inbox },
+] as const;
+
+const ALL_TAB_IDS = [...PRIMARY_TABS.map((t) => t.id), ...OVERFLOW_TABS.map((t) => t.id)] as const;
+type TabId = (typeof ALL_TAB_IDS)[number];
 
 function isCampaignPath(pathname: string, campaignId: number): boolean {
   return pathname === `/campaigns/${campaignId}` || pathname.startsWith(`/campaigns/${campaignId}/`);
 }
 
-function LaunchChecklist({
+function focusSequenceEditor() {
+  document.querySelector<HTMLButtonElement>('[data-sequence-write][aria-selected="false"]')?.click();
+  requestAnimationFrame(() => {
+    const subjectEl = document.querySelector<HTMLInputElement>('[data-sequence-subject]');
+    const bodyEl = document.querySelector<HTMLTextAreaElement>('[data-sequence-body]');
+    (subjectEl && !subjectEl.value.trim() ? subjectEl : bodyEl ?? subjectEl)?.focus();
+  });
+}
+
+function DraftBlockerBar({
   campaign,
   activeTab,
   check,
   readiness,
   extraProblems,
-  isViewer,
+  onNavigate,
 }: {
   campaign: Campaign;
   activeTab: TabId;
   check?: LaunchCheckData | null;
   readiness: LaunchReadiness;
   extraProblems: string[];
-  isViewer: boolean;
+  onNavigate: (tab: TabId) => void;
 }) {
-  const qc = useQueryClient();
-  const { toast } = useUi();
-
-  const verify = useMutation({
-    mutationFn: () =>
-      api.post(`/api/campaigns/${campaign.id}/leads/verify`, { mode: 'unverified' })
-        .then((r) => r.data as { checked: number; verified: number; invalid: number; risky: number; unknown: number; warnings?: string[] }),
-    onSuccess: (d) => {
-      qc.invalidateQueries({ queryKey: ['campaign', campaign.id] });
-      qc.invalidateQueries({ queryKey: ['campaigns'] });
-      if (d.warnings?.length) toast(d.warnings[0]!, 'error');
-      const parts = [
-        d.verified && `${d.verified} verified`,
-        d.invalid && `${d.invalid} invalid (stopped)`,
-        d.risky && `${d.risky} risky`,
-        d.unknown && `${d.unknown} unconfirmed`,
-      ].filter(Boolean).join(', ');
-      if (d.checked && !(d.warnings?.length && d.verified === 0 && d.invalid === 0 && d.risky === 0)) {
-        toast(`Checked ${d.checked}: ${parts}`, d.invalid ? 'info' : 'success');
-      } else if (!d.checked && !d.warnings?.length) {
-        toast('Nothing to verify', 'info');
-      }
-    },
-    onError: (e) => toast(errorMessage(e), 'error'),
-  });
-
   if (!check) return null;
 
-  const lv = check.lead_verification;
   const mergedBlockers = [...new Set([...readiness.problems, ...extraProblems])];
-  const showWarnings = readiness.hasVerificationWarning || readiness.otherWarnings.length > 0;
+  const hasBlockers = mergedBlockers.length > 0;
+  const extraCount = Math.max(0, mergedBlockers.length - 1);
+
+  if (!hasBlockers) {
+    const lv = check.lead_verification;
+    const unverifiedCount = lv ? (lv.unverified > 0 ? lv.unverified : lv.risky) : 0;
+    const detail = readiness.hasVerificationWarning && lv
+      ? lv.unverified > 0
+        ? `${fmtNumber(lv.unverified)} of ${fmtNumber(lv.total)} lead ${lv.total === 1 ? 'email is' : 'emails are'} unverified — optional to verify in Review.`
+        : `${fmtNumber(unverifiedCount)} lead ${unverifiedCount === 1 ? 'email is' : 'emails are'} marked risky — review before launching.`
+      : 'All launch checks passed. Review audience, timing, and senders before starting.';
+
+    return (
+      <div
+        role="status"
+        className="mb-5 flex flex-col gap-2 rounded-[23px] bg-white px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="inline-flex shrink-0 items-center gap-2 text-sm font-semibold text-emerald-700">
+            <CircleCheck className="size-4 shrink-0" />
+            Ready to launch
+          </span>
+          <span className="text-sm text-slate-500">{detail}</span>
+        </div>
+        <Link
+          to={`/campaigns/${campaign.id}/review`}
+          className="inline-flex min-h-9 shrink-0 items-center gap-1.5 self-start text-sm font-semibold text-[#354fe7] transition-colors hover:text-[#2c44cf] sm:self-auto"
+        >
+          Review &amp; launch
+          <ArrowRight className="size-4" />
+        </Link>
+      </div>
+    );
+  }
+
+  let title = 'Action needed before launch';
+  let description = readiness.nextAction.reason ?? mergedBlockers[0]!;
+  let actionLabel = readiness.nextAction.label;
+  let targetTab: TabId = readiness.nextAction.tab;
+
+  if (readiness.nextAction.tab === 'sender-emails') {
+    const noneAttached = campaign.sender_emails_count === 0;
+    title = noneAttached ? 'No sender yet' : 'Sender needs attention';
+    description = noneAttached
+      ? 'Connect a mailbox before you launch. You can keep editing.'
+      : (readiness.nextAction.reason ?? 'Check attached mailboxes before launching.');
+    actionLabel = noneAttached ? 'Connect mailbox' : 'Manage senders';
+  } else if (readiness.nextAction.tab === 'sequence') {
+    title = 'Finish your sequence';
+    description = readiness.nextAction.reason ?? 'Write a subject and message before launching.';
+    actionLabel = activeTab === 'sequence' ? 'Focus editor' : 'Edit sequence';
+  } else if (readiness.nextAction.tab === 'leads') {
+    title = 'No leads yet';
+    description = readiness.nextAction.reason ?? 'Add leads to this campaign before launching.';
+    actionLabel = 'Add leads';
+  } else if (readiness.nextAction.tab === 'schedule') {
+    title = 'Schedule incomplete';
+    description = readiness.nextAction.reason ?? 'Choose sending days and hours before launching.';
+    actionLabel = 'Set schedule';
+  } else if (readiness.nextAction.tab === 'settings') {
+    title = 'Tracking setting conflict';
+    description = readiness.nextAction.reason ?? 'Update tracking settings before launching.';
+    actionLabel = 'Open settings';
+  } else {
+    targetTab = 'review';
+    actionLabel = 'Review blockers';
+  }
+
+  const handleAction = () => {
+    if (targetTab === 'sequence' && activeTab === 'sequence') {
+      focusSequenceEditor();
+      return;
+    }
+    onNavigate(targetTab);
+  };
 
   return (
-    <div className="mb-6 space-y-3">
-      <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-4 sm:px-5">
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-sm font-semibold text-slate-900">
-              {readiness.ready && mergedBlockers.length === 0 ? 'Ready to review and launch' : 'Setup checklist'}
-            </div>
-            {!readiness.ready && readiness.nextAction.reason && (
-              <span className="text-xs text-slate-500">Next: {readiness.nextAction.label}</span>
-            )}
-          </div>
-          <ol className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            {readiness.items.map((it, idx) => {
-              const current = activeTab === it.id;
-              return (
-                <li key={it.id}>
-                  <Link
-                    to={`/campaigns/${campaign.id}/${it.id}`}
-                    className={cx(
-                      'inline-flex items-center gap-1.5 text-sm transition-colors hover:text-brand-600',
-                      current ? 'font-semibold text-slate-900' : 'text-slate-700',
-                    )}
-                  >
-                    {it.done
-                      ? <CircleCheck className="size-4 shrink-0 text-emerald-600" />
-                      : <Circle className={cx('size-4 shrink-0', current ? 'text-brand-600' : 'text-slate-400')} />}
-                    <span className={it.done && it.id !== 'review' ? 'text-slate-500 line-through' : ''}>
-                      {idx + 1}. {it.label}
-                    </span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ol>
-          {mergedBlockers.length > 0 && (
-            <div className="border-t border-slate-200/80 pt-2.5 text-xs text-slate-600">
-              <ul className="space-y-1">
-                {mergedBlockers.map((p) => (
-                  <li key={p} className="flex items-start gap-2">
-                    <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-red-500" />
-                    <span>{p}</span>
-                  </li>
-                ))}
-              </ul>
-              {readiness.settingsProblems.length > 0 && (
-                <div className="mt-1.5">
-                  <Link to={`/campaigns/${campaign.id}/settings`} className="font-medium text-brand-600 hover:underline">
-                    Open Settings to fix tracking
-                  </Link>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+    <div
+      role="status"
+      className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-[18px] bg-white px-4 py-2 sm:mb-5 sm:gap-4 sm:px-5 sm:py-3"
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="inline-flex shrink-0 items-center gap-2 text-sm font-semibold text-amber-800">
+          <CircleAlert className="size-4 shrink-0 text-amber-600" />
+          {title}
+        </span>
+        <span className="text-sm text-slate-500 max-sm:sr-only">{description}</span>
+        {extraCount > 0 && (
+          <Link
+            to={`/campaigns/${campaign.id}/review`}
+            className="text-xs font-medium text-slate-500 underline decoration-slate-300 underline-offset-2 hover:text-slate-900"
+          >
+            +{extraCount} more in Review
+          </Link>
+        )}
       </div>
-
-      {showWarnings && (
-        <div className="space-y-2.5">
-          {readiness.hasVerificationWarning && lv && (
-            <div className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3.5 text-amber-900 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-              <div className="flex items-start gap-2.5 text-sm">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
-                <div>
-                  <div className="font-semibold">
-                    {lv.unverified > 0
-                      ? `${fmtNumber(lv.unverified)} of ${fmtNumber(lv.total)} ${lv.total === 1 ? 'lead email is' : 'lead emails are'} not verified`
-                      : `${fmtNumber(lv.risky)} ${lv.risky === 1 ? 'lead email is' : 'lead emails are'} marked risky`}
-                  </div>
-                  <div className="mt-0.5 text-xs text-amber-800">
-                    Non-blocking warning — sending to unverified emails causes bounces and can hurt your mailbox health and domain deliverability.
-                  </div>
-                </div>
-              </div>
-              {lv.unverified > 0 && !isViewer && (
-                <Button size="sm" icon={<ShieldCheck className="size-3.5" />} loading={verify.isPending} onClick={() => verify.mutate()}>
-                  Verify leads
-                </Button>
-              )}
-            </div>
-          )}
-          {readiness.otherWarnings.length > 0 && (
-            <Alert tone="yellow" title="Pre-send warnings (non-blocking)">
-              <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                {readiness.otherWarnings.map((w) => <li key={w}>{w}</li>)}
-              </ul>
-            </Alert>
-          )}
-        </div>
-      )}
+      <button
+        type="button"
+        onClick={handleAction}
+        className="inline-flex min-h-9 shrink-0 items-center gap-1.5 self-start text-sm font-semibold text-[#354fe7] transition-colors hover:text-[#2c44cf] sm:self-auto"
+      >
+        {actionLabel}
+        <ArrowRight className="size-4" />
+      </button>
     </div>
   );
 }
@@ -257,19 +255,39 @@ export function CampaignDetailPage() {
     return () => window.removeEventListener('beforeunload', h);
   }, [hasDraft]);
 
-  if (q.isLoading) return <Page><Loading /></Page>;
-  if (!q.data) {
+  if (q.isLoading) return <Page wide><Loading /></Page>;
+  if (q.isError) {
     return (
-      <Page>
-        <EmptyState title="Campaign not found" description="It may have been deleted." action={<Button onClick={() => navigate('/campaigns')}>Back to campaigns</Button>} />
+      <Page wide>
+        <Alert
+          tone="red"
+          title="Could not load campaign"
+          action={<Button onClick={() => void q.refetch()} loading={q.isFetching}>Retry</Button>}
+        >
+          {errorMessage(q.error)}
+        </Alert>
       </Page>
     );
   }
+  if (!q.data) {
+    return (
+      <Page wide>
+        <EmptyState
+          title="Campaign not found"
+          description="It may have been deleted."
+          action={<Button onClick={() => navigate('/campaigns')}>Back to campaigns</Button>}
+        />
+      </Page>
+    );
+  }
+
   const c = q.data;
   const defaultTab: TabId = c.status === 'draft' ? 'sequence' : 'leads';
-  const tab = (TABS.find((t) => t.id === params.tab)?.id ?? defaultTab) as TabId;
-  const current = TABS.find((t) => t.id === tab)!;
+  const tab = (ALL_TAB_IDS.find((t) => t === params.tab) ?? defaultTab) as TabId;
+  const activeOverflow = OVERFLOW_TABS.find((t) => t.id === tab);
   const readiness = evaluateLaunchReadiness(c, check.data);
+
+  const goTab = (next: TabId) => navigate(`/campaigns/${c.id}/${next}`);
 
   const executeLaunchOrResume = async (mode: 'launch' | 'resume') => {
     if (isViewer) return;
@@ -334,22 +352,6 @@ export function CampaignDetailPage() {
     }
   };
 
-  const handleDraftPrimary = () => {
-    if (isViewer) return;
-    if (!readiness.ready) {
-      const target = readiness.nextAction.tab;
-      if (tab === target && target === 'sequence') {
-        const subjectEl = document.querySelector<HTMLInputElement>('[data-sequence-subject]');
-        const bodyEl = document.querySelector<HTMLTextAreaElement>('[data-sequence-body]');
-        (subjectEl && !subjectEl.value.trim() ? subjectEl : bodyEl ?? subjectEl)?.focus();
-        return;
-      }
-      navigate(`/campaigns/${c.id}/${target}`);
-      return;
-    }
-    navigate(`/campaigns/${c.id}/review`);
-  };
-
   const handleModalStay = () => {
     if (savingDraft) return;
     setDraftSaveError('');
@@ -379,13 +381,9 @@ export function CampaignDetailPage() {
     ? <Button icon={<Pause className="size-4" />} loading={busy} onClick={handlePause}>Pause campaign</Button>
     : c.status === 'draft'
       ? (
-        <Button
-          variant="primary"
-          icon={<ArrowRight className="size-4" />}
-          loading={busy || (check.isLoading && !check.data)}
-          onClick={handleDraftPrimary}
-        >
-          {!check.data ? 'Checking setup…' : readiness.nextAction.label}
+        <Button variant="primary" onClick={() => goTab('review')}>
+          Review
+          <ArrowRight className="size-4" />
         </Button>
       )
       : c.status === 'archived' ? null
@@ -395,15 +393,21 @@ export function CampaignDetailPage() {
           </Button>
         );
 
-  const tabItems = TABS.map((t) => ({
+  const primaryTabItems: TabItem[] = PRIMARY_TABS.map((t) => ({
     id: t.id,
     label: t.label,
     icon: t.id === 'sequence' && hasDraft ? (
-      <span className="relative inline-flex items-center">
-        {t.icon}
-        <span className="absolute -right-1 -top-1 size-2 rounded-full bg-amber-500 ring-2 ring-white" title="Unsaved sequence changes" />
-      </span>
-    ) : t.icon,
+      <span
+        className="size-2 rounded-full bg-amber-500"
+        title="Unsaved sequence changes"
+        aria-label="Unsaved sequence changes"
+      />
+    ) : undefined,
+    count: t.id === 'leads'
+      ? (c.stats.total_leads > 0 ? c.stats.total_leads : undefined)
+      : t.id === 'replies'
+        ? (c.stats.total_replies > 0 ? c.stats.total_replies : undefined)
+        : undefined,
   }));
 
   const draftPromptOpen = !!pendingLeave || !!pendingLaunchDraft;
@@ -411,17 +415,39 @@ export function CampaignDetailPage() {
   return (
     <Page wide>
       <PageHeader
-        crumbs={[{ label: 'Home', to: '/' }, { label: 'Campaigns', to: '/campaigns' }, { label: c.name }]}
+        crumbs={[{ label: 'Home', to: '/' }, { label: 'Email campaigns', to: '/campaigns' }]}
         title={c.name}
         badge={<CampaignStatus status={c.status} />}
-        subtitle={current.subtitle}
         actions={isViewer ? (
           <ReadOnlyNotice action="edit or launch campaigns" />
         ) : (
-          <>
-            {primaryButton}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => goTab('settings')}
+              aria-label="Campaign settings"
+              title="Campaign settings"
+              className={cx(
+                'inline-flex size-10 items-center justify-center rounded-[13px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#354fe7]',
+                tab === 'settings'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:bg-white/80 hover:text-slate-900',
+              )}
+            >
+              <Settings2 className="size-4" />
+            </button>
             <Menu
-              trigger={(toggle) => <Button onClick={toggle}>Actions <ChevronDown className="size-4" /></Button>}
+              trigger={(toggle) => (
+                <button
+                  type="button"
+                  onClick={toggle}
+                  aria-label="More campaign actions"
+                  title="More campaign actions"
+                  className="inline-flex size-10 items-center justify-center rounded-[13px] text-slate-600 transition-colors hover:bg-white/80 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#354fe7]"
+                >
+                  <MoreHorizontal className="size-4" />
+                </button>
+              )}
               items={[
                 { label: 'Rename', icon: <Pencil className="size-4" />, onClick: () => setRenaming(true) },
                 {
@@ -447,39 +473,92 @@ export function CampaignDetailPage() {
                 },
               ]}
             />
-          </>
+            {primaryButton}
+          </div>
         )}
       />
 
+      {/* Primary tabs + overflow for less-used routes */}
+      <div className="mb-4 flex items-center gap-1 sm:mb-5 sm:gap-2">
+        <Tabs className="min-w-0" items={primaryTabItems} value={tab} onChange={(t) => goTab(t as TabId)} />
+        <Menu
+          align="left"
+          trigger={(toggle) => (
+            <button
+              type="button"
+              onClick={toggle}
+              aria-haspopup="menu"
+              className={cx(
+                'inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[13px] px-2 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#354fe7] sm:px-3',
+                activeOverflow
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:bg-white/70 hover:text-slate-900',
+              )}
+            >
+              {activeOverflow ? (
+                <>
+                  <activeOverflow.icon className="size-4 text-[#354fe7]" />
+                  <span className="max-sm:sr-only">{activeOverflow.label}</span>
+                </>
+              ) : (
+                <span>More</span>
+              )}
+              <ChevronDown className="size-3.5 text-slate-400" />
+            </button>
+          )}
+          items={OVERFLOW_TABS.map((t) => ({
+            label: (
+              <span className="flex w-full items-center justify-between gap-3">
+                <span className={tab === t.id ? 'font-semibold text-slate-900' : undefined}>{t.label}</span>
+                {t.id === 'sender-emails' && (
+                  <span className="rounded-full bg-[#f2f3f5] px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-slate-600">
+                    {fmtNumber(c.sender_emails_count)}
+                  </span>
+                )}
+              </span>
+            ),
+            icon: <t.icon className={cx('size-4', tab === t.id ? 'text-[#354fe7]' : 'text-slate-400')} />,
+            onClick: () => goTab(t.id),
+          }))}
+        />
+      </div>
+
       {check.isError && (
-        <Alert tone="red" title="Could not check campaign setup" action={<Button onClick={() => void check.refetch()} loading={check.isFetching}>Retry</Button>}>
-          Check your connection and try again before starting this campaign.
-        </Alert>
+        <div className="mb-5">
+          <Alert
+            tone="red"
+            title="Could not check campaign setup"
+            action={<Button onClick={() => void check.refetch()} loading={check.isFetching}>Retry</Button>}
+          >
+            Check your connection and try again before starting this campaign.
+          </Alert>
+        </div>
       )}
+
       {(c.status !== 'draft' || tab === 'review') && launchProblems.length > 0 && (
-        <div className="mb-4">
+        <div className="mb-5">
           <Alert tone="red" title="This campaign can't start yet">
             <ul className="mt-1 list-disc space-y-0.5 pl-4">{launchProblems.map((p) => <li key={p}>{p}</li>)}</ul>
           </Alert>
         </div>
       )}
+
       {c.status === 'draft' && tab !== 'review' && (
-        <LaunchChecklist
+        <DraftBlockerBar
           campaign={c}
           activeTab={tab}
           check={check.data}
           readiness={readiness}
           extraProblems={launchProblems}
-          isViewer={isViewer}
+          onNavigate={goTab}
         />
       )}
+
       {c.status === 'active' && c.next_window && Date.parse(c.next_window.start) > Date.now() && (
-        <div className="mb-4">
+        <div className="mb-5">
           <Alert tone="blue">Outside sending hours — the next window opens {fmtDateTime(c.next_window.start)}.</Alert>
         </div>
       )}
-
-      <Tabs className="mb-6" items={tabItems} value={tab} onChange={(t) => navigate(`/campaigns/${c.id}/${t}`)} />
 
       {tab === 'sequence' && <SequenceTab campaign={c} />}
       {tab === 'sender-emails' && <SendersTab campaign={c} />}
