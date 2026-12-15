@@ -12,14 +12,14 @@ export function AgentPage() {
   const view = params.get('view') === 'skills' ? 'skills' : 'chat';
   const tab = (id: 'chat' | 'skills', label: string, Icon: typeof BookOpen) => (
     <button onClick={() => (id === 'chat' ? (view === 'chat' ? navigate('/agent') : setParams({})) : setParams({ view: 'skills' }))}
-      className={cx('flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium', view === id ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-zinc-200' : 'text-zinc-500 hover:text-zinc-900')}>
+      className={cx('flex h-9 items-center gap-1.5 rounded-[13px] px-3 text-[13px] transition-colors', view === id ? 'bg-white font-semibold text-zinc-900' : 'font-medium text-zinc-600 hover:bg-white/60 hover:text-zinc-900')}>
       <Icon className="size-3.5" />{label}
     </button>
   );
   return (
-    <div className="flex h-full min-h-0 flex-col bg-white">
-      <div className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-200/80 px-4">
-        <div className="flex gap-0.5 rounded-lg bg-zinc-100 p-0.5">
+    <div className="flex h-full min-h-0 flex-col bg-[#f2f3f5]">
+      <div className="flex shrink-0 items-center gap-3 px-3 pb-2.5 pt-3 sm:px-4">
+        <div className="flex gap-1">
           {tab('chat', 'Chat', MessageSquare)}
           {tab('skills', 'Skills', BookOpen)}
         </div>

@@ -64,7 +64,7 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
         title={l ? fullName(l) : 'Lead'}
         subtitle={l?.email}
         actions={l && (canEdit ? (
-          <>
+          <div className="flex items-center gap-1.5 [--control:var(--canvas)]">
             <Button size="sm" icon={<ShieldCheck className="size-3.5" />} loading={verify.isPending} disabled={l.status === 'unsubscribed'} onClick={() => verify.mutate()}>Verify</Button>
             <Button size="sm" icon={<Pencil className="size-3.5" />} onClick={() => setEditing(true)}>Edit</Button>
             <Menu
@@ -94,7 +94,7 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
                 } },
               ]}
             />
-          </>
+          </div>
         ) : <Badge tone="gray">View-only</Badge>)}
       >
         {!l ? <Loading /> : (
@@ -108,20 +108,20 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
             </div>
 
             {!canEdit && (
-              <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              <p className="rounded-[13px] bg-[#f2f3f5] px-3.5 py-2.5 text-xs text-slate-600">
                 View-only access — ask a workspace admin for editor access to edit, verify, tag, or delete leads.
               </p>
             )}
 
             {l.suppressed && (
-              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-800">
+              <div className="rounded-[13px] border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] text-red-800">
                 <b>Never emailed again</b> — {l.suppressed.reason === 'unsubscribed' ? 'unsubscribed' : 'on the blacklist'}{l.suppressed.source ? ` (${l.suppressed.source})` : ''} on {fmtDateTime(l.suppressed.created_at)}. This stays even if the lead is deleted or imported again.
               </div>
             )}
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-3 gap-2.5">
               {[['Emails sent', l.overall_stats.emails_sent], ['Opens', l.overall_stats.opens], ['Replies', l.overall_stats.replies]].map(([k, v]) => (
-                <div key={k} className="rounded-lg border border-slate-200 px-3 py-2"><div className="text-lg font-semibold">{fmtNumber(v as number)}</div><div className="text-xs text-slate-500">{k}</div></div>
+                <div key={k} className="rounded-[15px] bg-[#f2f3f5] px-3.5 py-3"><div className="text-[18px] font-semibold text-slate-900 tabular-nums">{fmtNumber(v as number)}</div><div className="text-xs text-slate-500">{k}</div></div>
               ))}
             </div>
 
@@ -142,7 +142,7 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
                   <div key={v.name} className="contents"><dt className="truncate text-slate-500" title={v.name}>{v.name}</dt><dd className="break-words text-slate-800">{v.value || <span className="text-slate-400">—</span>}</dd></div>
                 ))}
               </dl>
-              {l.notes && <p className="mt-3 whitespace-pre-wrap rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{l.notes}</p>}
+              {l.notes && <p className="mt-3 whitespace-pre-wrap rounded-[13px] bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900">{l.notes}</p>}
             </section>
 
             <section>
@@ -153,9 +153,9 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
               <div className="flex flex-wrap gap-1.5">
                 {l.tags.length === 0 && <span className="text-sm text-slate-400">No tags</span>}
                 {l.tags.map((t) => (
-                  <span key={t.id} className={cx('inline-flex items-center gap-1 rounded-md bg-slate-100 py-0.5 pl-2 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-200', canEdit ? 'pr-1' : 'pr-2')}>
+                  <span key={t.id} className={cx('inline-flex items-center gap-1 rounded-full bg-[#f2f3f5] py-1 pl-2.5 text-xs font-medium text-slate-700', canEdit ? 'pr-1.5' : 'pr-2.5')}>
                     {t.name}
-                    {canEdit && <button onClick={() => removeTag(t.id)} className="rounded p-0.5 hover:bg-slate-200" aria-label={`Remove ${t.name}`}><X className="size-3" /></button>}
+                    {canEdit && <button onClick={() => removeTag(t.id)} className="rounded-full p-0.5 hover:bg-[#e4e6ec]" aria-label={`Remove ${t.name}`}><X className="size-3" /></button>}
                   </span>
                 ))}
               </div>
@@ -164,11 +164,11 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
             <section>
               <h3 className="mb-2 text-sm font-semibold text-slate-900">Campaigns</h3>
               {!l.campaigns?.length ? <p className="text-sm text-slate-400">Not in any campaign yet.</p> : (
-                <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                <div className="divide-y divide-white overflow-hidden rounded-[16px] bg-[#f2f3f5]">
                   {l.campaigns.map((c) => (
-                    <Link key={c.id} to={`/campaigns/${c.id}`} className="flex items-center justify-between gap-3 px-3 py-2.5 hover:bg-slate-50">
+                    <Link key={c.id} to={`/campaigns/${c.id}`} className="flex items-center justify-between gap-3 px-3.5 py-3 transition-colors hover:bg-[#e4e6ec]/70">
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-medium text-slate-800">{c.name}</div>
+                        <div className="truncate text-sm font-semibold text-slate-900">{c.name}</div>
                         <div className="text-xs text-slate-500">Step {c.current_step} sent{c.next_due_at ? ` · next ${fmtDateTime(c.next_due_at)}` : ''}</div>
                       </div>
                       <div className="flex shrink-0 gap-1.5"><CampaignLeadStatus status={c.status} /><CampaignStatus status={c.campaign_status} /></div>
@@ -184,7 +184,7 @@ export function LeadDrawer({ leadId, onClose }: { leadId: number | null; onClose
                 <ol className="relative space-y-4 border-l border-slate-200 pl-5">
                   {timeline.map((t) => (
                     <li key={`${t.kind}-${t.id}`} className="relative">
-                      <span className={cx('absolute -left-[29px] top-0.5 flex size-[18px] items-center justify-center rounded-full ring-4 ring-white', t.kind === 'sent' ? 'bg-brand-100 text-brand-600' : 'bg-emerald-100 text-emerald-600')}>
+                      <span className={cx('absolute -left-[29px] top-0.5 flex size-[18px] items-center justify-center rounded-full ring-4 ring-white', t.kind === 'sent' ? 'bg-[#e8edff] text-[#354fe7]' : 'bg-emerald-100 text-emerald-600')}>
                         {t.kind === 'sent' ? <Send className="size-2.5" /> : <MessageSquare className="size-2.5" />}
                       </span>
                       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">

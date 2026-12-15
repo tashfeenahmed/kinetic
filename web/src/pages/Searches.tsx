@@ -125,8 +125,8 @@ function SavedSearches() {
   }
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
+    <div className="panel-card overflow-clip rounded-[23px] bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
         <div className="text-[13.5px] text-slate-500">
           Start a search from <Link to="/" className="font-medium text-slate-800 hover:underline">Find new prospects</Link>, or configure one directly here without needing AI or JSON.
         </div>
@@ -141,7 +141,7 @@ function SavedSearches() {
             {q.data.map((s) => {
               const summary = summarizeParams(s.source, s.params);
               return (
-                <tr key={s.id} className="hover:bg-slate-50/60">
+                <tr key={s.id} className="hover:bg-[#f2f3f5]/60">
                   <Td>
                     <button
                       type="button"
@@ -218,7 +218,7 @@ function RunHistory({ search, onClose, onEdit }: { search: Saved | null; onClose
       actions={search && <Button size="sm" icon={<Pencil className="size-3.5" />} onClick={() => onEdit(search)}>Edit search</Button>}
     >
       {search && (
-        <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-[13px] text-slate-600">
+        <div className="mb-4 rounded-[16px] bg-[#f2f3f5] p-3.5 text-[13px] text-slate-600">
           <div className="flex flex-wrap gap-x-4 gap-y-1.5">
             <span><span className="text-slate-400">Schedule:</span> <span className="font-medium text-slate-800">{SCHEDULE_LABELS[search.schedule] ?? search.schedule}</span></span>
             {search.schedule !== 'off' && search.next_run_at && (
@@ -236,7 +236,7 @@ function RunHistory({ search, onClose, onEdit }: { search: Saved | null; onClose
             {showRaw ? 'Hide saved parameters (JSON)' : 'View saved parameters (JSON)'}
           </button>
           {showRaw && (
-            <pre className="mt-2 overflow-x-auto rounded-lg border border-slate-200 bg-white p-2.5 font-mono text-xs text-slate-700">
+            <pre className="mt-2 overflow-x-auto rounded-[13px] bg-white p-3 font-mono text-xs text-slate-800">
               {JSON.stringify(search.params, null, 2)}
             </pre>
           )}
@@ -299,9 +299,9 @@ function Exclusions() {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 md:grid-cols-2">
-        <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5">
-          <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+      <div className="grid gap-3 rounded-[23px] bg-white p-4 sm:p-5 md:grid-cols-2">
+        <div className="flex items-start gap-3 rounded-[15px] bg-[#f2f3f5] p-3.5">
+          <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-white text-slate-700">
             <Ban className="size-4" />
           </div>
           <div className="min-w-0">
@@ -314,8 +314,8 @@ function Exclusions() {
             </p>
           </div>
         </div>
-        <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5">
-          <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
+        <div className="flex items-start gap-3 rounded-[15px] bg-[#f2f3f5] p-3.5">
+          <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-amber-100/80 text-amber-800">
             <Mail className="size-4" />
           </div>
           <div className="min-w-0 flex-1">
@@ -332,8 +332,8 @@ function Exclusions() {
         </div>
       </div>
 
-      <div className="rounded-2xl border border-slate-200 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
+      <div className="panel-card overflow-clip rounded-[23px] bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
           <div className="text-[13.5px] text-slate-500">
             Hides matching companies and people from future Find prospects searches, source imports and saved searches. Existing leads and queued emails are not affected.
           </div>
@@ -355,7 +355,7 @@ function Exclusions() {
             <thead><tr><Th>List</Th>{Object.values(KIND_LABELS).map((k) => <Th key={k} className="text-right">{k}</Th>)}<Th className="text-right">Total</Th><Th>Updated</Th><Th /></tr></thead>
             <tbody>
               {q.data.map((l) => (
-                <tr key={l.id} className="hover:bg-slate-50/60">
+                <tr key={l.id} className="hover:bg-[#f2f3f5]/60">
                   <Td className="font-medium text-slate-900"><button type="button" className="hover:underline" onClick={() => setBrowsing(l)}>{l.name}</button></Td>
                   {Object.keys(KIND_LABELS).map((k) => <Td key={k} className="text-right text-[13px]">{l.counts[k] ? fmtNumber(l.counts[k]) : <span className="text-slate-300">–</span>}</Td>)}
                   <Td className="text-right font-medium">{fmtNumber(l.total)}</Td>
@@ -415,7 +415,7 @@ function AddEntries({ list, onClose, onDone }: { list: ExList | null; onClose: (
   return (
     <Modal open={!!list} onClose={onClose} title={`Exclude from searches · “${list?.name ?? ''}”`} size="md"
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={!ready} onClick={submit}>Add to search exclusions</Button></>}>
-      <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50/80 px-3.5 py-2.5 text-[12.5px] text-blue-950">
+      <div className="mb-4 rounded-[14px] bg-blue-50 px-3.5 py-3 text-[12.5px] text-blue-950">
         <div className="flex items-start gap-2">
           <Info className="mt-0.5 size-4 shrink-0 text-blue-600" />
           <div className="space-y-1">

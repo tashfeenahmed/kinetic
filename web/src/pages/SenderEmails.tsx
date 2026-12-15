@@ -170,7 +170,7 @@ export function SenderEmailsPage() {
   const drawerRow = openDomain ? groups.find((g) => g.domain === openDomain)?.row ?? domains.data?.data.find((d) => d.domain.toLowerCase() === openDomain) ?? null : null;
 
   const senderRow = (s: Sender) => (
-    <tr key={s.id} className="cursor-pointer hover:bg-zinc-50" onClick={() => setOpenId(s.id)}>
+    <tr key={s.id} className="cursor-pointer transition-colors hover:bg-[#f2f3f5]/60" onClick={() => setOpenId(s.id)}>
       <C className="w-10 pl-4"><Checkbox checked={selected.has(s.id)} onChange={(v) => toggle(s.id, v)} label={`Select ${s.email}`} /></C>
       <C className={grouped ? 'pl-8' : ''}>
         <div className="flex min-w-0 items-baseline gap-2">
@@ -232,9 +232,9 @@ export function SenderEmailsPage() {
     const lookup = liveBy.get(d.domain);
     const count = filtered && g.senders.length !== d.mailboxes ? `${g.senders.length} of ${d.mailboxes}` : `${d.mailboxes}`;
     return (
-      <tr className="bg-zinc-50/80">
-        <td className="w-10 border-b border-zinc-200 py-1.5 pl-4">{groupIds.length > 0 && <Checkbox checked={every} indeterminate={some && !every} onChange={(v) => toggleMany(groupIds, v)} label={`Select all on ${g.domain}`} />}</td>
-        <td colSpan={COLS - 1} className="border-b border-zinc-200 py-1.5 pl-3 pr-3">
+      <tr className="bg-[#f2f3f5]/65">
+        <td className="w-10 py-2 pl-4">{groupIds.length > 0 && <Checkbox checked={every} indeterminate={some && !every} onChange={(v) => toggleMany(groupIds, v)} label={`Select all on ${g.domain}`} />}</td>
+        <td colSpan={COLS - 1} className="py-2 pl-3 pr-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <button onClick={() => setCollapsed((c) => { const n = new Set(c); open ? n.add(g.domain) : n.delete(g.domain); return n; })}
               className="flex min-w-0 items-center gap-1.5 text-left" aria-expanded={open}>
@@ -249,8 +249,8 @@ export function SenderEmailsPage() {
             {managed && d.status !== 'verified' && <Badge tone={DOMAIN_STATUS[d.status].tone}>{DOMAIN_STATUS[d.status].label}</Badge>}
             <span className="shrink-0 text-[12px] text-zinc-500">{count} mailbox{d.mailboxes === 1 ? '' : 'es'}{d.mailboxes > 0 && d.connected_mailboxes < d.mailboxes ? ` · ${d.connected_mailboxes} connected` : ''}</span>
             {!managed && !free && (
-              <span className="hidden shrink-0 text-[12px] text-zinc-400 sm:inline">
-                DNS not managed by Kinetic · <button className="text-zinc-600 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-900" onClick={() => setUpDns(d)}>Set up DNS</button>
+              <span className="hidden shrink-0 text-[12px] text-zinc-500 sm:inline">
+                DNS not managed by Kinetic · <button className="font-medium text-brand-600 hover:underline" onClick={() => setUpDns(d)}>Set up DNS</button>
               </span>
             )}
             <span className="flex-1" />
@@ -265,10 +265,10 @@ export function SenderEmailsPage() {
     <Page wide>
       {modals}
       {backTo && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-[17px] bg-white px-4 py-2.5">
           <Link
             to={backTo}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[13px] font-medium text-slate-800 shadow-sm transition-colors hover:border-slate-300 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-[13px] bg-[#f2f3f5] px-3 py-1.5 text-[13px] font-semibold text-slate-900 transition-colors hover:bg-[#e4e6ec]"
           >
             <ArrowLeft className="size-4" />
             {returnLabel(backTo)}
@@ -292,80 +292,81 @@ export function SenderEmailsPage() {
         </div>
       )}
 
-      {/* Edge to edge, like the Master Inbox: the list runs to the page edges. */}
-      <div className="-mx-4 sm:-mx-8">
-        <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200 px-4 pb-3 sm:px-8">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-400" />
-            <Input className="h-8 w-60 pl-8 text-[13px]" placeholder="Search mailboxes or domains" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <Input className="h-9 w-60 pl-8 text-[13px]" placeholder="Search mailboxes or domains" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-8 w-36 text-[13px]">
+          <Select value={status} onChange={(e) => setStatus(e.target.value)} className="h-9 w-36 text-[13px]">
             <option value="">All statuses</option>
             <option value="Connected">Connected</option>
             <option value="Disconnected">Disconnected</option>
             <option value="Paused">Paused</option>
           </Select>
-          <Select value={tagId} onChange={(e) => setTagId(e.target.value)} className="h-8 w-36 text-[13px]">
+          <Select value={tagId} onChange={(e) => setTagId(e.target.value)} className="h-9 w-36 text-[13px]">
             <option value="">All tags</option>
             {tags.data?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </Select>
           <span className="flex-1" />
-          <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-zinc-600">
+          <label className="flex cursor-pointer items-center gap-2 rounded-[13px] bg-white px-3 py-2 text-[12.5px] font-medium text-zinc-700">
             <Checkbox checked={grouped} onChange={(v) => { setGrouped(v); writePref('senders-grouped', v); }} label="Group by domain" />
             Group by domain
           </label>
         </div>
 
-        {selected.size > 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200 bg-brand-50/60 px-4 py-2 sm:px-8">
-            <span className="mr-2 text-[13px] font-medium text-zinc-700">{selected.size} selected</span>
-            <Button size="sm" onClick={() => setBulk('limit')}>Set daily limit</Button>
-            <Button size="sm" onClick={() => setBulk('signature')}>Set signature</Button>
-            <Button size="sm" onClick={() => setBulk('route')}>Assign IP route</Button>
-            <Button size="sm" onClick={() => warmup(true)}>Enable warmup</Button>
-            <Button size="sm" onClick={() => warmup(false)}>Disable warmup</Button>
-            <Button size="sm" onClick={() => setBulk('tag-add')}>Add tag</Button>
-            <Button size="sm" onClick={() => setBulk('tag-remove')}>Remove tag</Button>
-            <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>Clear</Button>
-          </div>
-        )}
+        <div className="panel-card overflow-clip rounded-[23px] bg-white">
+          {selected.size > 0 && (
+            <div className="flex flex-wrap items-center gap-2 bg-[#eef1ff] px-4 py-2.5 [--control:white]">
+              <span className="mr-2 text-[13px] font-medium text-zinc-700">{selected.size} selected</span>
+              <Button size="sm" onClick={() => setBulk('limit')}>Set daily limit</Button>
+              <Button size="sm" onClick={() => setBulk('signature')}>Set signature</Button>
+              <Button size="sm" onClick={() => setBulk('route')}>Assign IP route</Button>
+              <Button size="sm" onClick={() => warmup(true)}>Enable warmup</Button>
+              <Button size="sm" onClick={() => warmup(false)}>Disable warmup</Button>
+              <Button size="sm" onClick={() => setBulk('tag-add')}>Add tag</Button>
+              <Button size="sm" onClick={() => setBulk('tag-remove')}>Remove tag</Button>
+              <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>Clear</Button>
+            </div>
+          )}
 
-        {loading ? <Loading /> : nothing ? (
-          <EmptyState icon={<AtSign className="size-5" />} title="No email accounts yet"
-            description="Connect the mailboxes you send from. Google Workspace works with an app password; Microsoft 365 with a one-time sign-in. Use separate domains for cold email, never your main company domain."
-            action={<div className="flex gap-2"><Button icon={<Globe className="size-4" />} onClick={() => setSetup({})}>Add domain</Button><Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add email account</Button></div>} />
-        ) : (grouped ? groups.length === 0 : rows.length === 0) ? (
-          <EmptyState title="No matches" description="Try a different search or filter." />
-        ) : (
-          <div className="overflow-x-auto scroll-thin">
-            <table className="w-full border-collapse text-left text-[13px]">
-              <thead>
-                <tr className="text-[12px] text-zinc-500">
-                  <H className="w-10 pl-4"><Checkbox checked={allChecked} indeterminate={selected.size > 0 && !allChecked} onChange={toggleAll} label="Select all" /></H>
-                  <H>Email</H><H>Status</H><H>Sent (24h)</H><H>Warmup</H><H>IP route</H>
-                  <H className="text-right">Replies</H><H className="text-right">Bounced</H><H className="w-12 pr-3" />
-                </tr>
-              </thead>
-              <tbody>
-                {grouped ? groups.map((g) => (
-                  <Fragment key={g.domain}>
-                    {groupHeader(g)}
-                    {!collapsed.has(g.domain) && (g.senders.length ? g.senders.map(senderRow) : (
-                      <tr>
-                        <td className="border-b border-zinc-100" />
-                        <td colSpan={COLS - 1} className="border-b border-zinc-100 py-2.5 pl-8 text-[13px] text-zinc-400">
-                          No mailboxes on {g.domain} yet. <button className="font-medium text-brand-600 hover:underline" onClick={() => setAdding(true)}>Add mailbox</button>
-                        </td>
-                      </tr>
-                    ))}
-                  </Fragment>
-                )) : rows.map(senderRow)}
-              </tbody>
-            </table>
-          </div>
-        )}
+          {loading ? <Loading /> : nothing ? (
+            <EmptyState icon={<AtSign className="size-5" />} title="No email accounts yet"
+              description="Connect the mailboxes you send from. Google Workspace works with an app password; Microsoft 365 with a one-time sign-in. Use separate domains for cold email, never your main company domain."
+              action={<div className="flex gap-2"><Button icon={<Globe className="size-4" />} onClick={() => setSetup({})}>Add domain</Button><Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add email account</Button></div>} />
+          ) : (grouped ? groups.length === 0 : rows.length === 0) ? (
+            <EmptyState title="No matches" description="Try a different search or filter." />
+          ) : (
+            <div className="overflow-x-auto scroll-thin">
+              <table className="w-full border-collapse text-left text-[13px]">
+                <thead>
+                  <tr className="text-[12px] text-zinc-600">
+                    <H className="w-10 pl-4"><Checkbox checked={allChecked} indeterminate={selected.size > 0 && !allChecked} onChange={toggleAll} label="Select all" /></H>
+                    <H>Email</H><H>Status</H><H>Sent (24h)</H><H>Warmup</H><H>IP route</H>
+                    <H className="text-right">Replies</H><H className="text-right">Bounced</H><H className="w-12 pr-3" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {grouped ? groups.map((g) => (
+                    <Fragment key={g.domain}>
+                      {groupHeader(g)}
+                      {!collapsed.has(g.domain) && (g.senders.length ? g.senders.map(senderRow) : (
+                        <tr>
+                          <td />
+                          <td colSpan={COLS - 1} className="py-2.5 pl-8 text-[13px] text-zinc-400">
+                            No mailboxes on {g.domain} yet. <button className="font-medium text-brand-600 hover:underline" onClick={() => setAdding(true)}>Add mailbox</button>
+                          </td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  )) : rows.map(senderRow)}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
         {domains.data && !domains.data.meta.cloudflare_connected && !loading && !nothing && (
-          <p className="px-4 pt-4 text-[12.5px] text-zinc-400 sm:px-8">Connect Cloudflare from Add domain and Kinetic writes MX, SPF, DKIM and DMARC for your sending domains.</p>
+          <p className="text-[12.5px] text-zinc-500">Connect Cloudflare from Add domain and Kinetic writes MX, SPF, DKIM and DMARC for your sending domains.</p>
         )}
       </div>
 
@@ -387,10 +388,10 @@ export function SenderEmailsPage() {
 
 /** Compact header and body cells for the edge-to-edge list. */
 const H = ({ children, className }: { children?: ReactNode; className?: string }) => (
-  <th className={cx('whitespace-nowrap border-b border-zinc-200 px-3 py-2 font-medium', className)}>{children}</th>
+  <th className={cx('whitespace-nowrap bg-[#f2f3f5] px-3 py-2.5 font-semibold text-zinc-700', className)}>{children}</th>
 );
 const C = ({ children, className }: { children?: ReactNode; className?: string }) => (
-  <td className={cx('border-b border-zinc-100 px-3 py-2 align-middle text-zinc-700', className)}>{children}</td>
+  <td className={cx('px-3 py-2.5 align-middle text-zinc-700', className)}>{children}</td>
 );
 
 function BulkModal({ kind, ids, tags, onClose, onDone }: { kind: BulkKind | null; ids: number[]; tags: Tag[]; onClose: () => void; onDone: () => void }) {

@@ -413,7 +413,7 @@ export function SaveSearchModal({
     >
       <div className="space-y-4">
         {prefillNote && !isEditing && (
-          <div className="flex items-start gap-2.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-[13px] text-blue-900">
+          <div className="flex items-start gap-2.5 rounded-[13px] bg-blue-50 px-3.5 py-2.5 text-[13px] text-blue-900">
             <Info className="mt-0.5 size-4 shrink-0 text-blue-600" />
             <div>
               Prefilled from <span className="font-medium">“{prefillNote}”</span>. Review the source, search fields and schedule below — no AI key needed.
@@ -452,7 +452,7 @@ export function SaveSearchModal({
             </Field>
 
             {sourceNotice && !isEditing && (
-              <div className="flex items-start justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[13px] text-amber-900">
+              <div className="flex items-start justify-between gap-3 rounded-[13px] bg-amber-50 px-3.5 py-2.5 text-[13px] text-amber-900">
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
                   <span>
@@ -470,12 +470,12 @@ export function SaveSearchModal({
                 {schema.fields.map(renderField)}
               </div>
             ) : schema.emptyNote ? (
-              <p className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-[13px] text-slate-600">
+              <p className="rounded-[13px] bg-[#f2f3f5] px-3.5 py-2.5 text-[13px] text-slate-600">
                 {schema.emptyNote}
               </p>
             ) : null}
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50/60">
+            <div className="rounded-[16px] bg-[#f2f3f5]">
               <button
                 type="button"
                 onClick={() => setAdvancedOpen((v) => !v)}
@@ -494,7 +494,7 @@ export function SaveSearchModal({
                 </span>
               </button>
               {advancedOpen && (
-                <div className="border-t border-slate-200 px-3.5 py-3">
+                <div className="px-3.5 pb-3 pt-1 [--control:white]">
                   <Field
                     label="Raw source parameters"
                     hint={PARAM_HINTS[source] ?? 'Source-specific parameters as a JSON object.'}
@@ -582,7 +582,7 @@ export function SaveSearchModal({
           />
         )}
 
-        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-[13px] text-slate-700" role="status" aria-live="polite">
+        <div className="rounded-[14px] bg-[#f2f3f5] px-3.5 py-2.5 text-[13px] text-slate-700" role="status" aria-live="polite">
           <span className="font-semibold text-slate-900">Preview: </span>
           {previewText}
         </div>

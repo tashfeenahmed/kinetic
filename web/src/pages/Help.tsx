@@ -20,7 +20,7 @@ const FAQ = [
   ['Do opens count accurately?', 'Opens are approximate — Apple Mail and security scanners load images automatically. Kinetic ignores hits in the first seconds after sending, but replies are the metric to trust. Plain text without tracking gives the best deliverability.'],
 ];
 
-const SHORTCUT_LINK = 'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 text-[13px] font-medium text-slate-800 shadow-sm transition-colors hover:bg-slate-50';
+const SHORTCUT_LINK = 'inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[13px] bg-white px-3 text-[13px] font-semibold text-slate-900 transition-colors hover:bg-[#e4e6ec]';
 
 export function HelpPage() {
   const [open, setOpen] = useState<number | null>(0);
@@ -42,9 +42,9 @@ export function HelpPage() {
           { to: '/developers/webhooks', icon: Webhook, title: 'Webhooks & Listeners', text: 'Signed real-time events, deliveries and test payloads.' },
           { to: '/sending-schedule', icon: ServerCog, title: 'Sending Schedule', text: 'See what is booked, sent and failing today.' },
         ].map((c) => (
-          <Link key={c.to} to={c.to} className="rounded-2xl border border-slate-200 bg-white p-5 transition-colors hover:border-brand-300 hover:bg-brand-50/40">
-            <c.icon className="size-5 text-brand-600" />
-            <div className="mt-3 font-medium text-slate-900">{c.title}</div>
+          <Link key={c.to} to={c.to} className="rounded-[23px] bg-white p-5 transition-colors hover:bg-[#eef1ff]/50">
+            <c.icon className="size-5 text-[#354fe7]" />
+            <div className="mt-3 font-semibold text-slate-900">{c.title}</div>
             <div className="mt-1 text-sm text-slate-500">{c.text}</div>
           </Link>
         ))}

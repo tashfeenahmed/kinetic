@@ -15,6 +15,7 @@ import type { Ctx, EnrichInput, Hit } from '../providers/types.ts';
 import { runAgent } from './agent.ts';
 import type { OutreachBridge } from '../outreach.ts';
 import type { AlertSource } from '../alertDigest.ts';
+import { assessChange } from '../recommendation.ts';
 import { RUNNABLE, sameHeadline, type CellChange, type Column, type Store } from './store.ts';
 import { Links } from './links.ts';
 import { Functions } from './functions.ts';
@@ -259,9 +260,18 @@ export class Engine {
     // (or in the last 30 minutes if it never has). First fills and manual text edits don't count.
     const lastRun: string | undefined = this.store.cell(j.rowId, j.columnId)?.meta?.ranAt;
     const since = lastRun ?? new Date(Date.now() - 30 * 60_000).toISOString();
-    const changes = this.store.recentChanges(j.rowId, this.store.columns(j.tableId).filter((c) => c.type !== 'text' && c.id !== col.id), since);
+    // Keep custom webhooks, formulas and CRM actions on their original headline semantics.
+    const humanAlert = col.type === 'action' && col.config?.kind === 'slack' && /{{\s*_changes\s*}}/.test(col.config.text ?? '');
+    const changes = this.store.recentChanges(j.rowId, this.store.columns(j.tableId).filter((c) => c.type !== 'text' && c.id !== col.id), since, humanAlert);
     const helpers = { changed: (name: string) => changes.some((c) => c.name === name), changes: () => changes.map((c) => c.name) };
-    row = { ...row, _changes: changes.map((c) => `*${c.name}*: ${short(c.from)} → ${short(c.to)}`).join('\n') };
+    row = { ...row, _changes: changes.map((c) => {
+      const intent = humanAlert && assessChange(c, new Date());
+      if (!intent) return `*${c.name}*: ${short(c.from)} → ${short(c.to)}`;
+      const priority = { act: 'Reach out', research: 'Verify first', watch: 'Watch' }[intent.level];
+      return [`*${c.name}* · ${priority}`, intent.evidence, intent.why, intent.next,
+        intent.opener && `Suggested opener: ${intent.opener}`, intent.url]
+        .filter(Boolean).join('\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    }).join('\n') };
     if (col.run_if?.trim()) {
       let ok = false;
       try { ok = truthy(evaluate(col.run_if, row, helpers)); } catch (e: any) { return { value: null, status: 'skipped', error: `Run-if error: ${e.message}` }; }

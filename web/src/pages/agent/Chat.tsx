@@ -59,7 +59,7 @@ export function AgentChat({ sessionId }: { sessionId: number | null }) {
   }, [mobileHistoryOpen]);
 
   return (
-    <div className="flex min-h-0 flex-1 overflow-x-hidden">
+    <div className="flex min-h-0 flex-1 gap-3 overflow-x-hidden px-3 pb-3 sm:px-4 sm:pb-4">
       {historyOpen && (
         <div className="hidden md:flex">
           <History sessionId={sessionId} onClose={toggleHistory} />
@@ -75,7 +75,7 @@ export function AgentChat({ sessionId }: { sessionId: number | null }) {
           </div>
           <button
             type="button"
-            className="m-3 h-fit rounded-md bg-white p-1.5 text-zinc-700 shadow-sm"
+            className="m-3 h-fit rounded-[13px] bg-white p-1.5 text-zinc-700"
             onClick={closeMobileHistory}
             aria-label="Close chat history"
           >
@@ -83,7 +83,7 @@ export function AgentChat({ sessionId }: { sessionId: number | null }) {
           </button>
         </div>
       )}
-      <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
+      <div className="panel-card flex min-w-0 flex-1 flex-col overflow-x-hidden rounded-[23px] bg-white">
         {sessionId
           ? <Conversation key={sessionId} sessionId={sessionId} historyOpen={historyOpen} toggleHistory={toggleHistory} openMobileHistory={openMobileHistory} />
           : <NewChat historyOpen={historyOpen} toggleHistory={toggleHistory} openMobileHistory={openMobileHistory} />}
@@ -109,37 +109,37 @@ function History({ sessionId, onClose, onNavigate, mobile }: { sessionId: number
     } catch (e) { toast(errorMessage(e), 'error'); }
   };
   return (
-    <aside className={cx('flex h-full shrink-0 flex-col border-r border-zinc-200/80 bg-[#fafafa]', mobile ? 'w-full' : 'w-[248px]')}>
-      <div className="flex h-11 items-center gap-1 px-2">
+    <aside className={cx('panel-card flex h-full shrink-0 flex-col bg-white', mobile ? 'w-full' : 'w-[252px] rounded-[23px]')}>
+      <div className="flex items-center gap-1.5 px-3 pb-2 pt-3">
         {!isViewer ? (
           <button
             type="button"
             onClick={() => { navigate('/agent'); onNavigate?.(); }}
-            className="flex h-8 flex-1 items-center gap-2 rounded-[7px] px-2.5 text-[13px] font-medium text-zinc-700 hover:bg-zinc-200/50"
+            className="flex h-9 flex-1 items-center gap-2 rounded-[13px] bg-[#f2f3f5] px-3 text-[13px] font-medium text-zinc-800 transition-colors hover:bg-[#e4e6ec]"
           >
             <Plus className="size-4" /> New chat
           </button>
         ) : (
-          <span className="flex-1 px-2.5 text-[13px] font-medium text-zinc-700">Chat history</span>
+          <span className="flex-1 px-2 text-[13px] font-semibold text-zinc-800">Chat history</span>
         )}
-        <button type="button" onClick={onClose} className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/60" title="Hide chat history" aria-label="Hide chat history"><PanelLeftClose className="size-4" /></button>
+        <button type="button" onClick={onClose} className="rounded-[11px] p-1.5 text-zinc-500 transition-colors hover:bg-[#f2f3f5] hover:text-zinc-900" title="Hide chat history" aria-label="Hide chat history"><PanelLeftClose className="size-4" /></button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 scroll-thin">
+      <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-3 scroll-thin">
         {sessions.data?.length === 0 && <p className="px-2.5 py-2 text-[12.5px] text-zinc-400">No chats yet</p>}
         {sessions.data?.map((s) => (
-          <div key={s.id} className={cx('group flex items-center rounded-[7px]', s.id === sessionId ? 'bg-white shadow-sm ring-1 ring-zinc-200' : 'hover:bg-zinc-200/50')}>
-            <Link to={`/agent/${s.id}`} onClick={onNavigate} className="min-w-0 flex-1 px-2.5 py-1.5">
+          <div key={s.id} className={cx('group flex items-center rounded-[13px] transition-colors', s.id === sessionId ? 'bg-[#e8edff]' : 'hover:bg-[#f2f3f5]')}>
+            <Link to={`/agent/${s.id}`} onClick={onNavigate} className="min-w-0 flex-1 px-2.5 py-2">
               <div className="flex items-center gap-1.5">
                 {s.status === 'waiting' && <Hand className="size-3 shrink-0 text-amber-500" />}
-                <span className="truncate text-[13px] text-zinc-800">{s.status === 'running' ? <Shimmer>{s.title}</Shimmer> : s.title}</span>
+                <span className={cx('truncate text-[13px]', s.id === sessionId ? 'font-semibold text-[#243fcb]' : 'font-medium text-zinc-800')}>{s.status === 'running' ? <Shimmer>{s.title}</Shimmer> : s.title}</span>
               </div>
-              <div className="text-[11.5px] text-zinc-400">{fmtRelative(s.updated_at)}</div>
+              <div className={cx('text-[11.5px]', s.id === sessionId ? 'text-[#3149c4]/80' : 'text-zinc-400')}>{fmtRelative(s.updated_at)}</div>
             </Link>
             {!isViewer && (
               <button
                 type="button"
                 onClick={() => remove(s)}
-                className={cx('mr-1 rounded p-1 text-zinc-400 hover:bg-zinc-200 hover:text-red-600', mobile ? 'block' : 'hidden group-hover:block')}
+                className={cx('mr-1.5 rounded-[9px] p-1 text-zinc-400 hover:bg-white/80 hover:text-red-600', mobile ? 'block' : 'hidden group-hover:block')}
                 title="Delete chat"
                 aria-label="Delete chat"
               >
@@ -157,16 +157,16 @@ function TopBar({ title, historyOpen, toggleHistory, openMobileHistory, right }:
   title: string; historyOpen: boolean; toggleHistory: () => void; openMobileHistory: () => void; right?: ReactNode;
 }) {
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-zinc-100 px-3">
-      <button type="button" onClick={openMobileHistory} className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 md:hidden" title="Chat history" aria-label="Open chat history">
+    <div className="flex h-12 shrink-0 items-center gap-2 px-4">
+      <button type="button" onClick={openMobileHistory} className="rounded-[11px] p-1.5 text-zinc-500 transition-colors hover:bg-[#f2f3f5] hover:text-zinc-900 md:hidden" title="Chat history" aria-label="Open chat history">
         <PanelLeft className="size-4" />
       </button>
       {!historyOpen && (
-        <button type="button" onClick={toggleHistory} className="hidden rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 md:inline-flex" title="Show chat history" aria-label="Show chat history">
+        <button type="button" onClick={toggleHistory} className="hidden rounded-[11px] p-1.5 text-zinc-500 transition-colors hover:bg-[#f2f3f5] hover:text-zinc-900 md:inline-flex" title="Show chat history" aria-label="Show chat history">
           <PanelLeft className="size-4" />
         </button>
       )}
-      <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-zinc-800">{title}</span>
+      <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-zinc-900">{title}</span>
       {right}
     </div>
   );
@@ -227,10 +227,10 @@ function NewChat({ historyOpen, toggleHistory, openMobileHistory }: { historyOpe
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-3 py-6 sm:px-4 sm:py-10">
         <div className="w-full max-w-[680px]">
           <div className="mb-6 text-center">
-            <h1 className="text-[22px] font-semibold tracking-tight text-zinc-900">What should we build?</h1>
+            <h1 className="text-[24px] font-bold tracking-[-0.03em] text-zinc-900">What should we build?</h1>
           </div>
           {noAi && (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[13px] border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[13px] text-amber-900">
               <span className="min-w-0 flex-1">
                 Add an OpenRouter key (or a local model URL) to use the agent.{text.trim() ? ' Your prompt will be here when you return.' : ''}
               </span>
@@ -255,7 +255,7 @@ function NewChat({ historyOpen, toggleHistory, openMobileHistory }: { historyOpe
                 type="button"
                 disabled={busy || !configLoaded}
                 onClick={() => void start(s)}
-                className="max-w-full rounded-2xl border border-zinc-200 bg-white px-3 py-1.5 text-center text-[12.5px] text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
+                className="max-w-full rounded-full bg-[#f2f3f5] px-3.5 py-1.5 text-center text-[12.5px] font-medium text-zinc-700 transition-colors hover:bg-[#e4e6ec] hover:text-zinc-900 disabled:opacity-50"
               >
                 {s}
               </button>
@@ -294,31 +294,31 @@ function Composer({ text, onTextChange, onSend, onStop, busy, running, model, se
   };
   const defaultLabel = config ? `Default · ${config.defaultModel.split('/').pop()}` : 'Default model';
   return (
-    <div className="rounded-xl border border-zinc-200 bg-white shadow-sm focus-within:border-zinc-300 focus-within:ring-2 focus-within:ring-zinc-900/5">
+    <div className="rounded-[18px] bg-[#f2f3f5] transition-shadow focus-within:ring-2 focus-within:ring-[#354fe7]/25">
       <textarea
         ref={ref} rows={2} value={text} autoFocus={autoFocus} onChange={(e) => onTextChange(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
         placeholder={placeholder ?? 'Ask the agent to build, enrich, find or draft…'}
-        className="block w-full resize-none rounded-t-xl bg-transparent px-3.5 pt-3 text-[13.5px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
+        className="block w-full resize-none rounded-t-[18px] bg-transparent px-4 pt-3.5 text-[14px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
       />
-      <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
+      <div className="flex items-center justify-between gap-2 px-3 pb-3 pt-1.5">
         <div className="relative flex min-w-0 flex-1 items-center sm:flex-initial">
           <select value={model} onChange={(e) => setModel(e.target.value)} title="Model for this chat"
-            className="h-7 w-full min-w-0 max-w-[220px] appearance-none truncate rounded-md border border-transparent bg-zinc-100 pl-2 pr-6 py-0 text-[12px] leading-7 text-zinc-700 hover:bg-zinc-200/70 focus:outline-none">
+            className="h-8 w-full min-w-0 max-w-[220px] appearance-none truncate rounded-[11px] border border-transparent bg-white pl-2.5 pr-7 py-0 text-[12px] font-medium leading-8 text-zinc-700 transition-colors hover:bg-slate-50 focus:outline-none">
             <option value="">{defaultLabel}</option>
             {config?.models.slice(0, 60).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
             {model && !config?.models.some((m) => m.id === model) && <option value={model}>{model}</option>}
           </select>
-          <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
+          <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-zinc-500" />
         </div>
         {running ? (
-          <button type="button" onClick={onStop} className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-700" title="Stop" aria-label="Stop"><Square className="size-3.5 fill-current" /></button>
+          <button type="button" onClick={onStop} className="flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-[#354fe7] text-white transition-colors hover:bg-[#243dce]" title="Stop" aria-label="Stop"><Square className="size-3.5 fill-current" /></button>
         ) : noAi && connectAiTo ? (
-          <Link to={connectAiTo} className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900 px-3 text-[12.5px] font-medium text-white hover:bg-zinc-800">
+          <Link to={connectAiTo} className="inline-flex h-9 shrink-0 items-center justify-center rounded-[11px] bg-[#354fe7] px-3.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#243dce]">
             Connect AI
           </Link>
         ) : (
-          <button type="button" onClick={send} disabled={!text.trim() || busy || !config?.aiReady} className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-700 disabled:bg-zinc-200 disabled:text-zinc-400" title="Send (Enter)" aria-label="Send">
+          <button type="button" onClick={send} disabled={!text.trim() || busy || !config?.aiReady} className="flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-[#354fe7] text-white transition-colors hover:bg-[#243dce] disabled:cursor-not-allowed disabled:opacity-40" title="Send (Enter)" aria-label="Send">
             <ArrowUp className="size-4" />
           </button>
         )}
@@ -427,17 +427,17 @@ function Conversation({ sessionId, historyOpen, toggleHistory, openMobileHistory
       <div ref={scroller} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} className="min-h-0 flex-1 overflow-y-auto scroll-thin">
         <div className="mx-auto w-full max-w-[760px] px-3 py-6 sm:px-4">
           {items.map((it) => it.kind === 'user'
-            ? <div key={it.msg.id} className="mb-5 flex justify-end"><div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-zinc-100 px-3.5 py-2 text-[13.5px] text-zinc-900">{it.msg.content}</div></div>
+            ? <div key={it.msg.id} className="mb-5 flex justify-end"><div className="max-w-[85%] whitespace-pre-wrap break-words rounded-[18px] rounded-br-[6px] bg-[#f2f3f5] px-4 py-2.5 text-[13.5px] text-zinc-900">{it.msg.content}</div></div>
             : <AssistantTurn key={it.key} messages={it.msgs} onAnswer={answer} readOnly={isViewer} />)}
           {thinking && <div className="py-1 text-[13px]"><Shimmer>Thinking…</Shimmer></div>}
-          {s?.status === 'error' && s.error && !messages.at(-1)?.meta?.error && <div className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-700">{s.error}</div>}
+          {s?.status === 'error' && s.error && !messages.at(-1)?.meta?.error && <div className="mt-2 rounded-[13px] bg-red-50 px-3.5 py-2.5 text-[13px] text-red-700">{s.error}</div>}
         </div>
       </div>
       {!isViewer && (
         <div className="shrink-0 px-3 pb-3 sm:px-4 sm:pb-4">
           <div className="mx-auto w-full max-w-[760px]">
             {noAi && (
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-[13px] border border-amber-200 bg-amber-50 px-3.5 py-2 text-[12.5px] text-amber-900">
                 <span className="min-w-0 flex-1">Connect an AI key to continue this chat.{text.trim() ? ' Your message will be here when you return.' : ''}</span>
               </div>
             )}
@@ -508,7 +508,7 @@ function ToolStep({ msg }: { msg: AgentMessage }) {
           {open ? <ChevronDown className="size-3 shrink-0 opacity-60" /> : <ChevronRight className="size-3 shrink-0 opacity-0 group-hover:opacity-60" />}
         </button>
         {msg.meta.links?.map((l) => (
-          <Link key={l.to} to={l.to} className="inline-flex shrink-0 items-center gap-1 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-200">
+          <Link key={l.to} to={l.to} className="inline-flex shrink-0 items-center gap-1 rounded-[9px] bg-[#f2f3f5] px-2 py-0.5 text-[11.5px] font-medium text-zinc-700 transition-colors hover:bg-[#e4e6ec]">
             {l.label}<ExternalLink className="size-3" />
           </Link>
         ))}
@@ -516,7 +516,7 @@ function ToolStep({ msg }: { msg: AgentMessage }) {
         {pause?.type === 'question' && msg.meta.answer && <span className="truncate text-[11.5px] text-zinc-400">“{msg.meta.answer}”</span>}
       </div>
       {open && (
-        <div className="mb-1 ml-[22px] mt-0.5 space-y-1.5 rounded-lg bg-zinc-50 p-2.5 ring-1 ring-zinc-200/70">
+        <div className="mb-1 ml-[22px] mt-0.5 space-y-1.5 rounded-[13px] bg-[#f2f3f5] p-3">
           {pause?.type === 'question' && <div className="text-[12.5px] text-zinc-700">{pause.question}</div>}
           {msg.tool_args && Object.keys(msg.tool_args).length > 0 && <Pre label="Input" text={JSON.stringify(msg.tool_args, null, 2)} />}
           {msg.content && <Pre label="Result" text={msg.content} />}
@@ -549,14 +549,14 @@ function PauseCard({ msg, onAnswer, readOnly }: { msg: AgentMessage; onAnswer: (
     const r = pause.request;
     const body = r.body !== undefined ? JSON.stringify(r.body, null, 2) : '';
     return (
-      <div className="my-1.5 rounded-2xl border border-amber-200 bg-amber-50/60 p-3">
+      <div className="my-1.5 rounded-[17px] border border-amber-200 bg-amber-50/70 p-3.5 [--control:white]">
         <div className="flex items-start gap-2">
           <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600" />
           <div className="min-w-0 flex-1">
-            <div className="text-[13px] font-medium text-zinc-900">Approve this action?</div>
+            <div className="text-[13px] font-semibold text-zinc-900">Approve this action?</div>
             <div className="text-[12.5px] text-zinc-600">{pause.reason}</div>
             <div className="mt-1.5 break-all font-mono text-[12px] text-zinc-800">{r.method} {r.path}{r.query ? `?${new URLSearchParams(r.query as any).toString()}` : ''}</div>
-            {body && body !== '{}' && <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-white/70 p-2 font-mono text-[11.5px] text-zinc-700 ring-1 ring-amber-100 scroll-thin">{body.length > 3000 ? `${body.slice(0, 3000)}…` : body}</pre>}
+            {body && body !== '{}' && <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-[11px] bg-white/80 p-2.5 font-mono text-[11.5px] text-zinc-700 ring-1 ring-amber-100 scroll-thin">{body.length > 3000 ? `${body.slice(0, 3000)}…` : body}</pre>}
             {readOnly ? (
               <p className="mt-2 text-[12px] text-zinc-500">Waiting for an editor or admin to respond.</p>
             ) : (
@@ -571,7 +571,7 @@ function PauseCard({ msg, onAnswer, readOnly }: { msg: AgentMessage; onAnswer: (
     );
   }
   return (
-    <div className="my-1.5 rounded-2xl border border-zinc-200 bg-white p-3 shadow-sm">
+    <div className="my-1.5 rounded-[17px] bg-[#f2f3f5] p-3.5 [--control:white]">
       <div className="flex items-start gap-2">
         <Hand className="mt-0.5 size-4 shrink-0 text-zinc-500" />
         <div className="min-w-0 flex-1">
@@ -587,7 +587,7 @@ function PauseCard({ msg, onAnswer, readOnly }: { msg: AgentMessage; onAnswer: (
               )}
               <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void go({ answer: text.trim() }); }}>
                 <input value={text} onChange={(e) => setText(e.target.value)} placeholder={pause.options.length ? 'Or type an answer…' : 'Type your answer…'}
-                  className="h-8 min-w-0 flex-1 rounded-lg border border-zinc-200 px-2.5 text-[13px] focus:border-zinc-300 focus:outline-none" />
+                  className="h-8 min-w-0 flex-1 rounded-[13px] border-0 bg-white px-3 text-[13px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#354fe7]" />
                 <Button size="sm" type="submit" variant="primary" disabled={!text.trim()} loading={busy}>Reply</Button>
               </form>
             </>

@@ -385,7 +385,7 @@ export function WorkspaceInsightsCard({
                 {signals.slice(0, 6).map((x, i) => {
                   const to = x.source === 'outreach'
                     ? (x.replyId ? `/inbox?reply=${x.replyId}` : x.campaignId ? `/campaigns/${x.campaignId}` : '/leads')
-                    : (x.tableId ? `/tables/${x.tableId}` : '/signals');
+                    : (x.rowId && x.columnId ? `/signals?row=${x.rowId}&column=${x.columnId}` : '/signals');
                   return (
                     <li key={i}>
                       <Link
@@ -400,7 +400,7 @@ export function WorkspaceInsightsCard({
                             <span className="font-semibold">{String(x.row ?? '')}</span> · {x.source === 'outreach' ? x.label : x.column}
                           </span>
                           <span className="mt-0.5 block truncate text-[12.5px] text-slate-500">
-                            {x.source === 'outreach' ? x.table : formatShortValue(x.to)}
+                            {x.source === 'outreach' ? x.table : x.intent?.evidence ?? formatShortValue(x.to)}
                           </span>
                         </span>
                         {x.at && <span className="shrink-0 text-xs text-slate-400">{fmtRelative(x.at)}</span>}

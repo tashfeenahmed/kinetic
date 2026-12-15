@@ -21,7 +21,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 function MiniStat({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="rounded-lg bg-slate-50 px-3 py-2">
+    <div className="rounded-[13px] bg-[#f2f3f5] px-3.5 py-2.5">
       <div className="text-xs text-slate-500">{label}</div>
       <div className="text-lg font-semibold text-slate-900">{value}</div>
     </div>
@@ -134,7 +134,7 @@ export function SenderDrawer({ senderId, onClose }: { senderId: number | null; o
                 <Textarea rows={4} value={form.email_signature ?? ''} onChange={(e) => set('email_signature', e.target.value)} />
               </Field>
               {form.email_signature && (
-                <div className="rounded-lg border border-dashed border-slate-200 p-3">
+                <div className="rounded-[14px] bg-[#f2f3f5] p-3.5">
                   <div className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-400">Preview</div>
                   {/<[a-z][\s\S]*>/i.test(form.email_signature)
                     // Sandboxed frame: signature HTML can come from any teammate, so it must never run scripts here.

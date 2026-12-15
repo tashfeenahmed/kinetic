@@ -109,10 +109,10 @@ export function AddSenderModal({ open, onClose }: { open: boolean; onClose: () =
   let footer = null;
   if (mode === 'choose') {
     const option = (m: Mode, icon: React.ReactNode, title: string, desc: string) => (
-      <button onClick={() => setMode(m)} className="flex w-full items-start gap-4 rounded-xl border border-slate-200 p-4 text-left transition hover:border-brand-500 hover:bg-brand-50/40">
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white">{icon}</div>
+      <button onClick={() => setMode(m)} className="flex w-full items-start gap-4 rounded-[16px] bg-[#f2f3f5] p-4 text-left transition-colors hover:bg-[#eef1ff]">
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-[12px] bg-white">{icon}</div>
         <div>
-          <div className="font-medium text-slate-900">{title}</div>
+          <div className="font-semibold text-slate-900">{title}</div>
           <div className="mt-0.5 text-[13px] text-slate-500">{desc}</div>
         </div>
       </button>
@@ -135,7 +135,7 @@ export function AddSenderModal({ open, onClose }: { open: boolean; onClose: () =
           </Alert>
         )}
         <Button variant="primary" className="w-full" icon={<MicrosoftIcon />} onClick={() => startOAuth('microsoft')}>Sign in with Microsoft</Button>
-        <div className="rounded-lg bg-slate-50 p-3 text-[13px] text-slate-600">
+        <div className="rounded-[14px] bg-[#f2f3f5] p-3.5 text-[13px] text-slate-600">
           Microsoft is switching off password-based SMTP for Microsoft 365, so OAuth is the reliable way to connect Outlook mailboxes.
           Set up your Microsoft app once under <Link to="/integrations" onClick={close} className="font-medium text-brand-600 hover:underline">Integrations</Link>.
         </div>
@@ -148,7 +148,7 @@ export function AddSenderModal({ open, onClose }: { open: boolean; onClose: () =
       <div className="space-y-4">
         {error && <Alert tone="red" title="Couldn't connect this mailbox">{error}</Alert>}
         {mode === 'google' && (
-          <div className="rounded-lg bg-slate-50 p-3 text-[13px] text-slate-600">
+          <div className="rounded-[14px] bg-[#f2f3f5] p-3.5 text-[13px] text-slate-600">
             <div className="mb-1 font-medium text-slate-800">How to get an app password</div>
             <ol className="list-decimal space-y-0.5 pl-4">
               <li>Turn on 2-Step Verification for the Google account.</li>
@@ -191,7 +191,7 @@ export function AddSenderModal({ open, onClose }: { open: boolean; onClose: () =
   const titles: Record<Mode, string> = { choose: 'Add email account', google: 'Connect Google Workspace', microsoft: 'Connect Microsoft 365', custom: 'Connect via IMAP / SMTP' };
   return (
     <Modal open={open} onClose={close} size="lg" footer={footer}
-      title={<span className="flex items-center gap-2">{mode !== 'choose' && <button onClick={() => { setMode('choose'); setError(''); }} className="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label="Back"><ArrowLeft className="size-4" /></button>}{titles[mode]}</span>}
+      title={<span className="flex items-center gap-2">{mode !== 'choose' && <button onClick={() => { setMode('choose'); setError(''); }} className="rounded-[10px] p-1 text-slate-500 hover:bg-[#f2f3f5]" aria-label="Back"><ArrowLeft className="size-4" /></button>}{titles[mode]}</span>}
       description={mode === 'choose' ? 'Choose how this mailbox connects. We test the connection before saving.' : mode === 'microsoft' ? undefined : 'We log in over SMTP and IMAP to check the details before saving.'}>
       {body}
     </Modal>

@@ -461,6 +461,37 @@ describe('GET /api/gtm/signals pagination & filtering', () => {
     expect(JSON.stringify(ws2Legacy.body)).not.toContain('Alpha Secret Co');
   });
 
+  it('applies intent filters before paging and deep-links to the latest observation in the workspace', async () => {
+    const now = new Date('2026-12-15T12:00:00Z');
+    env = await makeEnv({ now });
+    const ws = workspaceIdOf(env);
+    const store = env.ctx.gtm!.store;
+    const tableId = store.createTable(ws, 'Accounts');
+    store.createColumn(tableId, { name: 'Company', type: 'text' });
+    const columnId = store.createColumn(tableId, { name: 'Enquiry options', type: 'signal', config: { kind: 'enquiry_paths' } });
+    const rows = store.addRows(tableId, ['One', 'Two', 'Three', 'Four'].map((Company) => ({ Company })), false);
+    for (const [i, rowId] of rows.entries()) {
+      insertTableChange(env, { tableId, rowId, columnId, from: { value: [] },
+        to: { value: [i === 0 ? 'Pricing' : 'Book a viewing'], data: { url: 'https://example.test/', secret: 'UNRELATED' } },
+        at: new Date(now.getTime() - (i === 3 ? 30 : i) * 86_400_000).toISOString() });
+    }
+    insertOutreachEvent(env, { workspaceId: ws, at: now.toISOString(), type: 'LEAD_INTERESTED' });
+    const url = '/api/gtm/signals?intent=act&per_page=1&page=2';
+    const res = await env.api('GET', url);
+    expect(res.status).toBe(200);
+    expect(res.body.meta).toMatchObject({ total: 2, last_page: 2 });
+    expect(res.body.data[0]).toMatchObject({ row: 'Three', intent: { level: 'act', url: 'https://example.test/' } });
+    expect(res.body.data[0].intent.opener).toContain('Book a viewing');
+    expect(JSON.stringify(res.body)).not.toContain('UNRELATED');
+    const detail = await env.api('GET', `/api/gtm/signals?row_id=${rows[3]}&column_id=${columnId}`);
+    expect(detail.body.data).toHaveLength(1);
+    expect(detail.body.data[0].intent.level).toBe('watch');
+    expect(detail.body.data[0].intent.opener).toBeUndefined();
+    expect((await env.api('GET', url + '&source=outreach')).body.meta.total).toBe(0);
+    expect((await env.api('GET', '/api/gtm/signals?intent=research&search=One&days=7')).body.meta.total).toBe(1);
+    expect((await env.api('GET', '/api/gtm/signals?limit=6')).body.find((r: any) => r.source === 'table')).not.toHaveProperty('intent');
+  });
+
   it('validates query parameters and rejects unauthenticated requests', async () => {
     env = await makeEnv();
 
@@ -473,6 +504,9 @@ describe('GET /api/gtm/signals pagination & filtering', () => {
       '/api/gtm/signals?per_page=0',
       '/api/gtm/signals?per_page=500',
       '/api/gtm/signals?source=invalid',
+      '/api/gtm/signals?intent=invalid',
+      '/api/gtm/signals?row_id=-5',
+      '/api/gtm/signals?column_id=oops',
       '/api/gtm/signals?days=0',
       '/api/gtm/signals?days=-7',
       '/api/gtm/signals?limit=-1',

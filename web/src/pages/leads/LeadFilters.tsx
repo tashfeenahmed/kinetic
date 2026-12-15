@@ -97,7 +97,7 @@ export function LeadFilterBar({ value, onChange, base, onApplyBase }: {
   const chips = Object.entries(value).filter(([k, v]) => k !== 'sort' && v !== '');
   const remove = (k: string) => { const n = { ...value }; delete n[k]; onChange(n); };
   return (
-    <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 px-4 py-2">
+    <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3 pt-0.5">
       <ViewsMenu value={value} base={base} onApply={(f) => {
         const stat: StatFilters = {};
         const b: Record<string, string> = {};
@@ -109,20 +109,20 @@ export function LeadFilterBar({ value, onChange, base, onApplyBase }: {
         onApplyBase(b);
       }} />
       {chips.map(([k, v]) => (
-        <span key={k} className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-zinc-100 pl-2.5 pr-1 text-[12.5px] text-zinc-800">
+        <span key={k} className="inline-flex h-8 items-center gap-1 rounded-full bg-[#eef1ff] pl-3 pr-1.5 text-[12.5px] font-medium text-[#243fcb]">
           {chipText(k, v, look)}
-          <button onClick={() => remove(k)} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-800" aria-label="Remove filter"><X className="size-3" /></button>
+          <button onClick={() => remove(k)} className="rounded-full p-0.5 text-[#354fe7]/70 hover:bg-white/70 hover:text-[#243fcb]" aria-label="Remove filter"><X className="size-3" /></button>
         </span>
       ))}
       <AddFilter look={look} onAdd={(patch) => onChange({ ...value, ...patch })} current={value} />
-      {chips.length > 0 && <button onClick={() => onChange(value.sort ? { sort: value.sort } : {})} className="h-7 px-1.5 text-[12.5px] text-zinc-500 hover:text-zinc-900">Clear</button>}
+      {chips.length > 0 && <button onClick={() => onChange(value.sort ? { sort: value.sort } : {})} className="h-8 rounded-[10px] px-2 text-[12.5px] font-medium text-zinc-500 hover:bg-[#f2f3f5] hover:text-zinc-900">Clear</button>}
       <div className="flex-1" />
       <div className="relative flex items-center">
         <select value={value.sort ?? ''} onChange={(e) => onChange({ ...value, sort: e.target.value })}
-          className="h-7 appearance-none rounded-[7px] bg-transparent pl-2 pr-6 py-0 text-[12.5px] leading-7 text-zinc-600 outline-none hover:bg-zinc-50" aria-label="Sort">
+          className="h-8 appearance-none rounded-[11px] bg-[#f2f3f5] pl-2.5 pr-7 py-0 text-[12.5px] font-medium leading-8 text-zinc-700 outline-none transition-colors hover:bg-[#e4e6ec]" aria-label="Sort">
           {SORTS.map(([id, l]) => <option key={id} value={id}>{l}</option>)}
         </select>
-        <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-400" />
+        <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-zinc-400" />
       </div>
     </div>
   );
@@ -165,10 +165,10 @@ function AddFilter({ look, onAdd, current }: { look: ReturnType<typeof useLookup
   const options = f.kind === 'labels' ? REPLY_LABELS.filter((l) => l.id !== 'bounce').map((l) => [l.id, l.label] as const) : f.kind === 'providers' ? PROVIDERS : null;
   return (
     <div className="relative" ref={ref}>
-      <button onClick={() => setOpen((o) => !o)} className="inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[12.5px] text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900">
+      <button onClick={() => setOpen((o) => !o)} className="inline-flex h-8 items-center gap-1 rounded-[11px] bg-[#f2f3f5] px-2.5 text-[12.5px] font-medium text-zinc-700 transition-colors hover:bg-[#e4e6ec] hover:text-zinc-900">
         <Plus className="size-3.5" /> Filter
       </button>
-      <Popover anchor={ref.current} open={open} onClose={closeMenu} className="w-72 space-y-2 rounded-lg border border-slate-200 bg-white p-3 shadow-lg">
+      <Popover anchor={ref.current} open={open} onClose={closeMenu} className="w-72 space-y-2.5 rounded-[17px] border border-slate-200/70 bg-white p-3.5 shadow-lg [--control:var(--canvas)]">
           <Select value={fieldId} onChange={(e) => setFieldId(e.target.value)} aria-label="Field">
             {FIELDS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
           </Select>
@@ -192,7 +192,7 @@ function AddFilter({ look, onAdd, current }: { look: ReturnType<typeof useLookup
             <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto scroll-thin">
               {options.map(([id, l]) => (
                 <button key={id} onClick={() => setMulti((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]))}
-                  className={cx('rounded-md px-2 py-0.5 text-[12.5px] ring-1 ring-inset', multi.includes(id) ? 'bg-zinc-900 text-white ring-zinc-900' : 'bg-white text-zinc-700 ring-zinc-200 hover:bg-zinc-50')}>{l}</button>
+                  className={cx('rounded-full px-2.5 py-1 text-[12.5px] font-medium transition-colors', multi.includes(id) ? 'bg-[#354fe7] text-white' : 'bg-[#f2f3f5] text-zinc-700 hover:bg-[#e4e6ec]')}>{l}</button>
               ))}
             </div>
           )}
@@ -252,7 +252,7 @@ function ViewsMenu({ value, base, onApply }: { value: StatFilters; base: Record<
       <Menu
         align="left"
         trigger={(o) => (
-          <button onClick={o} className={cx('inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-[12.5px] hover:bg-zinc-100', active ? 'font-medium text-zinc-900' : 'text-zinc-600')}>
+          <button onClick={o} className={cx('inline-flex h-8 items-center gap-1.5 rounded-[11px] px-2.5 text-[12.5px] transition-colors', active ? 'bg-[#eef1ff] font-semibold text-[#243fcb]' : 'bg-[#f2f3f5] font-medium text-zinc-700 hover:bg-[#e4e6ec]')}>
             <Bookmark className="size-3.5" /> {active?.name ?? 'Views'}
           </button>
         )}
@@ -261,7 +261,7 @@ function ViewsMenu({ value, base, onApply }: { value: StatFilters; base: Record<
       {canEdit && (
         <Modal open={saving} onClose={() => setSaving(false)} title="Save view" size="sm"
           footer={<><Button onClick={() => setSaving(false)}>Cancel</Button><Button variant="primary" loading={save.isPending} disabled={!name.trim()} onClick={() => save.mutate()}>Save</Button></>}>
-          <Field label="Name"><Input autoFocus value={name} placeholder="e.g. Warm, no reply" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) save.mutate(); }} /></Field>
+          <Field label="Name" className="[--control:var(--canvas)]"><Input autoFocus value={name} placeholder="e.g. Warm, no reply" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) save.mutate(); }} /></Field>
         </Modal>
       )}
     </>

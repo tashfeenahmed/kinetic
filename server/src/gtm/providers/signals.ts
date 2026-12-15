@@ -15,6 +15,7 @@ import { apolloPerson, pdlPerson } from './vendors.ts';
 import type { Ctx, Hit } from './types.ts';
 import { websiteVisits } from '../../visitors/signal.ts';
 import { websiteAudit } from './websiteAudit.ts';
+import { enquiryPaths } from './enquiryPaths.ts';
 import { webSearch } from './search.ts';
 
 export interface SignalInput {
@@ -356,13 +357,13 @@ export function looksBlocked(status: number | undefined, title: string | undefin
 }
 
 /** https://x, https://www.x, http://x: small business sites often answer on only one. */
-function siteVariants(url: string): string[] {
+export function siteVariants(url: string): string[] {
   const host = new URL(url).host.replace(/^www\./, '');
   return [url, `https://www.${host}`, `http://${host}`].filter((u, i, a) => a.indexOf(u) === i);
 }
 
 /** First URL that answers; slow sites get a second, longer try. */
-async function fetchFirst(urls: string[]) {
+export async function fetchFirst(urls: string[]) {
   let last: unknown;
   for (const timeout of [20_000, 45_000]) {
     for (const u of urls) {
@@ -655,6 +656,7 @@ export const SIGNAL_KINDS: SignalKind[] = [
   { id: 'tech_stack', label: 'Tech stack', description: 'Detects 3,000+ technologies with the open-source Wappalyzer fingerprints (website HTML, scripts, headers, cookies, DNS). Value = list of tools.', inputs: ['domain'], requires: [], run: techStack },
   { id: 'website_audit', label: 'Website audit', description: 'Free homepage + robots.txt check for local/SMB leads: who built the site ("website by" credit), online booking or not, ad pixels running (Meta, Google Ads, TikTok, LinkedIn), stale copyright year, no HTTPS / mobile viewport / meta description / LocalBusiness schema, AI crawlers blocked, slow response. Value = short plain-English summary; changes (started ads, new agency, added booking) are flagged.', inputs: ['domain', 'target'], requires: [], run: (i, c) => websiteAudit(i, c, FINGERPRINTS) },
   { id: 'website_change', label: 'Website / page change', description: 'Watches a page (pricing, careers, homepage). Value = content hash; changes trigger dependants.', inputs: ['target', 'domain'], requires: [], run: websiteChange },
+  { id: 'enquiry_paths', label: 'Enquiry options', description: 'Watches a single page for visible ways to make an enquiry (valuation, viewing, appointment, demo, quote, free trial, pricing). Value = sorted list of enquiry options.', inputs: ['domain', 'target'], requires: [], run: (i, c) => enquiryPaths(i, c) },
   { id: 'github', label: 'GitHub activity', description: 'Public repos for an org. Value = last push time.', inputs: ['target', 'domain'], requires: [], run: github },
   { id: 'new_subdomains', label: 'New subdomains (certificates)', description: 'New hostnames from TLS certificate logs (Cert Spotter, crt.sh fallback) — often precedes launches. Free tier ≈10 lookups/hour, so use on a short list or add a Cert Spotter key. Value = list of new hostnames.', inputs: ['domain', 'days'], requires: [], run: newSubdomains },
   { id: 'job_change', label: 'Job change', description: 'Re-checks where a person works now: People Data Labs, then Apollo, then their LinkedIn headline via web search (free). Needs a person (name, email or LinkedIn URL). Value = true when they have left the company you know.', inputs: ['email', 'linkedinUrl', 'fullName', 'companyName', 'domain'], requires: [], run: jobChange },

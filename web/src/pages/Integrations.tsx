@@ -95,7 +95,7 @@ function Section({
     <section
       id={id}
       tabIndex={-1}
-      className={cx(scrollClass, 'rounded-2xl outline-none transition-shadow', highlighted && 'ring-2 ring-brand-500/30 ring-offset-4')}
+      className={cx(scrollClass, 'rounded-2xl outline-none transition-shadow', highlighted && 'ring-2 ring-[#354fe7]/30 ring-offset-4 ring-offset-[#f2f3f5]')}
     >
       <div className="mb-3">
         <h2 className="text-[17px] font-semibold tracking-tight text-slate-900">{title}</h2>
@@ -106,7 +106,7 @@ function Section({
   );
 }
 
-const SHORTCUT_LINK = 'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 text-[13px] font-medium text-slate-800 shadow-sm transition-colors hover:bg-slate-50';
+const SHORTCUT_LINK = 'inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[13px] bg-white px-3 text-[13px] font-semibold text-slate-900 transition-colors hover:bg-[#e4e6ec]';
 
 export function IntegrationsPage() {
   const location = useLocation();
@@ -238,19 +238,19 @@ export function IntegrationsPage() {
           <Link to="/developers/docs" className={SHORTCUT_LINK}><BookOpen className="size-4 text-slate-500" /> Docs</Link>
           <Link to="/developers/api" className={SHORTCUT_LINK}><Code2 className="size-4 text-slate-500" /> API</Link>
           <Link to="/developers/webhooks" className={SHORTCUT_LINK}><Webhook className="size-4 text-slate-500" /> Webhooks</Link>
-          <Link to="/help" className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-medium text-slate-700 transition-colors hover:bg-slate-100"><HelpCircle className="size-4 text-slate-500" /> Help</Link>
+          <Link to="/help" className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[13px] px-3 text-[13px] font-semibold text-slate-700 transition-colors hover:bg-[#e4e6ec]"><HelpCircle className="size-4 text-slate-500" /> Help</Link>
         </>}
       />
 
       <div
         ref={stickyRef}
-        className="sticky top-0 z-20 -mx-4 mb-6 border-b border-slate-200/80 bg-white/95 px-4 py-2 backdrop-blur sm:-mx-8 sm:px-8"
+        className="sticky top-0 z-20 -mx-4 mb-6 bg-[#f2f3f5]/95 px-4 py-2.5 backdrop-blur sm:-mx-8 sm:px-8"
       >
         {backTo && (
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 pb-1">
             <Link
               to={backTo}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-[13px] font-medium text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-100"
+              className="inline-flex items-center gap-1.5 rounded-[13px] bg-white px-3 py-1.5 text-[13px] font-semibold text-slate-900 transition-colors hover:bg-[#e4e6ec]"
             >
               <ArrowLeft className="size-4" />
               {returnLabel(backTo)}
@@ -258,7 +258,7 @@ export function IntegrationsPage() {
             {savedBanner && <span className="text-xs font-medium text-emerald-700">Saved — ready to go back</span>}
           </div>
         )}
-        <nav aria-label="Integration sections" className="flex gap-1 overflow-x-auto py-0.5 scroll-thin">
+        <nav aria-label="Integration sections" className="flex gap-1.5 overflow-x-auto py-0.5 scroll-thin">
           {SECTIONS.map((s) => {
             const active = targetId === s.id;
             return (
@@ -267,10 +267,10 @@ export function IntegrationsPage() {
                 to={{ search: location.search, hash: `#${s.id}` }}
                 onClick={triggerAnchor}
                 className={cx(
-                  'whitespace-nowrap rounded-full border px-3 py-1 text-[13px] font-medium transition-colors',
+                  'whitespace-nowrap rounded-[13px] px-3.5 py-1.5 text-[13px] font-medium transition-colors',
                   active
-                    ? 'border-slate-900 bg-slate-900 text-white'
-                    : 'border-slate-200 text-slate-600 hover:border-slate-300 hover:text-slate-900',
+                    ? 'bg-[#354fe7] text-white'
+                    : 'bg-white text-slate-700 hover:bg-[#e4e6ec] hover:text-slate-900',
                 )}
               >
                 {s.label}
@@ -296,7 +296,7 @@ export function IntegrationsPage() {
         </Section>
 
         <Section id="domains" scrollClass={scrollClass} highlighted={highlightedId === 'domains'} title="Sending domains" description="Connect Cloudflare (key above, under Email infrastructure) and set up each sending domain's MX, SPF, DKIM and DMARC with Add domain on the Sender Emails page.">
-          <Link to={backTo ? `/sender-emails?returnTo=${encodeURIComponent(backTo)}` : '/sender-emails'} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 hover:border-slate-300">
+          <Link to={backTo ? `/sender-emails?returnTo=${encodeURIComponent(backTo)}` : '/sender-emails'} className="inline-flex items-center gap-2.5 rounded-[17px] bg-white px-4 py-3 text-sm font-semibold text-slate-900 transition-colors hover:bg-[#e4e6ec]">
             <BrandIcon domain="cloudflare.com" size={28} /> Open Sender Emails <ArrowRight className="size-4" />
           </Link>
         </Section>
@@ -317,7 +317,7 @@ export function IntegrationsPage() {
             <div
               id="seeds"
               tabIndex={-1}
-              className={cx(scrollClass, 'rounded-2xl outline-none transition-shadow', highlightedId === 'seeds' && 'ring-2 ring-brand-500/30 ring-offset-4')}
+              className={cx(scrollClass, 'rounded-2xl outline-none transition-shadow', highlightedId === 'seeds' && 'ring-2 ring-[#354fe7]/30 ring-offset-4 ring-offset-[#f2f3f5]')}
             >
               <div className="mb-2 flex items-center gap-2 text-sm font-medium text-slate-700">
                 <BrandIcon size={28} fallback={<Server className="size-4" />} /> Seed inboxes
@@ -333,7 +333,7 @@ export function IntegrationsPage() {
             <div className="grid gap-4 pb-5 sm:grid-cols-2 xl:grid-cols-3">
               {TOOLS.map((t) => {
                 const body = (
-                  <div className="h-full rounded-2xl border border-slate-200 p-4 transition-colors hover:border-slate-300">
+                  <div className="h-full rounded-[17px] bg-[#f2f3f5] p-4 transition-colors hover:bg-[#e8eaef]">
                     <div className="flex items-center gap-2.5">
                       <BrandIcon domain={t.domain} fallback={t.icon} size={32} />
                       <div className="font-semibold text-slate-900">{t.name}</div>
@@ -343,7 +343,7 @@ export function IntegrationsPage() {
                 );
                 return t.to ? <Link key={t.name} to={t.to}>{body}</Link> : <div key={t.name}>{body}</div>;
               })}
-              <div className="flex flex-col justify-center gap-2 rounded-2xl border border-dashed border-slate-300 p-4">
+              <div className="flex flex-col justify-center gap-2 rounded-[17px] bg-[#f2f3f5] p-4">
                 <Link to="/developers/api" className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:underline">Create an API token <ArrowRight className="size-4" /></Link>
                 <Link to="/developers/webhooks" className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:underline">Set up webhooks <ArrowRight className="size-4" /></Link>
                 <Link to="/developers/docs" className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:underline">Read the docs <ArrowRight className="size-4" /></Link>

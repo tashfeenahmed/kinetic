@@ -25,10 +25,10 @@ function DeveloperNav() {
           key={item.to}
           to={item.to}
           className={({ isActive }) => cx(
-            'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[13px] font-medium transition-colors',
+            'inline-flex items-center gap-1.5 whitespace-nowrap rounded-[13px] px-3.5 py-1.5 text-[13px] font-medium transition-colors',
             isActive
-              ? 'border-slate-900 bg-slate-900 text-white'
-              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900',
+              ? 'bg-[#354fe7] text-white'
+              : 'bg-white text-slate-700 hover:bg-[#e4e6ec] hover:text-slate-900',
           )}
         >
           <item.icon className="size-3.5" />
@@ -40,7 +40,7 @@ function DeveloperNav() {
 }
 
 function Code({ children }: { children: string }) {
-  return <pre className="overflow-x-auto rounded-lg bg-slate-900 p-4 text-[12.5px] leading-relaxed text-slate-100 scroll-thin"><code>{children}</code></pre>;
+  return <pre className="overflow-x-auto rounded-[13px] bg-slate-900 p-4 text-[12.5px] leading-relaxed text-slate-100 scroll-thin"><code>{children}</code></pre>;
 }
 
 // ---------------------------------------------------------------------------
@@ -48,7 +48,7 @@ function Code({ children }: { children: string }) {
 // ---------------------------------------------------------------------------
 function DocSection({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section id={id} tabIndex={-1} className="scroll-mt-10 border-b border-slate-100 pb-8 outline-none">
+    <section id={id} tabIndex={-1} className="scroll-mt-10 border-b border-[#f2f3f5] pb-8 outline-none last:border-b-0 last:pb-0">
       <h2 className="mb-3 text-lg font-semibold text-slate-900">{title}</h2>
       <div className="space-y-3 text-[14.5px] leading-relaxed text-slate-700">{children}</div>
     </section>
@@ -81,12 +81,12 @@ export function DocsPage() {
     <Page>
       <PageHeader title="Documentation" subtitle="Everything you need to run Kinetic: tables, enrichment, signals and cold email." />
       <DeveloperNav />
-      <div className="flex gap-10">
-        <nav className="sticky top-6 hidden h-fit w-56 shrink-0 lg:block">
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">On this page</div>
-          {TOC.map(([id, label]) => <a key={id} href={`#${id}`} className="block rounded-md px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100 hover:text-slate-900">{label}</a>)}
+      <div className="flex gap-6">
+        <nav className="sticky top-6 hidden h-fit w-56 shrink-0 rounded-[23px] bg-white p-4 lg:block">
+          <div className="mb-2 px-2 text-xs font-semibold uppercase tracking-wide text-slate-400">On this page</div>
+          {TOC.map(([id, label]) => <a key={id} href={`#${id}`} className="block rounded-[11px] px-2.5 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:bg-[#f2f3f5] hover:text-slate-900">{label}</a>)}
         </nav>
-        <div className="min-w-0 max-w-3xl flex-1 space-y-8">
+        <div className="min-w-0 max-w-3xl flex-1 space-y-8 rounded-[23px] bg-white p-6 sm:p-8">
           <DocSection id="quick-start" title="Quick start">
             <ol className="list-decimal space-y-1.5 pl-5">
               <li><Link className="text-brand-600 underline" to="/sender-emails">Connect your mailboxes</Link> (Google app passwords, Microsoft sign-in, or any IMAP/SMTP account).</li>
@@ -322,7 +322,7 @@ function WebhookModal({ open, onClose, hook, types }: { open: boolean; onClose: 
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             {types.map((t) => (
-              <label key={t.id} className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 px-3 py-2 text-sm hover:bg-slate-50">
+              <label key={t.id} className={cx('flex cursor-pointer items-center gap-2.5 rounded-[13px] px-3 py-2.5 text-sm transition-colors', events.includes(t.id) ? 'bg-[#eef1ff] text-[#263dca]' : 'bg-[#f2f3f5] text-slate-800 hover:bg-[#e8eaef]')}>
                 <Checkbox checked={events.includes(t.id)} onChange={() => toggle(t.id)} />
                 <span>{t.name}</span>
               </label>
@@ -356,7 +356,7 @@ function DeliveryDrawer({ id, onClose }: { id: number | null; onClose: () => voi
             <div className="mb-2 text-sm font-medium text-slate-700">Attempts</div>
             <div className="space-y-2">
               {d.data.attempts_log.map((a: any) => (
-                <div key={a.id} className="rounded-lg border border-slate-200 p-3 text-sm">
+                <div key={a.id} className="rounded-[14px] bg-[#f2f3f5] p-3.5 text-sm">
                   <div className="flex items-center justify-between">
                     <span className="font-medium">{a.response_status ? `HTTP ${a.response_status}` : 'No response'}</span>
                     <span className="text-xs text-slate-500">{fmtDateTime(a.created_at)} · {a.duration_ms} ms</span>
@@ -439,7 +439,7 @@ export function WebhooksPage() {
               <thead><tr><Th>Event</Th><Th>Webhook</Th><Th>Status</Th><Th>Attempts</Th><Th>Created</Th></tr></thead>
               <tbody>
                 {deliveries.data?.data.map((d: any) => (
-                  <tr key={d.id} className="cursor-pointer hover:bg-slate-50" onClick={() => setDelivery(d.id)}>
+                  <tr key={d.id} className="cursor-pointer transition-colors hover:bg-[#f2f3f5]/60" onClick={() => setDelivery(d.id)}>
                     <Td className="font-medium text-slate-900">{typeName(d.event_type)}</Td>
                     <Td>{d.webhook_name}</Td>
                     <Td><DeliveryStatus s={d.status} /></Td>

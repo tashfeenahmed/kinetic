@@ -18,6 +18,7 @@
     "csv-parse": "^7.0.3",
     "csv-stringify": "^6.9.0",
     "fastify": "^5.12.5",
+    "htmlparser2": "10.1.0",
     "imapflow": "^2.4.0",
     "luxon": "^3.7.2",
     "mailparser": "^3.9.38",

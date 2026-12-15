@@ -2,6 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { nowIso, type Db } from '../../db/db.ts';
 import { references, renameRefs } from '../lib/template.ts';
+import { meaningfulChange } from '../signalChanges.ts';
 
 export type ColumnType = 'text' | 'formula' | 'extract' | 'enrich' | 'ai' | 'http' | 'signal' | 'action' | 'lookup' | 'function';
 export const RUNNABLE: ColumnType[] = ['formula', 'extract', 'enrich', 'ai', 'http', 'signal', 'action', 'lookup', 'function'];
@@ -18,7 +19,7 @@ export interface TableRec { id: number; workspace_id: number; name: string; webh
 
 const parse = (s: string | null) => (s == null ? null : JSON.parse(s));
 
-export interface CellChange { name: string; type: ColumnType; kind?: string; from: unknown; to: unknown }
+export interface CellChange { name: string; type: ColumnType; kind?: string; from: unknown; to: unknown; columnId?: number }
 
 /** The value a cell shows: `{ value, data }` results read as their `value`. */
 export function headline(v: unknown): unknown {
@@ -241,13 +242,14 @@ export class Store {
    * Only the headline value counts: a signal whose extra data moved (counts, flags, cursors)
    * but whose value reads the same is not a change.
    */
-  recentChanges(rowId: number, cols: Column[], since: string): CellChange[] {
+  recentChanges(rowId: number, cols: Column[], since: string, forSignalAlert = false): CellChange[] {
     const rows = this.db.all('SELECT column_id, value, prev_value FROM gtm_cells WHERE row_id = ? AND prev_value IS NOT NULL AND changed_at > ?', [rowId, since]);
     const byId = new Map(cols.map((c) => [c.id, c]));
     return rows.filter((r) => byId.has(r.column_id)).map((r) => {
       const c = byId.get(r.column_id)!;
-      return { name: c.name, type: c.type, kind: c.type === 'signal' ? c.config?.kind : undefined, from: parse(r.prev_value), to: parse(r.value) };
-    }).filter((c) => !sameHeadline(c.from, c.to));
+      return { name: c.name, type: c.type, kind: c.type === 'signal' ? c.config?.kind : undefined, from: parse(r.prev_value), to: parse(r.value),
+        ...(forSignalAlert && { columnId: c.id }) };
+    }).filter((c) => forSignalAlert && c.type === 'signal' ? meaningfulChange(c) : !sameHeadline(c.from, c.to));
   }
 
   /**

@@ -44,20 +44,20 @@ export function FunctionsList() {
             <p className="hint">Create one here, or select columns in a table and choose <b>Save columns as function</b> from the column menu.</p>
           </div>
         ) : (
-          <table className="list">
+          <table className="list fn-list">
             <thead><tr><th>Name</th><th>Steps</th><th>Outputs</th><th>Version</th><th>Used in</th><th>Updated</th></tr></thead>
             <tbody>
               {shown.map((f) => (
                 <tr key={f.id} onClick={() => navigate(`/settings/functions/${f.id}`)}>
-                  <td>
+                  <td data-label="Name">
                     <div style={{ fontWeight: 500 }}>{f.name}</div>
                     {(f.description || f.tags.length > 0) && <div className="hint" style={{ margin: '2px 0 0' }}>{f.tags.map((t) => <span key={t} className="tag-pill">{t}</span>)}{f.description}</div>}
                   </td>
-                  <td>{f.definition.steps.length}</td>
-                  <td className="muted">{f.definition.outputs.map((o) => o.name).join(', ')}</td>
-                  <td><span className="ver">v{f.version}</span></td>
-                  <td>{f.usage.tables ? `${f.usage.tables} table${f.usage.tables === 1 ? '' : 's'}` : <span className="muted">—</span>}{f.usage.outdated > 0 && <span className="muted"> · {f.usage.outdated} on older version</span>}</td>
-                  <td className="muted nowrap">{new Date(f.updated_at).toLocaleDateString()}</td>
+                  <td data-label="Steps">{f.definition.steps.length}</td>
+                  <td data-label="Outputs" className="muted">{f.definition.outputs.map((o) => o.name).join(', ')}</td>
+                  <td data-label="Version"><span className="ver">v{f.version}</span></td>
+                  <td data-label="Used in">{f.usage.tables ? `${f.usage.tables} table${f.usage.tables === 1 ? '' : 's'}` : <span className="muted">—</span>}{f.usage.outdated > 0 && <span className="muted"> · {f.usage.outdated} on older version</span>}</td>
+                  <td data-label="Updated" className="muted nowrap">{new Date(f.updated_at).toLocaleDateString()}</td>
                 </tr>
               ))}
             </tbody>

@@ -60,21 +60,21 @@ export function SettingsPage() {
             </Select>
           </Field>
         </div>
-        <nav aria-label="Settings" className="hidden shrink-0 gap-1 lg:flex lg:w-52 lg:flex-col">
+        <nav aria-label="Settings" className="hidden h-fit shrink-0 gap-0.5 rounded-[23px] bg-white p-2.5 lg:flex lg:w-56 lg:flex-col">
           {SECTIONS.map((s) => (
             <NavLink
               key={s.id}
               to={`/settings/${s.id}`}
               aria-current={current.id === s.id ? 'page' : undefined}
-              className={() => cx('whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium', current.id === s.id ? 'bg-slate-100 text-slate-900' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900')}
+              className={() => cx('whitespace-nowrap rounded-[12px] px-3 py-2 text-sm font-medium transition-colors', current.id === s.id ? 'bg-[#e8edff] font-semibold text-[#243fcb]' : 'text-slate-700 hover:bg-[#f2f3f5] hover:text-slate-900')}
             >
               {s.label}
             </NavLink>
           ))}
-          <div className="mx-3 my-2 border-t border-slate-200" />
+          <div className="mx-2.5 my-2 border-t border-[#f2f3f5]" />
           <span className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Prospecting</span>
           {SETTINGS_PAGES.map((s) => (
-            <NavLink key={s.to} to={s.to} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900">
+            <NavLink key={s.to} to={s.to} className="whitespace-nowrap rounded-[12px] px-3 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-[#f2f3f5] hover:text-slate-900">
               {s.label}
             </NavLink>
           ))}
@@ -354,15 +354,15 @@ function Blacklist() {
       padded={false}
       actions={<Button size="sm" icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>Add {kind}</Button>}
     >
-      <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-3 text-[13px] text-slate-600">
+      <div className="mx-5 mt-1 rounded-[14px] bg-[#f2f3f5] px-4 py-3 text-[13px] text-slate-600">
         <span className="font-medium text-slate-800">Block email vs. Exclude from searches:</span>{' '}
         This list stops sending to matching leads and cancels queued emails. Automatic opt-outs are added under <span className="font-medium text-slate-800">Emails</span> with an <Badge tone="red" className="mx-0.5 align-middle">Unsubscribed</Badge> badge and stay blocked permanently — even if a lead is deleted or re-imported. Want to hide competitors or customers from prospecting results instead? Go to{' '}
         <Link to="/settings/searches?tab=exclusions" className="font-medium text-slate-900 underline hover:text-brand-600">Exclude from searches</Link>.
       </div>
-      <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-5 py-3">
-        <div className="inline-flex rounded-lg bg-slate-100 p-1">
+      <div className="flex flex-wrap items-center gap-3 px-5 py-3.5">
+        <div className="inline-flex rounded-[13px] bg-[#f2f3f5] p-1">
           {(['domains', 'emails'] as const).map((k) => (
-            <button key={k} type="button" onClick={() => { setKind(k); setPage(1); }} className={cx('rounded-md px-3 py-1 text-sm font-medium', kind === k ? 'bg-white shadow-sm' : 'text-slate-600')}>{k === 'domains' ? 'Domains' : 'Emails'}</button>
+            <button key={k} type="button" onClick={() => { setKind(k); setPage(1); }} className={cx('rounded-[10px] px-3 py-1 text-[13px] font-medium transition-colors', kind === k ? 'bg-white font-semibold text-slate-900' : 'text-slate-600 hover:text-slate-900')}>{k === 'domains' ? 'Domains' : 'Emails'}</button>
           ))}
         </div>
         <div className="relative w-64"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" /><Input className="pl-9" placeholder="Search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} /></div>
@@ -445,11 +445,11 @@ function SimpleList({ kind }: { kind: 'ignore' | 'variables' | 'tags' }) {
       {list.data?.length === 0 && <p className="text-sm text-slate-500">Nothing here yet.</p>}
       <div className="flex flex-wrap gap-2">
         {list.data?.map((r) => (
-          <span key={r.id} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white py-1 pl-3 pr-1 text-sm">
+          <span key={r.id} className="inline-flex items-center gap-2 rounded-[13px] bg-[#f2f3f5] py-1.5 pl-3 pr-1.5 text-sm font-medium text-slate-900">
             {r[cfg.field]}
-            {kind === 'variables' && <span className="font-mono text-xs text-slate-500">{r.tag}</span>}
-            {kind === 'tags' && r.usage_count !== undefined && <span className="text-xs text-slate-400">{r.usage_count}</span>}
-            {!(kind === 'tags' && r.default) && <button onClick={() => remove(r.id)} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600" aria-label="Remove"><Trash2 className="size-3.5" /></button>}
+            {kind === 'variables' && <span className="font-mono text-xs font-normal text-slate-500">{r.tag}</span>}
+            {kind === 'tags' && r.usage_count !== undefined && <span className="text-xs font-normal text-slate-500">{r.usage_count}</span>}
+            {!(kind === 'tags' && r.default) && <button onClick={() => remove(r.id)} className="rounded-[9px] p-1 text-slate-500 transition-colors hover:bg-white hover:text-red-600" aria-label="Remove"><Trash2 className="size-3.5" /></button>}
           </span>
         ))}
       </div>
@@ -523,7 +523,7 @@ function TrackingDomains() {
   const target = list.data?.meta?.cname_target;
   return (
     <Card title="Custom tracking domains" description="Open/click tracking and unsubscribe links use this domain instead of the app's address, which keeps your links consistent with your brand." padded={false}>
-      <div className="space-y-3 border-b border-slate-100 px-5 py-4">
+      <div className="space-y-3 px-5 py-4">
         <p className="text-sm text-slate-600">Create a CNAME record pointing your tracking subdomain (e.g. <span className="font-mono text-xs">track.yourdomain.com</span>) to:</p>
         {target && <CopyText value={target} />}
         <form className="flex max-w-xl gap-2 pt-1" onSubmit={(e) => { e.preventDefault(); if (domain.trim()) add.mutate(); }}>
@@ -552,7 +552,7 @@ function TrackingDomains() {
 export function DnsReport({ report }: { report: { domain: string; checks: { name: string; status: string; value: string | null; advice: string }[] } }) {
   const icon = (s: string): ReactNode => s === 'pass' ? <CheckCircle2 className="size-4 text-emerald-600" /> : s === 'warn' ? <AlertTriangle className="size-4 text-amber-500" /> : <XCircle className="size-4 text-red-600" />;
   return (
-    <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+    <div className="divide-y divide-white rounded-[16px] bg-[#f2f3f5]">
       {report.checks.map((c) => (
         <div key={c.name} className="flex items-start gap-3 px-4 py-3">
           <div className="mt-0.5">{icon(c.status)}</div>

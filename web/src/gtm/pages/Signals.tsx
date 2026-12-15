@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
   BriefcaseBusiness,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   CodeXml,
+  Copy,
   Database,
+  ExternalLink,
   Eye,
   FilePenLine,
   GitBranch,
@@ -36,6 +39,17 @@ import { api, display } from '../lib/api';
 import { useGtmTables } from '../lib/queries';
 import './signals.css';
 
+export type SignalIntentLevel = 'act' | 'research' | 'watch';
+
+export interface SignalIntent {
+  level: SignalIntentLevel;
+  evidence: string;
+  why: string;
+  next: string;
+  opener?: string;
+  url?: string;
+}
+
 export interface TableSignalItem {
   id: string;
   source: 'table';
@@ -50,6 +64,7 @@ export interface TableSignalItem {
   from: unknown;
   to: unknown;
   at: string;
+  intent?: SignalIntent;
 }
 
 export interface OutreachSignalItem {
@@ -88,6 +103,7 @@ export interface SignalsPageResponse {
 }
 
 type SourceFilter = 'all' | 'outreach' | 'table';
+type IntentFilter = '' | SignalIntentLevel;
 type DaysFilter = '' | '1' | '7' | '30';
 type PageSize = 10 | 20 | 50;
 type ToneKey = 'green' | 'purple' | 'indigo' | 'teal' | 'blue' | 'pink' | 'amber' | 'orange' | 'sky' | 'slate';
@@ -104,6 +120,19 @@ const SOURCE_TABS: { id: SourceFilter; label: string }[] = [
   { id: 'outreach', label: 'Outreach' },
   { id: 'table', label: 'Table changes' },
 ];
+
+const INTENT_OPTIONS: { value: IntentFilter; label: string }[] = [
+  { value: '', label: 'All priorities' },
+  { value: 'act', label: 'Reach out' },
+  { value: 'research', label: 'Verify first' },
+  { value: 'watch', label: 'Watch' },
+];
+
+const INTENT_META: Record<SignalIntentLevel, { label: string; className: string }> = {
+  act: { label: 'Reach out', className: 'is-act' },
+  research: { label: 'Verify first', className: 'is-research' },
+  watch: { label: 'Watch', className: 'is-watch' },
+};
 
 const DAYS_OPTIONS: { value: DaysFilter; label: string }[] = [
   { value: '', label: 'All time' },
@@ -134,6 +163,7 @@ const KIND_VISUALS: Record<string, { icon: LucideIcon; tone: ToneKey }> = {
   uk_filings: { icon: Landmark, tone: 'green' },
   gov_contracts: { icon: Landmark, tone: 'green' },
   website_change: { icon: Globe, tone: 'sky' },
+  enquiry_paths: { icon: Globe, tone: 'sky' },
   website_audit: { icon: Globe, tone: 'sky' },
   new_subdomains: { icon: Globe, tone: 'sky' },
   github: { icon: GitBranch, tone: 'purple' },
@@ -168,7 +198,7 @@ function sourceHref(item: SignalItem): string {
     if (item.campaignId) return `/campaigns/${item.campaignId}`;
     return '/leads';
   }
-  return `/tables/${item.tableId}`;
+  return `/tables/${item.tableId}?row=${item.rowId}&column=${item.columnId}`;
 }
 
 function sourceActionLabel(item: SignalItem): string {
@@ -220,6 +250,42 @@ function formatTableValue(value: unknown): string {
   return text || '∅';
 }
 
+function normalizeIntent(item: SignalItem): SignalIntent | null {
+  if (item.source !== 'table' || !item.intent) return null;
+  const { level, evidence, why, next, opener, url } = item.intent;
+  if (level !== 'act' && level !== 'research' && level !== 'watch') return null;
+  const cleanEvidence = typeof evidence === 'string' ? evidence.trim() : '';
+  if (!cleanEvidence) return null;
+  const cleanWhy = typeof why === 'string' ? why.trim() : '';
+  const cleanNext = typeof next === 'string' ? next.trim() : '';
+  const cleanOpener = level !== 'watch' && typeof opener === 'string' ? opener.trim() : '';
+  const cleanUrl = typeof url === 'string' ? url.trim() : '';
+  return {
+    level,
+    evidence: cleanEvidence,
+    why: cleanWhy,
+    next: cleanNext,
+    ...(cleanOpener ? { opener: cleanOpener } : {}),
+    ...(cleanUrl ? { url: cleanUrl } : {}),
+  };
+}
+
+function safeHttpUrl(raw: string | undefined): { href: string; host: string } | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return {
+      href: parsed.toString(),
+      host: parsed.hostname.replace(/^www\./i, ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Page numbers to show: first, last, current and neighbors; gaps become null (ellipses). */
 function buildPageNumbers(current: number, last: number): (number | null)[] {
   const keep = Array.from({ length: last }, (_, i) => i + 1).filter(
@@ -236,6 +302,7 @@ function buildPageNumbers(current: number, last: number): (number | null)[] {
 
 export function Signals() {
   const [source, setSource] = useState<SourceFilter>('all');
+  const [intent, setIntent] = useState<IntentFilter>('');
   const [days, setDays] = useState<DaysFilter>('');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -248,6 +315,35 @@ export function Signals() {
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [selected, setSelected] = useState<SignalItem | null>(null);
+  const [params, setParams] = useSearchParams();
+  const [linkError, setLinkError] = useState('');
+  const row = params.get('row');
+  const column = params.get('column');
+
+  useEffect(() => {
+    if (!row || !column) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ row_id: row, column_id: column });
+    void api<SignalsPageResponse>(`/api/gtm/signals?${query}`, { signal: controller.signal }).then((res) => {
+      if (controller.signal.aborted) return;
+      if (res.data[0]) setSelected(res.data[0]);
+      else setLinkError('This signal is no longer available in this workspace.');
+    }).catch(() => {
+      if (!controller.signal.aborted) setLinkError('Could not open this signal. Check the link or refresh the page.');
+    });
+    return () => controller.abort();
+  }, [row, column]);
+
+  const closeDetail = () => {
+    setSelected(null);
+    setLinkError('');
+    if (row && column) {
+      const clean = new URLSearchParams(params);
+      clean.delete('row');
+      clean.delete('column');
+      setParams(clean, { replace: true });
+    }
+  };
 
   const hasLoadedRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -263,17 +359,18 @@ export function Signals() {
     return () => window.clearTimeout(timer);
   }, [searchInput, debouncedSearch]);
 
-  const hasActiveFilters = source !== 'all' || days !== '' || debouncedSearch !== '';
+  const hasActiveFilters = source !== 'all' || intent !== '' || days !== '' || debouncedSearch !== '';
 
   const buildUrl = useCallback(() => {
     const params = new URLSearchParams();
     params.set('page', String(page));
     params.set('per_page', String(perPage));
     params.set('source', source);
+    if (intent) params.set('intent', intent);
     if (days) params.set('days', days);
     if (debouncedSearch) params.set('search', debouncedSearch);
     return `/api/gtm/signals?${params.toString()}`;
-  }, [page, perPage, source, days, debouncedSearch]);
+  }, [page, perPage, source, intent, days, debouncedSearch]);
 
   const load = useCallback(async (opts: { background?: boolean; isRetry?: boolean } = {}) => {
     abortRef.current?.abort();
@@ -320,6 +417,13 @@ export function Signals() {
 
   const handleSourceChange = (next: SourceFilter) => {
     setSource(next);
+    if (next === 'outreach') setIntent('');
+    setPage(1);
+  };
+
+  const handleIntentChange = (next: IntentFilter) => {
+    setIntent(next);
+    if (next && source === 'outreach') setSource('table');
     setPage(1);
   };
 
@@ -343,6 +447,7 @@ export function Signals() {
 
   const clearFilters = () => {
     setSource('all');
+    setIntent('');
     setDays('');
     setSearchInput('');
     setDebouncedSearch('');
@@ -365,20 +470,36 @@ export function Signals() {
         <header className="signals-head">
           <div>
             <h1>Signals</h1>
-            <p className="signals-sub">Track outreach activity and changes in your tables.</p>
+            <p className="signals-sub">Review changes and decide who to contact next.</p>
+            {linkError && <p role="status">{linkError} <button type="button" onClick={closeDetail}>Dismiss</button></p>}
           </div>
-          <div className="signals-select-wrap">
-            <select
-              className="signals-select"
-              aria-label="Date range"
-              value={days}
-              onChange={(e) => handleDaysChange(e.target.value as DaysFilter)}
-            >
-              {DAYS_OPTIONS.map((opt) => (
-                <option key={opt.value || 'all'} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
-            <ChevronDown className="signals-select-icon" size={16} aria-hidden="true" />
+          <div className="signals-head-controls">
+            <div className="signals-select-wrap">
+              <select
+                className="signals-select"
+                aria-label="Priority"
+                value={intent}
+                onChange={(e) => handleIntentChange(e.target.value as IntentFilter)}
+              >
+                {INTENT_OPTIONS.map((opt) => (
+                  <option key={opt.value || 'all'} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+              <ChevronDown className="signals-select-icon" size={16} aria-hidden="true" />
+            </div>
+            <div className="signals-select-wrap">
+              <select
+                className="signals-select"
+                aria-label="Date range"
+                value={days}
+                onChange={(e) => handleDaysChange(e.target.value as DaysFilter)}
+              >
+                {DAYS_OPTIONS.map((opt) => (
+                  <option key={opt.value || 'all'} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+              <ChevronDown className="signals-select-icon" size={16} aria-hidden="true" />
+            </div>
           </div>
         </header>
 
@@ -398,26 +519,38 @@ export function Signals() {
             ))}
           </div>
 
-          <div className="signals-search">
-            <Search className="signals-search-icon" size={16} aria-hidden="true" />
-            <input
-              type="search"
-              className="signals-search-input"
-              aria-label="Search signals"
-              placeholder="Search signals"
-              value={searchInput}
-              onChange={(e) => handleSearchChange(e.target.value)}
-            />
-            {searchInput && (
+          <div className="signals-toolbar-right">
+            {hasActiveFilters && (
               <button
                 type="button"
-                className="signals-search-clear"
-                aria-label="Clear search"
-                onClick={() => handleSearchChange('')}
+                className="signals-clear-btn"
+                onClick={clearFilters}
               >
-                <X size={15} aria-hidden="true" />
+                <X size={14} aria-hidden="true" />
+                <span>Clear filters</span>
               </button>
             )}
+            <div className="signals-search">
+              <Search className="signals-search-icon" size={16} aria-hidden="true" />
+              <input
+                type="search"
+                className="signals-search-input"
+                aria-label="Search signals"
+                placeholder="Search signals"
+                value={searchInput}
+                onChange={(e) => handleSearchChange(e.target.value)}
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  className="signals-search-clear"
+                  aria-label="Clear search"
+                  onClick={() => handleSearchChange('')}
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -550,9 +683,12 @@ export function Signals() {
                   const entity = entityParts(item);
                   const href = sourceHref(item);
                   const isSelected = selected?.id === item.id;
+                  const itemIntent = normalizeIntent(item);
+                  const intentMeta = itemIntent ? INTENT_META[itemIntent.level] : null;
 
                   const prevText = item.source === 'table' ? formatTableValue(item.from) : '';
                   const currText = item.source === 'table' ? formatTableValue(item.to) : (item.to || item.table);
+                  const legacySummary = item.source === 'table' ? `${prevText} → ${currText}` : currText;
 
                   return (
                     <li key={item.id} className={`signals-row${isSelected ? ' is-selected' : ''}`}>
@@ -560,7 +696,7 @@ export function Signals() {
                         type="button"
                         className="signals-row-trigger"
                         onClick={() => setSelected(item)}
-                        aria-label={`View details for ${visual.label}: ${entity.primary}`}
+                        aria-label={`View details for ${visual.label}: ${entity.primary}${intentMeta ? ` (${intentMeta.label})` : ''}`}
                       >
                         <span className={`signals-icon-badge signals-tone-${visual.tone}`}>
                           <VisualIcon size={15} strokeWidth={1.9} aria-hidden="true" />
@@ -570,12 +706,19 @@ export function Signals() {
 
                       <div className="signals-entity">
                         <div className="signals-entity-line">
-                          <span className="signals-entity-name">{entity.primary}</span>
-                          {entity.secondary && <span className="signals-entity-sep"> · {entity.secondary}</span>}
+                          <span className="signals-cut">
+                            <span className="signals-entity-name">{entity.primary}</span>
+                            {entity.secondary && <span className="signals-entity-sep"> · {entity.secondary}</span>}
+                          </span>
+                          {intentMeta && (
+                            <span className={`signals-intent-pill ${intentMeta.className} signals-mobile-only`}>
+                              {intentMeta.label}
+                            </span>
+                          )}
                         </div>
                         <div className="signals-mobile-meta">
-                          <span className="signals-cut">
-                            {item.source === 'table' ? `${prevText} → ${currText}` : currText}
+                          <span className={`signals-cut${itemIntent ? ' signals-evidence-text' : ''}`}>
+                            {itemIntent ? itemIntent.evidence : legacySummary}
                           </span>
                           <span aria-hidden="true"> · </span>
                           <Link
@@ -588,8 +731,18 @@ export function Signals() {
                         </div>
                       </div>
 
-                      <div className="signals-activity signals-desk" title={item.source === 'table' ? `${prevText} → ${currText}` : currText}>
-                        {item.source === 'table' ? (
+                      <div
+                        className={`signals-activity signals-desk${itemIntent ? ' has-intent' : ''}`}
+                        title={itemIntent ? `${intentMeta!.label}: ${itemIntent.evidence}` : legacySummary}
+                      >
+                        {itemIntent && intentMeta ? (
+                          <>
+                            <span className={`signals-intent-pill ${intentMeta.className}`}>
+                              {intentMeta.label}
+                            </span>
+                            <span className="signals-cut signals-evidence-text">{itemIntent.evidence}</span>
+                          </>
+                        ) : item.source === 'table' ? (
                           <>
                             <span className="signals-prev">{prevText}</span>
                             <span className="signals-arrow" aria-hidden="true">→</span>
@@ -697,29 +850,91 @@ export function Signals() {
         </section>
       </div>
 
-      <SignalDetailDrawer item={selected} onClose={() => setSelected(null)} />
+      <SignalDetailDrawer item={selected} onClose={closeDetail} />
     </div>
   );
 }
 
 function SignalDetailDrawer({ item, onClose }: { item: SignalItem | null; onClose: () => void }) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setCopyState('idle');
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, [item?.id]);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+  }, []);
+
   if (!item) return null;
 
   const visual = signalVisual(item);
   const VisualIcon = visual.icon;
   const entity = entityParts(item);
   const href = sourceHref(item);
+  const itemIntent = normalizeIntent(item);
+  const intentMeta = itemIntent ? INTENT_META[itemIntent.level] : null;
+  const sourceLink = itemIntent ? safeHttpUrl(itemIntent.url) : null;
+  const opener = itemIntent && itemIntent.level !== 'watch' ? itemIntent.opener : undefined;
   const prevText = item.source === 'table' ? formatTableValue(item.from) : null;
   const currText = item.source === 'table' ? formatTableValue(item.to) : (item.to || visual.label);
 
+  const handleCopyOpener = async (text: string) => {
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const el = document.createElement('textarea');
+        el.value = text;
+        el.setAttribute('readonly', '');
+        el.style.position = 'fixed';
+        el.style.top = '-9999px';
+        el.style.opacity = '0';
+        document.body.appendChild(el);
+        el.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(el);
+      } catch {
+        ok = false;
+      }
+    }
+    setCopyState(ok ? 'copied' : 'error');
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopyState('idle');
+      copyTimerRef.current = null;
+    }, 2000);
+  };
+
   return (
-    <Drawer open onClose={onClose} title="Signal details" width="max-w-md">
+    <Drawer open onClose={onClose} title="Signal details" width="max-w-lg">
       <div className="space-y-5">
-        <div className="flex items-center justify-between gap-3">
-          <span className={`signals-drawer-tag signals-tone-${visual.tone}`}>
-            <VisualIcon size={15} strokeWidth={1.9} aria-hidden="true" />
-            <span>{visual.label}</span>
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`signals-drawer-tag signals-tone-${visual.tone}`}>
+              <VisualIcon size={15} strokeWidth={1.9} aria-hidden="true" />
+              <span>{visual.label}</span>
+            </span>
+            {intentMeta && (
+              <span className={`signals-intent-pill ${intentMeta.className}`}>
+                {intentMeta.label}
+              </span>
+            )}
+          </div>
           <time className="text-xs font-medium text-slate-500" dateTime={item.at}>
             {fmtDateTime(item.at)}
           </time>
@@ -737,37 +952,132 @@ function SignalDetailDrawer({ item, onClose }: { item: SignalItem | null; onClos
 
         <div className="h-px bg-slate-100" />
 
-        <div className="space-y-2.5">
-          <h3 className="text-[13.5px] font-semibold text-slate-900">
-            {item.source === 'outreach' ? 'Outreach activity' : 'What changed'}
-          </h3>
+        {itemIntent ? (
+          <div className="space-y-4">
+            <div className="signals-drawer-panel space-y-4">
+              <div className="min-w-0">
+                <h3 className="signals-drawer-label">Evidence</h3>
+                <p className="signals-drawer-body signals-drawer-body-strong">{itemIntent.evidence}</p>
+                {sourceLink && (
+                  <a
+                    href={sourceLink.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="signals-ext-link"
+                  >
+                    <ExternalLink size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">View source ({sourceLink.host})</span>
+                  </a>
+                )}
+              </div>
 
-          <div className="signals-drawer-panel space-y-3.5">
-            {item.source === 'table' && prevText !== null && (
-              <div className="flex items-start gap-3">
-                <span className="signals-icon-badge signals-tone-slate mt-0.5">
-                  <History size={15} aria-hidden="true" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-medium text-slate-500">Previous value</div>
-                  <div className="mt-0.5 break-words text-[13.5px] text-slate-700">{prevText}</div>
+              {itemIntent.why && (
+                <div className="min-w-0">
+                  <div className="signals-drawer-label-row">
+                    <h3 className="signals-drawer-label">What this might mean</h3>
+                    <span className="signals-drawer-hint">Hypothesis</span>
+                  </div>
+                  <p className="signals-drawer-body">{itemIntent.why}</p>
                 </div>
+              )}
+
+              {itemIntent.next && (
+                <div className="min-w-0">
+                  <h3 className="signals-drawer-label">Next step</h3>
+                  <p className="signals-drawer-body">{itemIntent.next}</p>
+                </div>
+              )}
+            </div>
+
+            {opener && (
+              <div className="signals-drawer-panel signals-opener-panel">
+                <div className="signals-opener-head">
+                  <h3 className="signals-drawer-label">Suggested opener</h3>
+                  <button
+                    type="button"
+                    className={`signals-copy-btn${copyState === 'copied' ? ' is-copied' : copyState === 'error' ? ' is-error' : ''}`}
+                    onClick={() => { void handleCopyOpener(opener); }}
+                  >
+                    {copyState === 'copied' ? (
+                      <>
+                        <Check size={14} aria-hidden="true" />
+                        <span>Copied</span>
+                      </>
+                    ) : copyState === 'error' ? (
+                      <>
+                        <AlertCircle size={14} aria-hidden="true" />
+                        <span>Copy failed</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={14} aria-hidden="true" />
+                        <span>Copy opener</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="signals-opener-text">{opener}</p>
+                <span className="sr-only" role="status" aria-live="polite">
+                  {copyState === 'copied' ? 'Suggested opener copied to clipboard.' : copyState === 'error' ? 'Could not copy suggested opener.' : ''}
+                </span>
               </div>
             )}
 
-            <div className="flex items-start gap-3">
-              <span className={`signals-icon-badge signals-tone-${visual.tone} mt-0.5`}>
-                <VisualIcon size={15} strokeWidth={1.9} aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-medium text-slate-500">
-                  {item.source === 'table' ? 'Current value' : 'Latest activity'}
+            <details key={item.id} className="signals-raw-details">
+              <summary className="signals-raw-summary">
+                <span className="signals-raw-summary-label">
+                  <History size={14} aria-hidden="true" />
+                  <span>Raw change</span>
+                </span>
+                <ChevronDown size={15} className="signals-raw-chevron" aria-hidden="true" />
+              </summary>
+              <div className="signals-raw-body">
+                {prevText !== null && (
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-slate-500">Previous value</div>
+                    <div className="signals-drawer-raw-val mt-0.5 text-slate-700">{prevText}</div>
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-slate-500">Current value</div>
+                  <div className="signals-drawer-raw-val mt-0.5 font-medium text-slate-900">{currText}</div>
                 </div>
-                <div className="mt-0.5 break-words text-[13.5px] font-medium text-slate-900">{currText}</div>
+              </div>
+            </details>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <h3 className="text-[13.5px] font-semibold text-slate-900">
+              {item.source === 'outreach' ? 'Outreach activity' : 'What changed'}
+            </h3>
+
+            <div className="signals-drawer-panel space-y-3.5">
+              {item.source === 'table' && prevText !== null && (
+                <div className="flex items-start gap-3">
+                  <span className="signals-icon-badge signals-tone-slate mt-0.5">
+                    <History size={15} aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-slate-500">Previous value</div>
+                    <div className="signals-drawer-raw-val mt-0.5 text-slate-700">{prevText}</div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-start gap-3">
+                <span className={`signals-icon-badge signals-tone-${visual.tone} mt-0.5`}>
+                  <VisualIcon size={15} strokeWidth={1.9} aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium text-slate-500">
+                    {item.source === 'table' ? 'Current value' : 'Latest activity'}
+                  </div>
+                  <div className="signals-drawer-raw-val mt-0.5 font-medium text-slate-900">{currText}</div>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
 
         <div className="flex items-center gap-2 text-[13px] text-slate-500">
           {item.source === 'outreach' ? (

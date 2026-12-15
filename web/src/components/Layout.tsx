@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, NavLink, Outlet, matchPath, useLocation, useNavigate } from 'react-router';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Users, Send, Inbox, AtSign, Flame, Clock, Puzzle, Code2, ChevronDown, Settings, HelpCircle, LogOut,
@@ -99,7 +99,7 @@ function DevMenu({ collapsed, active, onNavigate }: { collapsed: boolean; active
         title={collapsed ? 'Docs & API' : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
-        className={cx('w-full', itemClass(active), open && !active && 'bg-zinc-200/50 text-zinc-900')}
+        className={cx('w-full', itemClass(active), open && !active && 'bg-[#f2f3f5] text-zinc-900')}
       >
         <Code2 className="size-4 shrink-0" strokeWidth={1.75} />
         <span className={cx('min-w-0 flex-1 truncate text-left', fade(collapsed))}>Docs &amp; API</span>
@@ -110,10 +110,10 @@ function DevMenu({ collapsed, active, onNavigate }: { collapsed: boolean; active
           <div className="fixed inset-0 z-[1040]" onMouseDown={() => setOpen(false)} />
           <div
             role="menu"
-            className="fixed z-[1050] w-56 rounded-lg border border-zinc-200 bg-white py-1 shadow-lg"
+            className="fixed z-[1050] w-56 rounded-xl bg-white p-1.5 shadow-xl ring-1 ring-slate-900/[0.06]"
             style={anchor ? (collapsed ? { left: anchor.right + 8, bottom: window.innerHeight - anchor.bottom } : { left: anchor.left, bottom: window.innerHeight - anchor.top + 4 }) : undefined}
           >
-            <div className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Developers &amp; Docs</div>
+            <div className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Developers &amp; Docs</div>
             {DEV_NAV.map((d) => {
               const isCurrent = location.pathname === d.to || location.pathname.startsWith(`${d.to}/`);
               return (
@@ -122,13 +122,13 @@ function DevMenu({ collapsed, active, onNavigate }: { collapsed: boolean; active
                   role="menuitem"
                   onClick={() => go(d.to)}
                   className={cx(
-                    'flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-[13px] hover:bg-zinc-50',
-                    isCurrent ? 'font-medium text-zinc-900' : 'text-zinc-700',
+                    'flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13px] transition-colors',
+                    isCurrent ? 'bg-[#e8edff] font-semibold text-[#243fcb]' : 'text-zinc-700 hover:bg-[#f2f3f5] hover:text-zinc-900',
                   )}
                 >
-                  <d.icon className="size-4 text-zinc-500" />
+                  <d.icon className={cx('size-4', isCurrent ? 'text-[#243fcb]' : 'text-zinc-500')} />
                   <span className="flex-1 truncate">{d.label}</span>
-                  {isCurrent && <Check className="size-3.5 text-zinc-900" />}
+                  {isCurrent && <Check className="size-3.5 text-[#243fcb]" />}
                 </button>
               );
             })}
@@ -183,23 +183,23 @@ function UserMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
     qc.clear();
     await refresh();
   };
-  const row = 'flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-[13px] text-zinc-700 hover:bg-zinc-50';
+  const row = 'flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-left text-[13px] text-zinc-700 transition-colors hover:bg-[#f2f3f5] hover:text-zinc-900';
   const collapsedTitle = `${me?.name ?? ''} · ${workspaceName}${isViewer ? ' (Read-only)' : me?.role ? ` (${roleLabel(me.role)})` : ''}`;
 
   return (
-    <div className="workspace-account border-t border-zinc-200/80 px-2 py-1.5">
+    <div className="workspace-account px-2 py-1.5">
       <button
         type="button"
         onClick={(e) => { setAnchor(e.currentTarget.getBoundingClientRect()); setOpen((o) => !o); }}
         title={collapsed ? collapsedTitle : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
-        className={cx('flex w-full items-center gap-2 rounded-[7px] px-1 py-1 text-left hover:bg-zinc-200/50', open && 'bg-zinc-200/50')}
+        className={cx('flex w-full items-center gap-2 rounded-[16px] px-1.5 py-1 text-left transition-colors hover:bg-[#e4e6ec]', open && 'bg-[#e4e6ec]')}
       >
-        <span className="relative flex size-7 shrink-0 items-center justify-center rounded-md bg-zinc-200 text-[11px] font-semibold text-zinc-700">
+        <span className="relative flex size-7 shrink-0 items-center justify-center rounded-full bg-[#e5e9ff] text-[11px] font-semibold text-[#3149c4]">
           {initials(me?.name ?? '')}
           {collapsed && isViewer && (
-            <span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-amber-500 ring-2 ring-[#fafafa]" aria-label="Read-only" />
+            <span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-amber-500 ring-2 ring-[#f2f3f5]" aria-label="Read-only" />
           )}
         </span>
         <span className={cx('min-w-0 flex-1 whitespace-nowrap transition-opacity duration-200', collapsed && 'opacity-0')}>
@@ -207,7 +207,7 @@ function UserMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
           <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
             <span className="truncate">{workspaceName}</span>
             {isViewer && (
-              <span className="shrink-0 rounded bg-amber-100 px-1 py-px text-[10px] font-semibold leading-tight text-amber-800">
+              <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold leading-tight text-amber-800">
                 Read-only
               </span>
             )}
@@ -219,15 +219,15 @@ function UserMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
       {open && createPortal(
         <>
           <div className="fixed inset-0 z-[1040]" onMouseDown={() => setOpen(false)} />
-          <div role="menu" className="fixed z-[1050] max-h-[calc(100vh-16px)] w-64 overflow-y-auto rounded-lg border border-zinc-200 bg-white py-1 shadow-lg scroll-thin"
+          <div role="menu" className="fixed z-[1050] max-h-[calc(100vh-16px)] w-64 overflow-y-auto rounded-xl bg-white p-1.5 shadow-xl ring-1 ring-slate-900/[0.06] scroll-thin"
             style={anchor ? (collapsed ? { left: anchor.right + 8, bottom: window.innerHeight - anchor.bottom } : { left: anchor.left, bottom: window.innerHeight - anchor.top + 4 }) : undefined}>
-            <div className="border-b border-zinc-100 px-3 pb-2 pt-1.5">
+            <div className="border-b border-zinc-100 px-2.5 pb-2 pt-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-[13px] font-medium text-zinc-900">{me?.name}</span>
+                <span className="truncate text-[13px] font-semibold text-zinc-900">{me?.name}</span>
                 {me?.role && (
                   <span className={cx(
-                    'shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-semibold',
-                    isViewer ? 'bg-amber-100 text-amber-800' : 'bg-zinc-100 text-zinc-700',
+                    'shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold',
+                    isViewer ? 'bg-amber-100 text-amber-800' : 'bg-[#f2f3f5] text-zinc-700',
                   )}>
                     {isViewer ? 'Viewer · Read-only' : roleLabel(me.role)}
                   </span>
@@ -235,33 +235,36 @@ function UserMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
               </div>
               <div className="truncate text-[12px] text-zinc-500">{me?.email}</div>
               {isViewer && (
-                <p className="mt-1.5 rounded-md bg-amber-50 px-2 py-1 text-[11.5px] leading-snug text-amber-900">
+                <p className="mt-1.5 rounded-[10px] bg-amber-50 px-2.5 py-1.5 text-[11.5px] leading-snug text-amber-900">
                   Read-only access in {workspaceName}. Ask a workspace admin for Editor access to make changes.
                 </p>
               )}
             </div>
-            <div className="flex items-center justify-between py-1 pl-3 pr-2 pt-1.5">
+            <div className="flex items-center justify-between py-1 pl-2.5 pr-1.5 pt-1.5">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Workspaces</span>
               {isAdmin && (
                 <button aria-label="New workspace" onClick={() => { setOpen(false); setCreating(true); }}
-                  className="group/new relative rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700">
+                  className="group/new relative rounded-[8px] p-1 text-zinc-400 hover:bg-[#f2f3f5] hover:text-zinc-900">
                   <Plus className="size-3.5" />
                   <span role="tooltip" className="pointer-events-none absolute right-0 top-full z-10 mt-1 whitespace-nowrap rounded-md bg-zinc-900 px-2 py-1 text-[11.5px] font-medium normal-case tracking-normal text-white opacity-0 shadow-sm transition-opacity delay-150 group-hover/new:opacity-100 group-focus-visible/new:opacity-100">New workspace</span>
                 </button>
               )}
             </div>
-            <div className="max-h-48 overflow-y-auto">
-              {workspaces.isLoading && <div className="px-3 py-1.5 text-[13px] text-zinc-400">Loading…</div>}
-              {workspaces.data?.map((w) => (
-                <button key={w.id} role="menuitem" onClick={() => switchTo(w.id)} className={row}>
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded bg-zinc-100 text-[10px] font-semibold text-zinc-600">{initials(w.name)}</span>
-                  <span className="min-w-0 flex-1 truncate">{w.name}</span>
-                  <span className="shrink-0 text-[11px] text-zinc-400">{roleLabel(w.role)}</span>
-                  {w.id === me?.current_workspace_id && <Check className="size-3.5 shrink-0 text-zinc-900" />}
-                </button>
-              ))}
+            <div className="max-h-48 space-y-0.5 overflow-y-auto">
+              {workspaces.isLoading && <div className="px-2.5 py-1.5 text-[13px] text-zinc-400">Loading…</div>}
+              {workspaces.data?.map((w) => {
+                const isCurrent = w.id === me?.current_workspace_id;
+                return (
+                  <button key={w.id} role="menuitem" onClick={() => switchTo(w.id)} className={cx(row, isCurrent && 'bg-[#e8edff] font-semibold text-[#243fcb] hover:bg-[#e8edff] hover:text-[#243fcb]')}>
+                    <span className={cx('flex size-5 shrink-0 items-center justify-center rounded-md text-[10px] font-semibold', isCurrent ? 'bg-white text-[#243fcb]' : 'bg-[#f2f3f5] text-zinc-600')}>{initials(w.name)}</span>
+                    <span className="min-w-0 flex-1 truncate">{w.name}</span>
+                    <span className={cx('shrink-0 text-[11px]', isCurrent ? 'text-[#243fcb]/80' : 'text-zinc-400')}>{roleLabel(w.role)}</span>
+                    {isCurrent && <Check className="size-3.5 shrink-0 text-[#243fcb]" />}
+                  </button>
+                );
+              })}
             </div>
-            <div className="my-1 border-t border-zinc-100" />
+            <div className="my-1.5 border-t border-zinc-100" />
             <button role="menuitem" onClick={logout} className={row}><LogOut className="size-4 text-zinc-500" /> Log out</button>
           </div>
         </>,
@@ -277,8 +280,8 @@ function UserMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
 }
 
 const itemClass = (active: boolean) => cx(
-  'nav-item relative flex h-[30px] items-center gap-2.5 whitespace-nowrap rounded-[7px] px-2.5 text-[13px] font-medium transition-colors',
-  active ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-zinc-200' : 'text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900',
+  'nav-item relative flex h-[30px] items-center gap-2.5 whitespace-nowrap rounded-[12px] px-2.5 text-[13px] font-medium transition-colors',
+  active ? 'bg-[#e8edff] font-semibold text-[#243fcb]' : 'text-[#1b1c20] hover:bg-[#f2f3f5] hover:text-zinc-900',
 );
 const fade = (collapsed: boolean) => cx('transition-opacity duration-200', collapsed && 'pointer-events-none opacity-0');
 
@@ -418,10 +421,10 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
   };
 
   return (
-    <aside className={cx('workspace-nav flex h-full flex-col overflow-hidden border-r border-zinc-200/80 bg-[#fafafa] transition-[width] duration-200 ease-out motion-reduce:transition-none', collapsed ? 'w-[52px]' : 'w-[236px]')} onClick={(e) => { if ((e.target as HTMLElement).closest('a')) onNavigate?.(); }}>
+    <aside className={cx('workspace-nav flex h-full flex-col overflow-hidden bg-white transition-[width] duration-200 ease-out motion-reduce:transition-none', collapsed ? 'w-[52px]' : 'w-[236px]')} onClick={(e) => { if ((e.target as HTMLElement).closest('a')) onNavigate?.(); }}>
       <div className="flex h-12 shrink-0 items-center whitespace-nowrap px-[10px]">
         {collapsed ? (
-          <button type="button" onClick={onToggle} title="Expand sidebar" aria-label="Expand sidebar" className="group/logo relative flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-zinc-200/60">
+          <button type="button" onClick={onToggle} title="Expand sidebar" aria-label="Expand sidebar" className="group/logo relative flex size-8 shrink-0 items-center justify-center rounded-[10px] hover:bg-[#f2f3f5]">
             <span className="transition-opacity group-hover/logo:opacity-0"><Logo size={24} /></span>
             <PanelLeft className="absolute size-4 text-zinc-600 opacity-0 transition-opacity group-hover/logo:opacity-100" />
           </button>
@@ -429,7 +432,7 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
           <Link to="/" className="flex size-8 shrink-0 items-center justify-center"><Logo size={24} /></Link>
         )}
         <Link to="/" tabIndex={collapsed ? -1 : 0} className={cx('ml-1 text-[15px] font-semibold tracking-tight text-zinc-900', fade(collapsed))}>Kinetic</Link>
-        <button type="button" onClick={onToggle} tabIndex={collapsed ? -1 : 0} className={cx('ml-auto hidden rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/60 lg:block', fade(collapsed))} aria-label="Collapse sidebar" title="Collapse sidebar">
+        <button type="button" onClick={onToggle} tabIndex={collapsed ? -1 : 0} className={cx('ml-auto hidden rounded-[10px] p-1.5 text-zinc-500 hover:bg-[#f2f3f5] lg:block', fade(collapsed))} aria-label="Collapse sidebar" title="Collapse sidebar">
           <PanelLeftClose className="size-4" />
         </button>
       </div>
@@ -461,7 +464,7 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
                   title="New table"
                   aria-label="New table"
                   onClick={openNewTable}
-                  className="absolute right-1.5 flex size-5 items-center justify-center rounded text-zinc-400 hover:bg-zinc-200/80 hover:text-zinc-800"
+                  className="absolute right-1.5 flex size-5 items-center justify-center rounded-[7px] text-zinc-400 hover:bg-[#f2f3f5] hover:text-zinc-900"
                 >
                   <Plus className="size-3.5" />
                 </button>
@@ -482,15 +485,15 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
                         to={`/tables/${t.id}`}
                         aria-current={isCurrent ? 'page' : undefined}
                         className={cx(
-                          'flex h-[26px] min-w-0 flex-1 items-center gap-1.5 rounded-[6px] pl-1.5 pr-6 text-[12.5px] transition-colors',
+                          'flex h-[26px] min-w-0 flex-1 items-center gap-1.5 rounded-[9px] pl-2 pr-6 text-[12.5px] transition-colors',
                           isCurrent
-                            ? 'bg-white font-medium text-zinc-900 shadow-sm ring-1 ring-zinc-200'
-                            : 'text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900',
+                            ? 'bg-[#e8edff] font-semibold text-[#243fcb]'
+                            : 'text-[#1b1c20] hover:bg-[#f2f3f5] hover:text-zinc-900',
                         )}
                       >
                         {pinned && <Pin className="size-3 shrink-0 text-brand-600" strokeWidth={2} />}
                         <span className="min-w-0 flex-1 truncate">{t.name}</span>
-                        <span className="shrink-0 text-[11px] text-zinc-400 group-hover/trow:opacity-0">{t.row_count}</span>
+                        <span className={cx('shrink-0 text-[11px] group-hover/trow:opacity-0', isCurrent ? 'text-[#243fcb]/80' : 'text-zinc-400')}>{t.row_count}</span>
                       </Link>
                       <button
                         type="button"
@@ -502,7 +505,7 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
                           const r = e.currentTarget.getBoundingClientRect();
                           setMenu({ id: t.id, name: t.name, x: r.right + 4, y: r.top });
                         }}
-                        className="absolute right-1 flex size-5 items-center justify-center rounded text-zinc-400 opacity-0 transition-opacity hover:bg-zinc-200/80 hover:text-zinc-700 focus-visible:opacity-100 group-hover/trow:opacity-100"
+                        className="absolute right-1 flex size-5 items-center justify-center rounded-[7px] text-zinc-400 opacity-0 transition-opacity hover:bg-[#e4e6ec] hover:text-zinc-900 focus-visible:opacity-100 group-hover/trow:opacity-100"
                       >
                         <MoreHorizontal className="size-3.5" />
                       </button>
@@ -561,7 +564,7 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
       </div>
 
       {/* Persistent utility links: always visible without opening the account menu. */}
-      <nav aria-label="Workspace tools" className="shrink-0 border-t border-zinc-200/80 px-2 py-1.5">
+      <nav aria-label="Workspace tools" className="shrink-0 px-2 py-1.5">
         <div className="flex flex-col gap-px">
           <NavItem to="/settings" label="Settings" icon={Settings} active={settingsActive} collapsed={collapsed} />
           <NavItem to="/help" label="Help" icon={HelpCircle} collapsed={collapsed} />
@@ -573,20 +576,20 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
       {menu && createPortal(
         <>
           <div className="fixed inset-0 z-[1040]" onMouseDown={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null); }} />
-          <div className="fixed z-[1050] w-48 rounded-lg border border-zinc-200 bg-white py-1 shadow-lg" style={{ left: Math.min(menu.x, window.innerWidth - 200), top: Math.min(menu.y, window.innerHeight - 140) }}>
+          <div className="fixed z-[1050] w-48 rounded-xl bg-white p-1.5 shadow-xl ring-1 ring-slate-900/[0.06]" style={{ left: Math.min(menu.x, window.innerWidth - 200), top: Math.min(menu.y, window.innerHeight - 140) }}>
             <button
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] text-zinc-700 hover:bg-zinc-50"
+              className="flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[13px] text-zinc-700 transition-colors hover:bg-[#f2f3f5] hover:text-zinc-900"
               onClick={() => { togglePin(menu.id); setMenu(null); }}
             >
               {isPinned(menu.id) ? <><PinOff className="size-3.5" /> Unpin from sidebar</> : <><Pin className="size-3.5" /> Pin to sidebar</>}
             </button>
             {!isViewer && (
               <>
-                <div className="my-1 border-t border-zinc-100" />
-                <button className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] text-zinc-700 hover:bg-zinc-50" onClick={() => { setRenaming({ id: menu.id, name: menu.name }); setMenu(null); }}>
+                <div className="my-1.5 border-t border-zinc-100" />
+                <button className="flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[13px] text-zinc-700 transition-colors hover:bg-[#f2f3f5] hover:text-zinc-900" onClick={() => { setRenaming({ id: menu.id, name: menu.name }); setMenu(null); }}>
                   <Pencil className="size-3.5" /> Rename
                 </button>
-                <button className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] text-red-600 hover:bg-red-50" onClick={() => { const t = menu; setMenu(null); void removeTable(t); }}>
+                <button className="flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[13px] text-red-600 transition-colors hover:bg-red-50" onClick={() => { const t = menu; setMenu(null); void removeTable(t); }}>
                   <Trash2 className="size-3.5" /> Delete
                 </button>
               </>
@@ -607,35 +610,31 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
   );
 }
 
-// Keep the new surfaces local to the redesigned routes, including their deep links.
-const workspaceRoutes = ['/', '/campaigns/:id/:tab?', '/reddit/*', '/automations/*', '/visitors', '/signals'];
-
 export function AppLayout() {
   const { me } = useAuth();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('k:sidebar') === 'collapsed');
   const [mobileOpen, setMobileOpen] = useState(false);
   const toggle = () => setCollapsed((c) => { localStorage.setItem('k:sidebar', c ? 'open' : 'collapsed'); return !c; });
-  const workspace = workspaceRoutes.some((pattern) => matchPath(pattern, location.pathname));
   const isViewer = me?.role === 'viewer';
   return (
-    <div className={cx('flex h-full', workspace && 'workspace-surface')}>
+    <div className="flex h-full">
       <div className="hidden lg:block"><Sidebar collapsed={collapsed} onToggle={toggle} /></div>
       {mobileOpen && (
         <div className="fixed inset-0 z-40 flex bg-slate-900/30 lg:hidden" onMouseDown={(e) => e.target === e.currentTarget && setMobileOpen(false)}>
           <Sidebar collapsed={false} onToggle={() => setMobileOpen(false)} onNavigate={() => setMobileOpen(false)} />
-          <button className="m-3 h-fit rounded-md bg-white p-1.5" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X className="size-5" /></button>
+          <button className="m-3 h-fit rounded-[13px] bg-white p-2 text-slate-800 shadow-lg" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X className="size-5" /></button>
         </div>
       )}
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="flex h-12 items-center gap-2 border-b border-slate-200 px-4 lg:hidden">
-          <button onClick={() => setMobileOpen(true)} className="rounded-md p-1.5 hover:bg-slate-100" aria-label="Open menu"><MenuIcon className="size-5" /></button>
+        <div className="flex h-12 items-center gap-2 bg-white px-4 lg:hidden">
+          <button onClick={() => setMobileOpen(true)} className="rounded-[10px] p-1.5 hover:bg-[#f2f3f5]" aria-label="Open menu"><MenuIcon className="size-5" /></button>
           <span className="ml-1"><Logo size={22} /></span>
           <span className="font-semibold">Kinetic</span>
           <div className="ml-auto flex min-w-0 items-center gap-1.5 text-xs text-zinc-500">
             {me?.team?.name && <span className="max-w-36 truncate">{me.team.name}</span>}
             {isViewer && (
-              <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800">
+              <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-semibold text-amber-800">
                 Read-only
               </span>
             )}
@@ -669,7 +668,7 @@ export function PageHeader({ crumbs, title, badge, subtitle, actions }: { crumbs
           ))}
         </nav>
       )}
-      <div className="page-title flex flex-col gap-4 border-b border-slate-200 pb-6 sm:flex-row sm:items-start sm:justify-between">
+      <div className="page-title flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>

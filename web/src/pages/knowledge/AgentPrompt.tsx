@@ -52,14 +52,14 @@ export function MentionMenu({ state, index, onPick }: { state: SuggestionProps<M
   const rect = state.clientRect?.();
   if (!rect || !state.items.length) return null;
   return (
-    <div role="listbox" className="fixed z-40 w-64 rounded-lg border border-zinc-200 bg-white p-1 shadow-lg" style={{ top: rect.bottom + 6, left: rect.left }}>
+    <div role="listbox" className="fixed z-40 w-64 rounded-[15px] border border-slate-200/70 bg-white p-1.5 shadow-lg" style={{ top: rect.bottom + 6, left: rect.left }}>
       {state.items.map((it, i) => (
         <button key={it.id} role="option" aria-selected={i === index} onMouseDown={(e) => { e.preventDefault(); onPick(it); }}
-          className={cx('flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left', i === index ? 'bg-zinc-100' : 'hover:bg-zinc-50')}>
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-zinc-200 bg-white text-zinc-500"><MessageSquareText className="size-3.5" /></span>
+          className={cx('flex w-full items-center gap-2.5 rounded-[11px] px-2.5 py-2 text-left transition-colors', i === index ? 'bg-[#e8edff]' : 'hover:bg-[#f2f3f5]')}>
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-[9px] bg-[#f2f3f5] text-[#354fe7]"><MessageSquareText className="size-3.5" /></span>
           <span className="min-w-0">
-            <span className="block text-[13px] font-medium text-zinc-900">{it.label}</span>
-            <span className="block truncate text-[11.5px] text-zinc-400">{it.hint}</span>
+            <span className="block text-[13px] font-semibold text-zinc-900">{it.label}</span>
+            <span className="block truncate text-[11.5px] text-zinc-500">{it.hint}</span>
           </span>
         </button>
       ))}
@@ -193,31 +193,31 @@ export function AgentPrompt({ editor, docId, anchor, top, onClose }: { editor: E
 
   return (
     <div className="absolute inset-x-0 z-30" style={{ top }} onMouseDown={(e) => e.stopPropagation()}>
-      <div className="rounded-lg border border-zinc-200 bg-white shadow-lg">
-        <div className="flex items-center gap-2 px-2.5 py-2">
-          <span className="flex shrink-0 items-center gap-1.5 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[12px] font-medium text-zinc-700"><MessageSquareText className="size-3.5 text-zinc-500" />Agent</span>
+      <div className="rounded-[17px] border border-slate-200/80 bg-white shadow-lg">
+        <div className="flex items-center gap-2 px-3 py-2.5">
+          <span className="flex shrink-0 items-center gap-1.5 rounded-[9px] bg-[#e8edff] px-2 py-0.5 text-[12px] font-semibold text-[#243fcb]"><MessageSquareText className="size-3.5" />Agent</span>
           {step ? (
             <Shimmer className="flex-1 truncate text-[13.5px]">{step}</Shimmer>
           ) : (
             <input ref={input} value={text} onChange={(e) => setText(e.target.value)} aria-label="Instruction for the agent"
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); } if (e.key === 'Escape') { e.preventDefault(); cancel(); } }}
               placeholder={hasSelection ? 'What should the agent do with the selection?' : 'e.g. expand this section with examples, or fill this table with 5 competitors'}
-              className="h-7 min-w-0 flex-1 border-none bg-transparent text-[13.5px] text-zinc-800 placeholder:text-zinc-400 focus:outline-none" />
+              className="h-7 min-w-0 flex-1 border-none bg-transparent text-[13.5px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none" />
           )}
           {!step && <button type="button" onClick={() => void submit()} disabled={!text.trim()} title="Send (Enter)" aria-label="Send"
-            className="inline-flex size-7 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-100 disabled:opacity-30"><CornerDownLeft className="size-4" /></button>}
-          <button type="button" onClick={cancel} title="Cancel (Esc)" aria-label="Cancel" className="inline-flex size-7 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"><X className="size-4" /></button>
+            className="inline-flex size-7 items-center justify-center rounded-[9px] text-[#354fe7] hover:bg-[#e8edff] disabled:text-zinc-400 disabled:opacity-40 disabled:hover:bg-transparent"><CornerDownLeft className="size-4" /></button>}
+          <button type="button" onClick={cancel} title="Cancel (Esc)" aria-label="Cancel" className="inline-flex size-7 items-center justify-center rounded-[9px] text-zinc-400 hover:bg-[#f2f3f5] hover:text-zinc-700"><X className="size-4" /></button>
         </div>
         {!step && (
-          <div className="flex flex-wrap items-center gap-1 border-t border-zinc-100 px-2.5 py-1.5">
+          <div className="flex flex-wrap items-center gap-1 border-t border-slate-100 px-3 py-2">
             {MODES.filter((m) => m.id !== 'replace' || hasSelection).map((m) => (
               <button key={m.id} type="button" onClick={() => { setMode(m.id); input.current?.focus(); }}
-                className={cx('rounded-md px-2 py-0.5 text-[12px] transition-colors', mode === m.id ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800')}>{m.label}</button>
+                className={cx('rounded-[10px] px-2.5 py-1 text-[12px] font-medium transition-colors', mode === m.id ? 'bg-[#354fe7] text-white' : 'text-zinc-600 hover:bg-[#f2f3f5] hover:text-zinc-900')}>{m.label}</button>
             ))}
             <span className="ml-auto text-[11.5px] text-zinc-400">Enter to send · Esc to cancel</span>
           </div>
         )}
-        {error && <p className="border-t border-zinc-100 px-3 py-1.5 text-[12.5px] text-red-600">{error}</p>}
+        {error && <p className="border-t border-slate-100 px-3 py-1.5 text-[12.5px] text-red-600">{error}</p>}
       </div>
     </div>
   );

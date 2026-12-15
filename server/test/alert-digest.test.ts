@@ -36,6 +36,33 @@ const october = () => [
 ];
 
 describe('alert digest', () => {
+  it('connects verifiable evidence to a practical offer in both digest formats', () => {
+    const change = { ...sig('enquiry_paths', 'Enquiry options', { value: [] },
+      { value: ['Book a viewing'], data: { url: 'https://example.test/book' } }), columnId: 7 };
+    const queued = toQueued('Example', { tableId: 9, rowId: 42, row: { Company: 'A & B' }, changes: [change] }, NOW);
+    const digest = buildDigest([{ id: 1, item: queued }], NOW);
+    const mail = renderDigest(digest, { publicUrl: 'https://workspace.test', workspaceName: 'Sample' });
+    expect(digest.top).toBe(1);
+    for (const output of [mail.html, mail.text]) {
+      expect(output).toContain('Book a viewing');
+      expect(output).toContain('Suggested opener');
+      expect(output).toContain('https://example.test/book');
+    }
+    expect(mail.html).toContain('A &amp; B');
+    expect(mail.html).toContain('/signals?row=42&amp;column=7');
+    expect(mail.text).toContain('/signals?row=42&column=7');
+  });
+
+  it('keeps scan losses out of pitches and does not render unsafe source URLs', () => {
+    const digest = buildDigest([item('Example', 'example.test',
+      sig('tech_stack', 'Tools', ['Stripe', 'HubSpot'], ['Stripe']),
+      sig('website_change', 'Website', site('a'), { value: 'b', data: { url: 'javascript:alert(1)', added: ['Our listings were updated this morning.'] } }))], NOW);
+    const mail = renderDigest(digest, { publicUrl: 'https://workspace.test', workspaceName: 'Sample' });
+    expect(digest.top).toBe(0);
+    expect(mail.text).toContain('HubSpot');
+    expect(mail.html).not.toMatch(/javascript:|Suggested opener|dropped HubSpot/);
+  });
+
   it('keeps the real changes from a noisy night and explains them', () => {
     const d = buildDigest(october(), NOW);
     const live = d.groups.flatMap((g) => g.entries.filter((e) => e.tier !== 'noise').map((e) => `${e.tier}: ${g.name} ${e.what}`));

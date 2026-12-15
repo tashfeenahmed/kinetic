@@ -18,7 +18,7 @@ function Steps({ items }: { items: React.ReactNode[] }) {
       <ol className="mt-3 space-y-1.5 text-[13px] text-slate-600">
         {items.map((it, i) => (
           <li key={i} className="flex gap-2.5">
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-600">{i + 1}</span>
+            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[#f2f3f5] text-[11px] font-semibold text-slate-600">{i + 1}</span>
             <span className="pt-px">{it}</span>
           </li>
         ))}
@@ -27,7 +27,7 @@ function Steps({ items }: { items: React.ReactNode[] }) {
   );
 }
 
-const code = (s: string) => <code className="rounded bg-slate-100 px-1 py-0.5 text-[12px] text-slate-700">{s}</code>;
+const code = (s: string) => <code className="rounded-md bg-[#f2f3f5] px-1.5 py-0.5 text-[12px] text-slate-800">{s}</code>;
 
 export function OAuthApps() {
   const qc = useQueryClient();
@@ -56,9 +56,9 @@ export function OAuthApps() {
 
   return (
     <Card title="Google & Microsoft sign-in (OAuth)" description="Use your own app so mailboxes can sign in with Google or Microsoft.">
-      <div className="mb-5 flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 px-4 py-3">
-        <span className="text-sm font-medium text-slate-700">Redirect URI to register:</span>
-        <CopyText value={s.oauth_redirect_uri} />
+      <div className="mb-5 flex flex-wrap items-center gap-3 rounded-[14px] bg-[#f2f3f5] px-4 py-3">
+        <span className="text-sm font-medium text-slate-800">Redirect URI to register:</span>
+        <CopyText value={s.oauth_redirect_uri} className="bg-white hover:bg-slate-50" />
         {s.public_url.includes('localhost') && <span className="text-xs text-slate-500">Set PUBLIC_URL in .env if you reach Kinetic on another address.</span>}
       </div>
 

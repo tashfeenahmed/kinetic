@@ -126,7 +126,7 @@ export function ComposeModal({ open, onClose, defaultTo }: { open: boolean; onCl
   return (
     <Modal open={open} onClose={onClose} title="New email" size="lg"
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={send.isPending} disabled={!ready} onClick={handleSend}>Send</Button></>}>
-      <div className="space-y-3">
+      <div className="space-y-3 [--control:var(--canvas)]">
         <Field label="From">
           <Select value={form.sender} onChange={set('sender')}>
             {senders.data?.length === 0 && <option value="">Connect a sender email first</option>}

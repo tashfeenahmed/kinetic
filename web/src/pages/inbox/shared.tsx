@@ -109,7 +109,7 @@ export function EmailHtml({ html, collapseQuotes = true }: { html: string; colla
   return (
     <div>
       {hasRemote && !showImages && (
-        <div className="mb-2 flex items-center gap-2 rounded-md bg-slate-50 px-2.5 py-1.5 text-xs text-slate-500">
+        <div className="mb-2 flex items-center gap-2 rounded-[11px] bg-[#f2f3f5] px-3 py-1.5 text-xs text-slate-600">
           <ImageOff className="size-3.5" /> Images from the web are hidden to stop tracking.
           <button onClick={() => setShowImages(true)} className="font-medium text-brand-600 hover:underline">Show images</button>
         </div>
@@ -164,19 +164,19 @@ export function AttachmentList({ items, hideInline, className }: { items?: Attac
         const Icon = fileIcon(a);
         const open = viewable ? `${a.url}?inline=1` : a.url;
         return (
-          <div key={a.url} className="group flex max-w-72 items-stretch overflow-hidden rounded-lg border border-slate-200 bg-white text-xs text-slate-700">
+          <div key={a.url} className="group flex max-w-72 items-stretch overflow-hidden rounded-[13px] bg-[#f2f3f5] text-xs text-slate-700">
             <a href={open} target={viewable ? '_blank' : undefined} rel="noreferrer" download={viewable ? undefined : a.filename}
-              className="flex min-w-0 items-center gap-2 px-2.5 py-1.5 hover:bg-slate-50" title={viewable ? `Open ${a.filename}` : `Download ${a.filename}`}>
+              className="flex min-w-0 items-center gap-2 px-2.5 py-1.5 transition-colors hover:bg-[#e4e6ec]" title={viewable ? `Open ${a.filename}` : `Download ${a.filename}`}>
               {image
-                ? <img src={`${a.url}?inline=1`} alt="" loading="lazy" className="size-8 shrink-0 rounded object-cover" />
+                ? <img src={`${a.url}?inline=1`} alt="" loading="lazy" className="size-8 shrink-0 rounded-[8px] object-cover" />
                 : <Icon className="size-4 shrink-0 text-slate-400" />}
               <span className="min-w-0">
                 <span className="block truncate font-medium">{a.filename}</span>
                 <span className="block text-[11px] text-slate-400">{fmtSize(a.size)}</span>
               </span>
-              {viewable && <Eye className="size-3.5 shrink-0 text-slate-300 group-hover:text-slate-500" />}
+              {viewable && <Eye className="size-3.5 shrink-0 text-slate-400 group-hover:text-slate-600" />}
             </a>
-            <a href={a.url} download={a.filename} className="flex items-center border-l border-slate-100 px-2 text-slate-400 hover:bg-slate-50 hover:text-slate-700" title={`Download ${a.filename}`} aria-label={`Download ${a.filename}`}>
+            <a href={a.url} download={a.filename} className="flex items-center border-l border-slate-200/70 px-2 text-slate-500 transition-colors hover:bg-[#e4e6ec] hover:text-slate-800" title={`Download ${a.filename}`} aria-label={`Download ${a.filename}`}>
               <Download className="size-3.5" />
             </a>
           </div>
@@ -250,7 +250,7 @@ export function ImageButton({ img, className }: { img: ReturnType<typeof useImag
   return (
     <>
       <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => ref.current?.click()} disabled={img.busy}
-        className={cx('inline-flex items-center gap-1 rounded-md px-2 py-1 text-[13px] text-slate-600 hover:bg-slate-100 disabled:opacity-60', className)}
+        className={cx('inline-flex items-center gap-1 rounded-[10px] px-2 py-1 text-[13px] font-medium text-slate-600 transition-colors hover:bg-[#f2f3f5] hover:text-slate-900 disabled:opacity-60', className)}
         title="Place an image in the email (you can also paste or drop one)">
         {img.busy ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />} {img.busy ? 'Uploading' : 'Image'}
       </button>
@@ -271,7 +271,7 @@ export function MarkdownEditor({ value, onChange, rows = 6, placeholder, onKeyDo
   return (
     <div>
       {preview ? (
-        <div className="overflow-auto rounded-lg border border-slate-200 bg-white px-3 py-2" style={{ minHeight: `${rows * 1.5 + 1}rem` }}>
+        <div className="overflow-auto rounded-[13px] bg-[#f2f3f5]/60 px-3.5 py-2.5" style={{ minHeight: `${rows * 1.5 + 1}rem` }}>
           {value.trim() ? <EmailHtml html={html} collapseQuotes={false} /> : <span className="text-sm text-slate-400">Nothing to preview yet.</span>}
         </div>
       ) : (
@@ -283,7 +283,7 @@ export function MarkdownEditor({ value, onChange, rows = 6, placeholder, onKeyDo
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {!preview && <ImageButton img={img} className="text-[11.5px]" />}
-          <button type="button" onClick={() => setPreview((p) => !p)} className="rounded px-1.5 py-0.5 font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800">
+          <button type="button" onClick={() => setPreview((p) => !p)} className="rounded-[9px] px-2 py-0.5 font-medium text-slate-600 transition-colors hover:bg-[#f2f3f5] hover:text-slate-900">
             {preview ? 'Edit' : 'Preview'}
           </button>
         </span>
@@ -312,14 +312,14 @@ export function AttachmentPicker({ att, className }: { att: ReturnType<typeof us
   const ref = useRef<HTMLInputElement>(null);
   return (
     <div className={cx('flex flex-wrap items-center gap-2', className)}>
-      <button type="button" onClick={() => ref.current?.click()} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[13px] text-slate-600 hover:bg-slate-100" title="Attach files">
+      <button type="button" onClick={() => ref.current?.click()} className="inline-flex items-center gap-1.5 rounded-[11px] px-2.5 py-1 text-[13px] font-medium text-slate-600 transition-colors hover:bg-[#f2f3f5] hover:text-slate-900" title="Attach files">
         <Paperclip className="size-4" /> Attach
       </button>
       <input ref={ref} type="file" multiple className="hidden" onChange={(e) => { att.add(e.target.files); e.target.value = ''; }} />
       {att.files.map((f, i) => (
-        <span key={i} className="inline-flex items-center gap-1 rounded-md bg-slate-100 py-0.5 pl-2 pr-1 text-xs text-slate-700">
+        <span key={i} className="inline-flex items-center gap-1 rounded-[11px] bg-[#f2f3f5] py-1 pl-2.5 pr-1.5 text-xs text-slate-700">
           {f.filename} <span className="text-slate-400">{Math.ceil(f.size / 1024)} KB</span>
-          <button onClick={() => att.remove(i)} className="rounded p-0.5 hover:bg-slate-200" aria-label={`Remove ${f.filename}`}><X className="size-3" /></button>
+          <button onClick={() => att.remove(i)} className="rounded-full p-0.5 hover:bg-[#e4e6ec]" aria-label={`Remove ${f.filename}`}><X className="size-3" /></button>
         </span>
       ))}
       {att.totalSize > 15 * 1024 * 1024 && <span className="text-xs text-red-600">Attachments are limited to 15 MB in total.</span>}

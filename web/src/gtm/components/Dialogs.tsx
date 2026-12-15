@@ -159,18 +159,21 @@ export function ScheduleDialog({ tableId, schedule, columns, onClose, onSaved }:
 
 const PACK_DEFAULTS = ['hiring', 'news', 'hacker_news', 'funding_sec', 'sec_filings', 'tech_stack'];
 
-export function SignalPackDialog({ tableId, columns, catalog, onClose, onDone }: { tableId: number; columns: Column[]; catalog: Catalog; onClose: () => void; onDone: () => void }) {
+export function SignalPackDialog({ tableId, interval, columns, catalog, onClose, onDone }: { tableId: number; interval?: number; columns: Column[]; catalog: Catalog; onClose: () => void; onDone: () => void }) {
   const text = columns.filter((c) => c.type === 'text').map((c) => c.name);
   const pick = (re: RegExp) => text.find((n) => re.test(n)) ?? '';
   const [nameColumn, setName] = useState(pick(/^company( name)?$/i) || pick(/company|account|organi/i) || text[0] || '');
   const [domainColumn, setDomain] = useState(pick(/domain|website|url/i));
   const [signals, setSignals] = useState<string[]>(PACK_DEFAULTS.filter((id) => !catalog.signals.find((s) => s.id === id)?.missing?.length));
-  const [every, setEvery] = useState(1440);
-  const [alert, setAlert] = useState<'slack' | 'webhook' | 'none'>('slack');
+  const existingAlert = columns.some((c) => c.name === 'Signal alert');
+  const [every, setEvery] = useState(interval && interval >= 60 ? interval : 1440);
+  const [alert, setAlert] = useState<'slack' | 'webhook' | 'none'>(existingAlert ? 'none' : 'slack');
   const [channel, setChannel] = useState('');
   const [webhookUrl, setWebhookUrl] = useState('');
   const [msg, setMsg] = useState('');
   const slackReady = catalog.actions.find((a) => a.id === 'slack')?.ready;
+  const needsDomain = !domainColumn && signals.some((id) =>
+    ['enquiry_paths', 'tech_stack', 'website_audit', 'website_change', 'website_visits', 'new_subdomains'].includes(id));
 
   async function go() {
     try {
@@ -182,15 +185,21 @@ export function SignalPackDialog({ tableId, columns, catalog, onClose, onDone }:
   }
 
   return (
-    <Modal title="Add signal pack" onClose={onClose} footer={<><span className="err">{msg}</span><span style={{ flex: 1 }} /><button className="primary" disabled={!nameColumn || !signals.length} onClick={go}>Add {signals.length} signals</button></>}>
-      <p className="hint">Adds one column per signal, runs them now as a baseline, re-checks on a schedule, and sends an alert only when a value changes — e.g. new roles posted, a new headline, a fresh 8-K, a new subdomain.</p>
+    <Modal title="Add signal pack" onClose={onClose} footer={<><span className="err">{msg}</span><span style={{ flex: 1 }} /><button className="primary" disabled={!nameColumn || !signals.length || needsDomain} onClick={go}>Add {signals.length} signals</button></>}>
+      <p className="hint">The first check sets a baseline. Later changes appear in Signals with evidence and suggested next steps when available.</p>
       <div className="form-grid">
         <label>Company name column<select value={nameColumn} onChange={(e) => setName(e.target.value)}>{text.map((n) => <option key={n}>{n}</option>)}</select></label>
         <label>Domain column<select value={domainColumn} onChange={(e) => setDomain(e.target.value)}><option value="">(none)</option>{text.map((n) => <option key={n}>{n}</option>)}</select></label>
       </div>
       <fieldset>
         <legend>Signals</legend>
-        {catalog.signals.map((s) => {
+        <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+          <button type="button" className="sm" onClick={() => setSignals(['enquiry_paths', 'website_audit', 'website_visits'])}>Enquiries &amp; visits</button>
+          <button type="button" className="sm" onClick={() => setSignals(['hiring', 'news', 'tech_stack'])}>Hiring &amp; tools</button>
+          <button type="button" className="sm ghost" onClick={() => setSignals([])}>Clear</button>
+        </div>
+        {needsDomain && <p className="warn">Select a domain column for website checks or uncheck those signals.</p>}
+        {catalog.signals.filter((s) => s.id !== 'job_change' && s.id !== 'outreach_status').map((s) => {
           const missing = s.missing ?? [];
           return (
             <label className="check" key={s.id} title={s.description} style={missing.length ? { opacity: 0.6 } : undefined}>
@@ -202,15 +211,22 @@ export function SignalPackDialog({ tableId, columns, catalog, onClose, onDone }:
       </fieldset>
       <div className="form-grid">
         <label>Re-check every
-          <select value={every} onChange={(e) => setEvery(Number(e.target.value))}>{[[360, '6 hours'], [720, '12 hours'], [1440, 'day'], [10080, 'week']].map(([m, l]) => <option key={m} value={m}>{l}</option>)}</select>
+          <select value={every} onChange={(e) => setEvery(Number(e.target.value))}>
+            {interval && interval >= 60 && ![360, 720, 1440, 10080].includes(interval) && <option value={interval}>{interval} minutes</option>}
+            {[[360, '6 hours'], [720, '12 hours'], [1440, 'day'], [10080, 'week']].map(([m, l]) => <option key={m} value={m}>{l}</option>)}
+          </select>
         </label>
         <label>Alert on change
-          <select value={alert} onChange={(e) => setAlert(e.target.value as any)}><option value="slack">Slack</option><option value="webhook">Webhook</option><option value="none">No alert</option></select>
+          <select value={alert} onChange={(e) => setAlert(e.target.value as any)}><option value="slack">Slack, ntfy or daily email</option><option value="webhook">Webhook</option><option value="none">{existingAlert ? 'Keep existing alert' : 'No alert'}</option></select>
         </label>
       </div>
+      <p className="hint">This enables the table schedule at the selected interval.</p>
+      {existingAlert && (alert === 'none'
+        ? <p className="hint">New signals appear in Signals. Your existing alert keeps its current triggers and destination.</p>
+        : <p className="warn">This replaces the current Signal alert. Select every signal you want to trigger it.</p>)}
       {alert === 'slack' && (slackReady
         ? <label>Channel (optional — needs a bot token; otherwise your incoming webhook's channel)<input value={channel} onChange={(e) => setChannel(e.target.value)} placeholder="#signals" /></label>
-        : <p className="warn">Add a Slack incoming webhook URL on the Integrations page for alerts to send.</p>)}
+        : <p className="hint">Without Slack, alerts go to ntfy if connected, then to workspace admins in a daily digest if a sending mailbox is connected. No message goes to a prospect.</p>)}
       {alert === 'webhook' && <label>Webhook URL<input value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} placeholder="https://n8n.example.com/webhook/…" /></label>}
     </Modal>
   );

@@ -57,6 +57,9 @@ export interface HomeTable {
 }
 
 export interface HomeSignal {
+  intent?: { level: 'act' | 'research' | 'watch'; evidence: string };
+  rowId?: number;
+  columnId?: number;
   source?: string;
   row?: unknown;
   label?: string;

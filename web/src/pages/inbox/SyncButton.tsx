@@ -61,7 +61,7 @@ export function SyncButton() {
         </span>
       )}
       <button type="button" onClick={() => sync.mutate()} disabled={sync.isPending} aria-label="Fetch new email" title="Fetch new email (Shift+R)"
-        className="inline-flex size-7 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 disabled:cursor-default">
+        className="inline-flex size-8 items-center justify-center rounded-[11px] text-zinc-500 transition-colors hover:bg-[#f2f3f5] hover:text-zinc-900 disabled:cursor-default">
         <RefreshCw className={cx('size-3.5', busy && 'animate-spin')} />
       </button>
     </div>

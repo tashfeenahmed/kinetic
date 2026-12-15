@@ -41,13 +41,13 @@ export function TagPickerModal({ open, onClose, title, confirmLabel, allowCreate
         {tags.data?.length === 0 && <p className="text-sm text-slate-500">No tags yet.</p>}
         {tags.data?.map((t) => (
           <button key={t.id} onClick={() => { setSelected(t.id); setNewName(''); }}
-            className={cx('rounded-md px-2.5 py-1 text-sm ring-1 ring-inset', selected === t.id ? 'bg-brand-600 text-white ring-brand-600' : 'bg-slate-50 text-slate-700 ring-slate-200 hover:bg-slate-100')}>
+            className={cx('rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors', selected === t.id ? 'bg-[#354fe7] text-white' : 'bg-[#f2f3f5] text-slate-700 hover:bg-[#e4e6ec]')}>
             {t.name}
           </button>
         ))}
       </div>
       {allowCreate && (
-        <Field label="Or create a new tag" className="mt-4">
+        <Field label="Or create a new tag" className="mt-4 [--control:var(--canvas)]">
           <Input value={newName} placeholder="e.g. Hot lead" onChange={(e) => { setNewName(e.target.value); setSelected(null); }} />
         </Field>
       )}
@@ -86,7 +86,7 @@ export function AddToCampaignModal({ open, onClose, leadIds, onDone }: { open: b
   return (
     <Modal open={open} onClose={onClose} title="Add to campaign" description={`${leadIds.length} lead${leadIds.length === 1 ? '' : 's'} selected`} size="sm"
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={go.isPending} disabled={!campaignId} onClick={() => go.mutate()}>Add leads</Button></>}>
-      <div className="space-y-4">
+      <div className="space-y-4 [--control:var(--canvas)]">
         <Field label="Campaign">
           <Select value={campaignId} onChange={(e) => setCampaignId(e.target.value)}>
             <option value="">Choose a campaign…</option>

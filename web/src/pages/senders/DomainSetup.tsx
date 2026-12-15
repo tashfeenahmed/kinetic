@@ -48,7 +48,7 @@ const PILL = {
   pass: 'bg-emerald-50 text-emerald-700',
   warn: 'bg-amber-50 text-amber-700',
   fail: 'bg-red-50 text-red-700',
-  none: 'bg-zinc-100 text-zinc-400',
+  none: 'bg-[#f2f3f5] text-slate-500',
 };
 
 /** SPF / DKIM / DMARC / MX at a glance: green passes, amber needs a look, red is broken, grey unknown. */
@@ -59,7 +59,7 @@ export function HealthPills({ checks, loading }: { checks?: Check[] | null; load
         const c = checks?.find((x) => x.name === n);
         return (
           <span key={n} title={c ? `${n}: ${c.advice}${c.value ? `\n${c.value}` : ''}` : `${n}: not checked yet`}
-            className={cx('rounded px-1.5 py-px text-[10.5px] font-medium leading-4', PILL[c?.status ?? 'none'])}>{n}</span>
+            className={cx('rounded-full px-2 py-0.5 text-[10.5px] font-semibold leading-4', PILL[c?.status ?? 'none'])}>{n}</span>
         );
       })}
     </span>
@@ -187,14 +187,14 @@ function DomainWizard({ zones, trackingTarget, initial, review, onClose, onDone 
             {zones.length === 0 && <p className="text-sm text-slate-500">None yet — add one below.</p>}
             <div className="grid max-h-64 gap-2 overflow-y-auto sm:grid-cols-2">
               {zones.map((z) => (
-                <button key={z.id} onClick={() => set({ domain: z.name })} className={cx('flex items-center justify-between rounded-lg border px-3 py-2.5 text-left text-sm', s.domain === z.name ? 'border-zinc-900 ring-1 ring-zinc-900' : 'border-slate-200 hover:border-slate-300')}>
+                <button key={z.id} onClick={() => set({ domain: z.name })} className={cx('flex items-center justify-between rounded-[13px] px-3.5 py-2.5 text-left text-sm transition-colors', s.domain === z.name ? 'bg-[#eef1ff] text-[#263dca] ring-2 ring-[#354fe7]' : 'bg-[#f2f3f5] hover:bg-[#e8eaef]')}>
                   <span className="font-medium text-slate-900">{z.name}</span>
                   <span className="flex gap-1.5">{z.added && <Badge tone="blue">in Kinetic</Badge>}{z.status !== 'active' && <Badge tone="yellow">{z.status}</Badge>}</span>
                 </button>
               ))}
             </div>
           </div>
-          <div className="rounded-2xl border border-dashed border-slate-300 p-4">
+          <div className="rounded-[17px] bg-[#f2f3f5] p-4 [--control:white]">
             <div className="text-sm font-medium text-slate-700">Add a new domain to Cloudflare</div>
             <p className="mt-0.5 text-[13px] text-slate-500">Bought it elsewhere (Namecheap, GoDaddy…)? Kinetic adds it to Cloudflare, then you switch its nameservers at your registrar.</p>
             <div className="mt-3 flex gap-2">
@@ -213,7 +213,7 @@ function DomainWizard({ zones, trackingTarget, initial, review, onClose, onDone 
       {step === 'Mailbox provider' && (
         <div className="grid gap-3 sm:grid-cols-3">
           {(Object.keys(PROVIDERS) as Provider[]).map((p) => (
-            <button key={p} onClick={() => set({ provider: p })} className={cx('rounded-xl border p-4 text-left', s.provider === p ? 'border-zinc-900 ring-1 ring-zinc-900' : 'border-slate-200 hover:border-slate-300')}>
+            <button key={p} onClick={() => set({ provider: p })} className={cx('rounded-[16px] p-4 text-left transition-colors', s.provider === p ? 'bg-[#eef1ff] ring-2 ring-[#354fe7]' : 'bg-[#f2f3f5] hover:bg-[#e8eaef]')}>
               <BrandIcon domain={PROVIDERS[p].domain} fallback={<Globe className="size-4" />} size={32} />
               <div className="mt-2.5 text-sm font-semibold text-slate-900">{PROVIDERS[p].label}</div>
               <div className="mt-0.5 text-[13px] text-slate-500">{PROVIDERS[p].text}</div>
@@ -301,7 +301,7 @@ function DomainWizard({ zones, trackingTarget, initial, review, onClose, onDone 
           {result.report && (
             <div className="grid gap-2 sm:grid-cols-4">
               {result.report.checks.map((c: Check) => (
-                <div key={c.name} className="rounded-lg border border-slate-200 p-3">
+                <div key={c.name} className="rounded-[13px] bg-[#f2f3f5] p-3">
                   <div className="flex items-center gap-1.5 text-sm font-medium text-slate-900"><CheckIcon check={c} />{c.name}</div>
                   <div className="mt-1 text-xs text-slate-500">{c.status === 'pass' ? 'Passing' : c.advice}</div>
                 </div>
@@ -309,7 +309,7 @@ function DomainWizard({ zones, trackingTarget, initial, review, onClose, onDone 
             </div>
           )}
           {result.notes?.length > 0 && <ul className="list-disc space-y-1 pl-5 text-[13px] text-slate-600">{result.notes.map((n: string) => <li key={n}>{n}</li>)}</ul>}
-          <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
+          <div className="rounded-[16px] bg-[#f2f3f5] p-4 text-sm text-slate-700">
             <div className="font-medium text-slate-900">Next</div>
             <ol className="mt-1.5 list-decimal space-y-1 pl-5">
               <li>Create 2–3 mailboxes on {s.domain} in {s.provider === 'microsoft' ? 'Microsoft 365' : s.provider === 'google' ? 'Google Workspace' : 'your provider'}{s.dkimValue || s.msDkim1 ? ' and turn DKIM signing on' : ''}.</li>
@@ -327,10 +327,10 @@ export function ActionsTable({ actions }: { actions: Action[] }) {
   const tone = { create: 'green', update: 'yellow', delete: 'red', keep: 'gray' } as const;
   const label = { create: 'Add', update: 'Change', delete: 'Remove', keep: 'Keep' } as const;
   return (
-    <div className="overflow-x-auto rounded-2xl border border-slate-200">
+    <div className="overflow-x-auto rounded-[16px] bg-[#f2f3f5]/50">
       <table className="w-full text-left text-[13px]">
-        <thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-3 py-2">Action</th><th className="px-3 py-2">Record</th><th className="px-3 py-2">Name</th><th className="px-3 py-2">Value</th></tr></thead>
-        <tbody className="divide-y divide-slate-100">
+        <thead className="bg-[#f2f3f5] text-xs font-semibold text-slate-700"><tr><th className="px-3 py-2.5">Action</th><th className="px-3 py-2.5">Record</th><th className="px-3 py-2.5">Name</th><th className="px-3 py-2.5">Value</th></tr></thead>
+        <tbody className="divide-y divide-white">
           {actions.map((a, i) => (
             <tr key={i} className={a.op === 'keep' ? 'text-slate-400' : 'text-slate-700'}>
               <td className="px-3 py-2 align-top">
