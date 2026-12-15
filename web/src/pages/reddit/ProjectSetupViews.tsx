@@ -108,7 +108,7 @@ export function ContextualSetupCard({
 
   return (
     <SurfaceCard className="p-5 sm:p-7">
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(280px,0.9fr)] lg:items-start">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(280px,0.9fr)] lg:items-start">
         <div>
           <div className="mb-4 flex size-11 items-center justify-center rounded-[14px] bg-rose-50 text-rose-600">
             <MessagesSquare className="size-5" />
@@ -140,7 +140,7 @@ export function ContextualSetupCard({
                     : 'Plan searches, judge threads, and draft responses.'}
                 </span>
               </span>
-              <span className="shrink-0">
+              <span className="shrink-0 max-[370px]:hidden">
                 {readiness.ai_ready ? (
                   <Badge tone="green">Ready</Badge>
                 ) : (
@@ -189,7 +189,7 @@ export function ContextualSetupCard({
                       : 'Read Reddit through your logged-in Chrome browser.'}
                 </span>
               </span>
-              <span className="shrink-0">
+              <span className="shrink-0 max-[370px]:hidden">
                 {readiness.online_browsers > 0 ? (
                   <Badge tone="green">Online</Badge>
                 ) : (
@@ -240,9 +240,9 @@ export function ContextualSetupCard({
         </div>
 
         {/* Right column: real project setup summary + Reddit exports shortcut */}
-        <InnerPanel className="flex flex-col gap-4 p-5">
+        <InnerPanel className="flex min-w-0 flex-col gap-4 p-5 [overflow-wrap:anywhere]">
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">Project summary</span>
               <Badge tone={view.tone}>{view.label}</Badge>
             </div>
