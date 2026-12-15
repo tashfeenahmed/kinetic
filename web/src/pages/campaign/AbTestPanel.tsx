@@ -91,10 +91,10 @@ export function AbTestPanel({ campaign, stepId, config, onConfig, dirty, onChang
   const metricBlocked = (m: string) => (m === 'open_rate' && !campaign.open_tracking) || (m === 'click_rate' && !campaign.click_tracking);
 
   return (
-    <div className="space-y-3 rounded-lg border border-slate-200 p-4">
+    <div className="space-y-3 rounded-[16px] bg-[#f2f3f5] p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <div className="flex items-center gap-1.5 text-sm font-medium text-slate-800"><FlaskConical className="size-4 text-violet-500" />A/B test</div>
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900"><FlaskConical className="size-4 text-violet-600" />A/B test</div>
           <div className="text-xs text-slate-500">
             {test?.status === 'decided'
               ? <>Winner picked {test.decision?.decided_by === 'manual' ? 'manually' : 'automatically'} {fmtDateTime(test.decided_at)}{test.decision?.p_value != null ? ` · p = ${test.decision.p_value.toFixed(4)}` : ''}. {test.reason}</>
@@ -110,7 +110,7 @@ export function AbTestPanel({ campaign, stepId, config, onConfig, dirty, onChang
 
       <Toggle disabled={readOnly} checked={cfg.enabled} onChange={(v) => set({ enabled: v })} label="Pick the winner automatically" description="Two-proportion z-test of the leader against every other variant. Losers are switched off and the rest of the leads get the winner." />
       {cfg.enabled && (
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 rounded-[13px] bg-white p-3.5 sm:grid-cols-3">
           <label className="text-[12px] text-slate-600">Winning metric
             <Select disabled={readOnly} className="mt-1 h-8 text-[13px]" value={cfg.metric} onChange={(e) => set({ metric: e.target.value as AbConfig['metric'] })}>
               {Object.entries(METRIC_LABELS).map(([k, l]) => <option key={k} value={k} disabled={metricBlocked(k)}>{l}{metricBlocked(k) ? ' (tracking off)' : ''}</option>)}
@@ -142,11 +142,11 @@ export function AbTestPanel({ campaign, stepId, config, onConfig, dirty, onChang
       )}
 
       {test && test.variants.some((v) => v.sent > 0) && (
-        <div className="-mx-4 overflow-x-auto border-t border-slate-100">
+        <div className="overflow-x-auto rounded-[13px] bg-white">
           <VariantStatsTable test={test} campaign={campaign} onPick={!readOnly && stepId ? onPick : undefined} picking={pick.isPending} />
         </div>
       )}
-      {!stepId && !readOnly && <div className="text-xs text-slate-400">Save the sequence to see results and pick winners.</div>}
+      {!stepId && !readOnly && <div className="text-xs text-slate-500">Save the sequence to see results and pick winners.</div>}
     </div>
   );
 }

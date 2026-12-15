@@ -2,9 +2,9 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { MessageSquare } from 'lucide-react';
-import { api, type Paginated } from '../../lib/api.ts';
+import { api, errorMessage, type Paginated } from '../../lib/api.ts';
 import { avatarColor, fmtRelative, initials } from '../../lib/format.ts';
-import { Card, EmptyState, Loading, Pagination, cx } from '../../components/ui.tsx';
+import { Alert, Button, Card, EmptyState, Loading, Pagination, cx } from '../../components/ui.tsx';
 import { ReplyCategory } from '../../components/status.tsx';
 import type { Campaign } from './types.ts';
 
@@ -31,6 +31,17 @@ export function RepliesTab({ campaign }: { campaign: Campaign }) {
     placeholderData: keepPreviousData,
   });
   if (q.isLoading) return <Loading />;
+  if (q.isError) {
+    return (
+      <Alert
+        tone="red"
+        title="Could not load replies"
+        action={<Button onClick={() => void q.refetch()} loading={q.isFetching}>Retry</Button>}
+      >
+        {errorMessage(q.error)}
+      </Alert>
+    );
+  }
   const rows = q.data?.data ?? [];
   return (
     <Card padded={false}>

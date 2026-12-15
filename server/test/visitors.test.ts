@@ -321,4 +321,113 @@ describe('website visitors', () => {
     const js = await env.app.inject({ method: 'GET', url: `/v.js?k=${site.site_key}` });
     expect(js.body).toContain('https://kinetic.example.com/api/v/collect');
   });
+
+  it('validates trend_days on overview and omits trend when not requested', async () => {
+    const unauth = await env.app.inject({ method: 'GET', url: '/api/visitors/overview?trend_days=7' });
+    expect(unauth.statusCode).toBe(401);
+
+    const base = await env.api('GET', '/api/visitors/overview');
+    expect(base.status).toBe(200);
+    expect(base.body).toMatchObject({ sites: 1, sessions_24h: 0, sessions_7d: 0, companies_7d: 0, people_7d: 0, high_intent: 0, identified_rate: 0 });
+    expect('trend' in base.body).toBe(false);
+
+    for (const qs of ['trend_days=14', 'trend_days=0', 'trend_days=-7', 'trend_days=abc', 'trend_days=', 'trend_days=7.5', 'trend_days=7&trend_days=30']) {
+      const bad = await env.api('GET', `/api/visitors/overview?${qs}`);
+      expect(bad.status, qs).toBe(422);
+      expect(bad.body.error).toBe('validation_error');
+      expect(bad.body.fields?.trend_days).toBeDefined();
+    }
+  });
+
+  it('aggregates UTC daily visitor trend with distinct period totals, zero-filled gaps, threshold and workspace filtering', async () => {
+    env.clock.now = new Date('2026-10-12T15:30:00.000Z');
+    const db = env.ctx.db;
+
+    const addCompany = (workspaceId: number, domain: string, score: number, seen: string) =>
+      db.insert('visitor_companies', { workspace_id: workspaceId, key: domain, domain, name: domain, source: 'rdap', score, first_seen_at: seen, last_seen_at: seen });
+    const addPerson = (workspaceId: number, email: string, companyId: number | null, seen: string) =>
+      db.insert('visitor_people', { workspace_id: workspaceId, email, company_id: companyId, source: 'identify', first_seen_at: seen, last_seen_at: seen });
+    const addSession = (workspaceId: number, siteId: number, key: string, startedAt: string, companyId: number | null, personId: number | null) =>
+      db.insert('visitor_sessions', { workspace_id: workspaceId, site_id: siteId, session_key: key, company_id: companyId, person_id: personId, started_at: startedAt, last_seen_at: startedAt });
+
+    const acmeId = addCompany(ws, 'acme.com', 80, '2026-10-09T12:00:00.000Z');
+    const betaId = addCompany(ws, 'beta.com', 45, '2026-10-12T23:50:00.000Z');
+    const gammaId = addCompany(ws, 'gamma.com', 70, '2026-10-02T10:00:00.000Z');
+    const staleId = addCompany(ws, 'stale.com', 90, '2026-09-12T23:59:59.999Z');
+
+    const aliceId = addPerson(ws, 'alice@acme.com', acmeId, '2026-10-09T12:00:00.000Z');
+    const bobId = addPerson(ws, 'bob@beta.com', betaId, '2026-10-12T23:50:00.000Z');
+    const carolId = addPerson(ws, 'carol@gmail.com', null, '2026-10-12T00:05:00.000Z');
+
+    // Outside 30d window, inside 30d only, and inside 7d window (including repeats across & within days).
+    addSession(ws, site.id, 's-stale', '2026-09-12T23:59:59.999Z', staleId, null);
+    addSession(ws, site.id, 's-oct02', '2026-10-02T10:00:00.000Z', gammaId, bobId);
+    addSession(ws, site.id, 's-oct05', '2026-10-05T23:59:59.999Z', betaId, null);
+    addSession(ws, site.id, 's-oct06-a', '2026-10-06T00:00:00.000Z', acmeId, aliceId);
+    addSession(ws, site.id, 's-oct06-b', '2026-10-06T18:00:00.000Z', acmeId, aliceId);
+    addSession(ws, site.id, 's-oct09-a', '2026-10-09T09:00:00.000Z', acmeId, aliceId);
+    addSession(ws, site.id, 's-oct09-b', '2026-10-09T12:00:00.000Z', betaId, bobId);
+    addSession(ws, site.id, 's-oct09-c', '2026-10-09T14:00:00.000Z', null, null);
+    addSession(ws, site.id, 's-oct12-a', '2026-10-12T00:05:00.000Z', null, carolId);
+    addSession(ws, site.id, 's-oct12-b', '2026-10-12T23:50:00.000Z', betaId, bobId);
+    addSession(ws, site.id, 's-future', '2026-10-13T00:00:00.000Z', acmeId, aliceId);
+
+    // Another workspace's traffic on today must never leak into workspace 1.
+    const ws2 = db.insert('workspaces', { name: 'Other Workspace' });
+    const site2 = db.insert('visitor_sites', { workspace_id: ws2, domain: 'other.com', site_key: 'ks_other_ws_1' });
+    const otherCo = addCompany(ws2, 'rival.com', 100, '2026-10-12T10:00:00.000Z');
+    const otherPerson = addPerson(ws2, 'ceo@rival.com', otherCo, '2026-10-12T10:00:00.000Z');
+    addSession(ws2, site2, 's-other-1', '2026-10-12T10:00:00.000Z', otherCo, otherPerson);
+
+    const otherTrend = await env.api('GET', `/api/visitors/overview?trend_days=90&site_id=${site2}`);
+    expect(otherTrend.body.trend.sessions).toBe(0);
+    expect(otherTrend.body.trend.daily).toHaveLength(90);
+    for (const list of ['companies', 'people']) {
+      const otherList = await env.api('GET', `/api/visitors/${list}?days=7&site_id=${site2}`);
+      expect(otherList.body.data).toEqual([]);
+    }
+
+    const r7 = await env.api('GET', '/api/visitors/overview?trend_days=7');
+    expect(r7.status).toBe(200);
+    expect(r7.body.sites).toBe(1);
+    expect(r7.body.high_intent).toBe(3); // acme, gamma, stale in visitor_companies >= 60
+    expect(r7.body.trend).toEqual({
+      days: 7,
+      sessions: 7,
+      companies: 2,
+      people: 3,
+      high_intent: 1,
+      daily: [
+        { date: '2026-10-06', sessions: 2, companies: 1, people: 1, high_intent: 1 },
+        { date: '2026-10-07', sessions: 0, companies: 0, people: 0, high_intent: 0 },
+        { date: '2026-10-08', sessions: 0, companies: 0, people: 0, high_intent: 0 },
+        { date: '2026-10-09', sessions: 3, companies: 2, people: 2, high_intent: 1 },
+        { date: '2026-10-10', sessions: 0, companies: 0, people: 0, high_intent: 0 },
+        { date: '2026-10-11', sessions: 0, companies: 0, people: 0, high_intent: 0 },
+        { date: '2026-10-12', sessions: 2, companies: 1, people: 2, high_intent: 0 },
+      ],
+    });
+
+    const r30 = await env.api('GET', '/api/visitors/overview?trend_days=30');
+    expect(r30.status).toBe(200);
+    expect(r30.body.trend).toMatchObject({ days: 30, sessions: 9, companies: 3, people: 3, high_intent: 2 });
+    expect(r30.body.trend.daily).toHaveLength(30);
+    expect(r30.body.trend.daily[0]).toEqual({ date: '2026-09-13', sessions: 0, companies: 0, people: 0, high_intent: 0 });
+    expect(r30.body.trend.daily[29]).toEqual({ date: '2026-10-12', sessions: 2, companies: 1, people: 2, high_intent: 0 });
+    expect(r30.body.trend.daily.find((d: any) => d.date === '2026-10-02')).toEqual({ date: '2026-10-02', sessions: 1, companies: 1, people: 1, high_intent: 1 });
+    expect(r30.body.trend.daily.find((d: any) => d.date === '2026-10-05')).toEqual({ date: '2026-10-05', sessions: 1, companies: 1, people: 0, high_intent: 0 });
+
+    // Lowering settings.alert_threshold to beta's exact score (45) includes beta as high intent.
+    await env.api('PUT', '/api/visitors/settings', { alert_threshold: 45 });
+    const rLow = await env.api('GET', '/api/visitors/overview?trend_days=7');
+    expect(rLow.body.trend).toMatchObject({ sessions: 7, companies: 2, people: 3, high_intent: 2 });
+    expect(rLow.body.trend.daily.find((d: any) => d.date === '2026-10-09').high_intent).toBe(2);
+    expect(rLow.body.trend.daily.find((d: any) => d.date === '2026-10-12').high_intent).toBe(1);
+
+    // Raising settings.alert_threshold above all scores drops high_intent to 0 while preserving companies.
+    await env.api('PUT', '/api/visitors/settings', { alert_threshold: 81 });
+    const rHigh = await env.api('GET', '/api/visitors/overview?trend_days=7');
+    expect(rHigh.body.trend).toMatchObject({ sessions: 7, companies: 2, people: 3, high_intent: 0 });
+    expect(rHigh.body.trend.daily.every((d: any) => d.high_intent === 0)).toBe(true);
+  });
 });

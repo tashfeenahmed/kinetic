@@ -1,0 +1,152 @@
+/* The route shell sets the outer surface. Cards swap the control background
+   so inputs and secondary actions remain distinct on either surface. */
+.workspace-surface {
+  --canvas: #f2f3f5;
+  --control: white;
+  --color-brand-600: #354fe7;
+  --color-brand-700: #243dce;
+  --color-slate-400: #555963;
+  --color-slate-500: #393c44;
+  --color-slate-600: #2a2c32;
+  --color-slate-700: #202127;
+  --color-slate-900: #101115;
+  --color-zinc-400: var(--color-slate-400);
+  --color-zinc-500: var(--color-slate-500);
+  --color-zinc-600: var(--color-slate-600);
+  --color-zinc-700: var(--color-slate-700);
+  --color-zinc-900: var(--color-slate-900);
+  --font-weight-medium: 560;
+  --font-weight-semibold: 640;
+  --radius-lg: 13px;
+  --radius-xl: 17px;
+  --radius-2xl: 23px;
+  background: var(--canvas);
+  color: var(--color-slate-900);
+  font-weight: 450;
+  letter-spacing: -.012em;
+}
+
+.workspace-surface .workspace-nav {
+  background: white;
+  border: none;
+}
+.workspace-surface .nav-item {
+  color: #1b1c20;
+  border-radius: 12px;
+}
+.workspace-surface .nav-item[aria-current="page"] {
+  box-shadow: none;
+  background: #e8edff;
+  color: #243fcb;
+  font-weight: 650;
+}
+.workspace-surface .workspace-nav > nav,
+.workspace-surface .workspace-account {
+  border-top: 0;
+}
+.workspace-surface .workspace-account > button {
+  background: var(--canvas);
+  border-radius: 16px;
+  padding-block: 9px;
+}
+.workspace-surface .workspace-account > button > span:first-child {
+  background: #e5e9ff;
+  color: #3149c4;
+  border-radius: 50%;
+}
+.workspace-surface .page-title {
+  border: 0;
+  padding-bottom: 0;
+}
+.workspace-surface h1 {
+  font-weight: 700;
+  letter-spacing: -.045em;
+}
+.workspace-surface .panel-card {
+  --control: var(--canvas);
+  border: none;
+}
+.workspace-surface .panel-card > header h3 {
+  font-size: 16px;
+  letter-spacing: -.025em;
+}
+.workspace-surface .status-badge {
+  border-radius: 999px;
+  font-weight: 600;
+}
+.workspace-surface button[data-variant] {
+  border-width: 0;
+  font-weight: 600;
+  font-size: 13px;
+}
+.workspace-surface :is(button[data-variant], .field-control):not(:focus-visible) {
+  box-shadow: none;
+}
+.workspace-surface button[data-variant="primary"] {
+  background: var(--color-brand-600);
+}
+.workspace-surface button[data-variant="primary"]:enabled:hover {
+  background: var(--color-brand-700);
+}
+.workspace-surface button[data-variant]:disabled {
+  opacity: .58;
+}
+.workspace-surface button[data-variant="secondary"],
+.workspace-surface .field-control {
+  background-color: var(--control);
+}
+.workspace-surface button[data-variant="secondary"]:enabled:hover {
+  background-color: #e4e6ec;
+}
+.workspace-surface .field-control:not(.border-red-400):not(:focus) {
+  border-color: transparent;
+}
+.workspace-surface :is(button, a, .field-control):focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: 2px;
+}
+.workspace-surface .tab-strip {
+  background: transparent;
+  padding-inline: 0;
+}
+.workspace-surface .tab-strip > button {
+  color: #24262d;
+  font-size: 13px;
+  padding-block: 10px;
+}
+.workspace-surface .tab-strip > [aria-selected="true"] {
+  background: var(--control);
+  box-shadow: none;
+  font-weight: 650;
+  color: #090a0d;
+}
+.workspace-surface .data-grid :is(th, td) {
+  border: 0;
+}
+.workspace-surface .data-grid th {
+  background: var(--canvas);
+  color: #23252c;
+  font-size: 12px;
+}
+.workspace-surface .data-grid tbody > tr:nth-child(even):not(:hover) {
+  background: #fafbfc;
+}
+@media (max-width: 640px) {
+  .workspace-surface {
+    --radius-2xl: 20px;
+  }
+  .workspace-surface .tab-strip > button {
+    font-size: 12px;
+    padding-inline: 10px;
+  }
+  .workspace-surface .home-actions button {
+    font-size: 11.5px;
+    padding-inline: 8px;
+    gap: 4px;
+  }
+}
+@media (max-width: 389px) {
+  .workspace-surface .home-actions button svg {
+    display: none;
+  }
+}

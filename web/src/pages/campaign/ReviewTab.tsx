@@ -1,10 +1,13 @@
 import { Link, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRight, AtSign, CalendarDays, CheckCircle2, CircleAlert, ListOrdered, Pause, Play, Rocket, ShieldCheck, Users } from 'lucide-react';
+import {
+  AlertTriangle, ArrowRight, AtSign, CalendarDays, CheckCircle2, CircleAlert,
+  ListOrdered, Pause, Play, Rocket, Settings, ShieldCheck, Users,
+} from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { fmtNumber, plural } from '../../lib/format.ts';
-import { Alert, Badge, Button, Card, Loading, useUi } from '../../components/ui.tsx';
+import { Alert, Badge, Button, Card, Loading, cx, useUi } from '../../components/ui.tsx';
 import type { Campaign, Step } from './types.ts';
 import type { LaunchCheckData } from './LaunchVerificationModal.tsx';
 import { buildReturnToUrl, describeSchedule, evaluateLaunchReadiness } from './launchChecks.ts';
@@ -101,6 +104,41 @@ export function ReviewTab({
   const connectMailboxHref = buildReturnToUrl('/sender-emails', `/campaigns/${campaign.id}/sender-emails`);
   const noWorkspaceMailboxes = campaign.sender_emails_count === 0 && allSenders.data?.length === 0;
 
+  const checklistRows = [
+    ...readiness.items
+      .filter((it) => it.id !== 'review')
+      .map((it) => {
+        const doneSummary =
+          it.id === 'sequence'
+            ? `${plural(activeSteps.length || campaign.sequence_steps_count, 'email step')} ready`
+            : it.id === 'sender-emails'
+              ? `${fmtNumber(connected.length)} connected ${connected.length === 1 ? 'mailbox' : 'mailboxes'}`
+              : it.id === 'leads'
+                ? `${fmtNumber(campaign.stats.total_leads)} ${campaign.stats.total_leads === 1 ? 'lead' : 'leads'} in audience`
+                : describeSchedule(campaign.schedule);
+        return {
+          id: it.id,
+          label: it.id === 'leads' ? 'Audience' : it.label,
+          done: it.done,
+          summary: it.done ? doneSummary : (it.problems[0] ?? 'Needs attention'),
+          extraProblems: it.done ? [] : it.problems.slice(1),
+          actionLabel: it.done ? 'Edit' : it.actionLabel,
+          to: `/campaigns/${campaign.id}/${it.id}`,
+        };
+      }),
+    ...(readiness.settingsProblems.length > 0
+      ? [{
+          id: 'settings',
+          label: 'Settings',
+          done: false,
+          summary: readiness.settingsProblems[0]!,
+          extraProblems: readiness.settingsProblems.slice(1),
+          actionLabel: 'Fix settings',
+          to: `/campaigns/${campaign.id}/settings`,
+        }]
+      : []),
+  ];
+
   return (
     <div className="space-y-5">
       {hasUnsavedSequence && (
@@ -109,12 +147,9 @@ export function ReviewTab({
           title="Unsaved sequence draft"
           action={
             <div className="flex flex-wrap items-center gap-2">
-              <Link
-                to={`/campaigns/${campaign.id}/sequence`}
-                className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 text-[13px] font-medium text-slate-800 shadow-sm hover:bg-slate-50"
-              >
+              <Button size="sm" onClick={() => navigate(`/campaigns/${campaign.id}/sequence`)}>
                 Open sequence
-              </Link>
+              </Button>
               {!isViewer && (
                 <Button size="sm" variant="primary" loading={isSaving} onClick={() => void save()}>
                   Save draft
@@ -127,37 +162,46 @@ export function ReviewTab({
         </Alert>
       )}
 
-      {/* Blocking requirements vs ready summary */}
+      {/* Primary launch readiness card */}
       <Card padded>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
             {readiness.ready ? (
-              <div className="flex items-start gap-2.5">
-                <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-600" />
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-[12px] bg-emerald-50 text-emerald-600">
+                  <CheckCircle2 className="size-5" />
+                </span>
                 <div>
                   <h2 className="text-base font-semibold text-slate-900">
                     {campaign.status === 'draft' ? 'Ready to launch' : 'Launch checks passed'}
                   </h2>
-                  <p className="mt-0.5 text-sm text-slate-600">
-                    Review your audience, mailboxes, timing and sequence below before starting sends.
+                  <p className="mt-0.5 text-sm text-slate-500">
+                    Review your checklist, audience, senders, and timing below before starting sends.
                   </p>
                 </div>
               </div>
             ) : (
-              <div className="flex items-start gap-2.5">
-                <CircleAlert className="mt-0.5 size-5 shrink-0 text-red-600" />
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-[12px] bg-amber-50 text-amber-600">
+                  <CircleAlert className="size-5" />
+                </span>
                 <div className="min-w-0">
                   <h2 className="text-base font-semibold text-slate-900">
-                    {plural(readiness.problems.length, 'blocking requirement')} left before launch
+                    {plural(readiness.problems.length, 'requirement')} left before launch
                   </h2>
-                  <ul className="mt-2 space-y-1.5 text-sm text-slate-700">
-                    {readiness.problems.map((p) => (
-                      <li key={p} className="flex items-start gap-2">
-                        <span className="mt-2 size-1.5 shrink-0 rounded-full bg-red-500" />
-                        <span>{p}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <p className="mt-0.5 text-sm text-slate-500">
+                    Complete the open items in the checklist below to launch this campaign.
+                  </p>
+                  {readiness.otherProblems.length > 0 && (
+                    <ul className="mt-2 space-y-1 text-sm text-red-700">
+                      {readiness.otherProblems.map((p) => (
+                        <li key={p} className="flex items-start gap-2">
+                          <span className="mt-2 size-1.5 shrink-0 rounded-full bg-red-500" />
+                          <span>{p}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               </div>
             )}
@@ -174,10 +218,10 @@ export function ReviewTab({
               ) : (
                 <Button
                   variant="primary"
-                  icon={<ArrowRight className="size-4" />}
                   onClick={() => navigate(`/campaigns/${campaign.id}/${readiness.nextAction.tab}`)}
                 >
                   {readiness.nextAction.label}
+                  <ArrowRight className="size-4" />
                 </Button>
               )
             ) : campaign.status === 'active' ? (
@@ -193,11 +237,60 @@ export function ReviewTab({
         </div>
       </Card>
 
-      {/* Audience, Sender, Timing and Sequence summary cards */}
+      {/* Full launch checklist */}
+      <Card
+        title="Launch checklist"
+        description="Every requirement checked before emails go out."
+      >
+        <div className="space-y-2">
+          {checklistRows.map((row) => (
+            <div
+              key={row.id}
+              className="flex flex-col gap-2 rounded-[13px] bg-[#f2f3f5] px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+            >
+              <div className="flex min-w-0 items-start gap-3">
+                <span
+                  className={cx(
+                    'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[10px]',
+                    row.done ? 'bg-emerald-100/80 text-emerald-700' : 'bg-amber-100/90 text-amber-700',
+                  )}
+                >
+                  {row.done ? <CheckCircle2 className="size-4" /> : row.id === 'settings' ? <Settings className="size-4" /> : <CircleAlert className="size-4" />}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-slate-900">{row.label}</div>
+                  <div className={cx('mt-0.5 text-xs', row.done ? 'text-slate-600' : 'text-amber-900')}>
+                    {row.summary}
+                  </div>
+                  {row.extraProblems.length > 0 && (
+                    <ul className="mt-1 space-y-0.5 text-xs text-amber-900">
+                      {row.extraProblems.map((p) => (
+                        <li key={p}>{p}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+              <Link
+                to={row.to}
+                className={cx(
+                  'inline-flex min-h-8 shrink-0 items-center gap-1 self-start text-sm font-semibold transition-colors sm:self-auto',
+                  row.done ? 'text-slate-600 hover:text-slate-900' : 'text-[#354fe7] hover:text-[#2c44cf]',
+                )}
+              >
+                {row.actionLabel}
+                <ArrowRight className="size-3.5" />
+              </Link>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      {/* Audience, Senders, Timing and Sequence summary cards */}
       <div className="grid gap-4 md:grid-cols-2">
         <Card
           title={<span className="flex items-center gap-2"><Users className="size-4 text-slate-400" />Audience</span>}
-          actions={<Link to={`/campaigns/${campaign.id}/leads`} className="text-xs font-medium text-brand-600 hover:underline">Manage leads</Link>}
+          actions={<Link to={`/campaigns/${campaign.id}/leads`} className="text-xs font-semibold text-[#354fe7] hover:underline">Manage leads</Link>}
         >
           <dl className="space-y-2 text-sm">
             <div className="flex items-center justify-between gap-2">
@@ -220,7 +313,7 @@ export function ReviewTab({
 
         <Card
           title={<span className="flex items-center gap-2"><AtSign className="size-4 text-slate-400" />Senders</span>}
-          actions={<Link to={`/campaigns/${campaign.id}/sender-emails`} className="text-xs font-medium text-brand-600 hover:underline">Manage mailboxes</Link>}
+          actions={<Link to={`/campaigns/${campaign.id}/sender-emails`} className="text-xs font-semibold text-[#354fe7] hover:underline">Manage mailboxes</Link>}
         >
           {senders.isLoading ? <Loading /> : (
             <dl className="space-y-2 text-sm">
@@ -246,7 +339,7 @@ export function ReviewTab({
               ) : noWorkspaceMailboxes && !isViewer ? (
                 <div className="pt-1 text-xs text-slate-600">
                   No mailboxes connected yet.{' '}
-                  <Link to={connectMailboxHref} className="font-medium text-brand-600 hover:underline">Connect a mailbox</Link>
+                  <Link to={connectMailboxHref} className="font-semibold text-[#354fe7] hover:underline">Connect a mailbox</Link>
                 </div>
               ) : null}
             </dl>
@@ -255,7 +348,7 @@ export function ReviewTab({
 
         <Card
           title={<span className="flex items-center gap-2"><CalendarDays className="size-4 text-slate-400" />Timing</span>}
-          actions={<Link to={`/campaigns/${campaign.id}/schedule`} className="text-xs font-medium text-brand-600 hover:underline">Edit schedule</Link>}
+          actions={<Link to={`/campaigns/${campaign.id}/schedule`} className="text-xs font-semibold text-[#354fe7] hover:underline">Edit schedule</Link>}
         >
           <dl className="space-y-2 text-sm">
             <div>
@@ -277,7 +370,7 @@ export function ReviewTab({
 
         <Card
           title={<span className="flex items-center gap-2"><ListOrdered className="size-4 text-slate-400" />Sequence</span>}
-          actions={<Link to={`/campaigns/${campaign.id}/sequence`} className="text-xs font-medium text-brand-600 hover:underline">Edit sequence</Link>}
+          actions={<Link to={`/campaigns/${campaign.id}/sequence`} className="text-xs font-semibold text-[#354fe7] hover:underline">Edit sequence</Link>}
         >
           {seq.isLoading ? <Loading /> : (
             <dl className="space-y-2 text-sm">
@@ -308,11 +401,11 @@ export function ReviewTab({
       {/* Non-blocking warnings kept strictly separate from blocking requirements */}
       {(readiness.hasVerificationWarning || readiness.otherWarnings.length > 0) && (
         <div className="space-y-3">
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          <div className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
             Non-blocking warnings
           </div>
           {readiness.hasVerificationWarning && lv && (
-            <div className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-3.5 text-amber-900 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 rounded-[23px] bg-amber-50 px-5 py-4 text-amber-900 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-2.5 text-sm">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
                 <div>
@@ -322,7 +415,7 @@ export function ReviewTab({
                       : `${fmtNumber(lv.risky)} ${lv.risky === 1 ? 'lead email is' : 'lead emails are'} marked risky`}
                   </div>
                   <div className="mt-0.5 text-xs text-amber-800">
-                    This won't block launch, but verifying emails first reduces bounces and protects mailbox health.
+                    This won&apos;t block launch, but verifying emails first reduces bounces and protects mailbox health.
                   </div>
                 </div>
               </div>

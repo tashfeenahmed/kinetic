@@ -66,14 +66,14 @@ export function SettingsTab({ campaign }: { campaign: Campaign }) {
             ['new_leads', 'New leads first', 'Reach as many new leads as possible; follow-ups wait for spare capacity.'],
           ] as const).map(([id, label, desc]) => (
             <button key={id} type="button" disabled={isViewer} onClick={() => set('sequence_prioritization', id)}
-              className={cx('rounded-lg border p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-75', form.sequence_prioritization === id ? 'border-brand-500 bg-brand-50 ring-1 ring-brand-500' : 'border-slate-200 hover:bg-slate-50')}>
+              className={cx('rounded-[13px] p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-75', form.sequence_prioritization === id ? 'bg-[#e8ecfc] ring-1 ring-[#354fe7]/30' : 'bg-[#f2f3f5] hover:bg-slate-200/70')}>
               <div className="flex items-center gap-2">
-                <span className={cx('flex size-4 items-center justify-center rounded-full border', form.sequence_prioritization === id ? 'border-brand-600' : 'border-slate-300')}>
-                  {form.sequence_prioritization === id && <span className="size-2 rounded-full bg-brand-600" />}
+                <span className={cx('flex size-4 items-center justify-center rounded-full border', form.sequence_prioritization === id ? 'border-[#354fe7]' : 'border-slate-300 bg-white')}>
+                  {form.sequence_prioritization === id && <span className="size-2 rounded-full bg-[#354fe7]" />}
                 </span>
-                <span className="text-sm font-medium text-slate-900">{label}</span>
+                <span className={cx('text-sm font-semibold', form.sequence_prioritization === id ? 'text-[#354fe7]' : 'text-slate-900')}>{label}</span>
               </div>
-              <div className="mt-1 pl-6 text-xs text-slate-500">{desc}</div>
+              <div className="mt-1 pl-6 text-xs text-slate-600">{desc}</div>
             </button>
           ))}
         </div>
@@ -82,12 +82,12 @@ export function SettingsTab({ campaign }: { campaign: Campaign }) {
       <Card title="Tracking & content">
         <div className="space-y-5">
           <Toggle disabled={isViewer} checked={form.plain_text} onChange={(v) => set('plain_text', v)} label="Send as plain text" description="Plain text looks like a personal email and gets the best deliverability." />
-          <div className={cx('space-y-5 rounded-lg border border-slate-200 p-4', form.plain_text && 'bg-slate-50')}>
+          <div className="space-y-5 rounded-[13px] bg-[#f2f3f5] p-4">
             {form.plain_text && <p className="text-xs text-slate-500">Tracking needs HTML emails — turn off plain text to enable it.</p>}
             <Toggle disabled={isViewer || form.plain_text} checked={form.open_tracking && !form.plain_text} onChange={(v) => set('open_tracking', v)} label="Track opens" description="Adds an invisible image. Apple Mail and scanners make open rates unreliable." />
             <Toggle disabled={isViewer || form.plain_text} checked={form.click_tracking && !form.plain_text} onChange={(v) => set('click_tracking', v)} label="Track link clicks" description="Rewrites links through your tracking domain." />
           </div>
-          <Field label="Custom tracking domain" hint={<>Used for tracking and unsubscribe links. <Link to="/settings/tracking-domains" className="text-brand-600 hover:underline">Manage domains</Link></>}>
+          <Field label="Custom tracking domain" hint={<>Used for tracking and unsubscribe links. <Link to="/settings/tracking-domains" className="font-medium text-[#354fe7] hover:underline">Manage domains</Link></>}>
             <Select disabled={isViewer} value={form.custom_tracking_domain_id ?? ''} onChange={(e) => set('custom_tracking_domain_id', e.target.value ? Number(e.target.value) : null)}>
               <option value="">Default (this app's address)</option>
               {domains.data?.map((d) => <option key={d.id} value={d.id}>{d.domain}{d.status !== 'verified' ? ` (${d.status})` : ''}</option>)}
@@ -105,7 +105,7 @@ export function SettingsTab({ campaign }: { campaign: Campaign }) {
       </Card>
 
       {!isViewer && (
-        <div className="sticky bottom-0 -mx-1 flex justify-end gap-2 bg-gradient-to-t from-white via-white px-1 py-3">
+        <div className="sticky bottom-3 flex justify-end gap-2 rounded-[18px] bg-white/95 px-4 py-3 shadow-sm backdrop-blur">
           {dirty && <Button variant="ghost" onClick={() => { setForm(pick(campaign)); setDirty(false); }}>Discard</Button>}
           <Button variant="primary" icon={<Save className="size-4" />} disabled={!dirty || !form.name.trim()} loading={save.isPending} onClick={() => save.mutate()}>Save settings</Button>
         </div>
