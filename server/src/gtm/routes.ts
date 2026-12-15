@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { parse as parseCsv } from 'csv-parse/sync';
 import { stringify as toCsv } from 'csv-stringify/sync';
 import type { Ctx } from '../context.ts';
-import { auth, canWrite, requireAdmin, defineRoutes, type Auth } from '../http.ts';
+import { auth, badRequest, canWrite, requireAdmin, defineRoutes, type Auth } from '../http.ts';
+import { leadToTableRecord, selectFilteredLeads } from '../routes/leads.ts';
 import { RUNNABLE, type ColumnType } from './engine/store.ts';
 import { estimateRun } from './engine/estimate.ts';
 import { listModels, DEFAULT_MODEL } from './engine/agent.ts';
@@ -199,23 +200,46 @@ export function gtmRoutes(app: FastifyInstance, ctx: Ctx) {
     return { id: tableId, rows: ids.length, source, excluded: excl.excluded };
   }, { body: findBody });
 
-  /** Outreach → tables: open leads (selected, a list, a campaign's, or all) as a table to enrich. */
+  /** Outreach → tables: open leads (selected, filtered, a list, a campaign's, or all) as a table to enrich. */
   const fromLeads = z.object({
     name: z.string().min(1).optional(),
-    lead_ids: z.array(z.number().int().positive()).optional(),
+    lead_ids: z.array(z.number().int().positive()).min(1).optional(),
     list_id: z.number().int().positive().optional(),
     campaign_id: z.number().int().positive().optional(),
+    filters: z.record(z.string(), z.unknown()).optional(),
     all: z.boolean().optional(),
     sync_back: z.boolean().default(true),
   });
   r.post('/api/gtm/tables/from-leads', 'Open leads in a new table', async (req) => {
     const a = canWrite(req);
     const b = fromLeads.parse(req.body ?? {});
+    // Keep the existing selector precedence for older clients. Filters are a separate scope.
+    const hasSelector = b.lead_ids || b.list_id || b.campaign_id || b.all;
+    if (!b.filters && !hasSelector) throw badRequest('Choose lead_ids, filters, list_id, campaign_id, or all: true.');
+    if (b.filters && hasSelector) throw badRequest('Use filters on their own with no other lead selector.');
+
     const ctxDb = store.db;
-    const records = ctx.gtm!.outreach.leadsForTable(a.workspaceId, { leadIds: b.lead_ids, listId: b.list_id, campaignId: b.campaign_id, all: b.all });
+    let records: Record<string, unknown>[];
+    let filteredListId: number | undefined;
+    let filteredSearch: string | undefined;
+    if (b.filters !== undefined) {
+      const { rows, filters, activeKeys } = selectFilteredLeads(ctx, a.workspaceId, b.filters);
+      if (!rows.length) throw badRequest('No leads match these filters.');
+      records = rows.map(leadToTableRecord);
+      if (filters.lead_list_id && activeKeys.length === 1 && activeKeys[0] === 'lead_list_id') {
+        filteredListId = filters.lead_list_id;
+      } else if (filters.search) {
+        filteredSearch = filters.search;
+      }
+    } else {
+      records = ctx.gtm!.outreach.leadsForTable(a.workspaceId, { leadIds: b.lead_ids, listId: b.list_id, campaignId: b.campaign_id, all: b.all });
+    }
+
+    const listIdForName = b.list_id ?? filteredListId;
     const name = b.name
-      ?? (b.campaign_id ? `Leads · ${ctxDb.get<{ name: string }>('SELECT name FROM campaigns WHERE id = ?', [b.campaign_id])?.name ?? 'campaign'}`
-        : b.list_id ? `Leads · ${ctxDb.get<{ name: string }>('SELECT name FROM lead_lists WHERE id = ?', [b.list_id])?.name ?? 'list'}`
+      ?? (b.campaign_id ? `Leads · ${ctxDb.get<{ name: string }>('SELECT name FROM campaigns WHERE id = ? AND workspace_id = ?', [b.campaign_id, a.workspaceId])?.name ?? 'campaign'}`
+        : listIdForName ? `Leads · ${ctxDb.get<{ name: string }>('SELECT name FROM lead_lists WHERE id = ? AND workspace_id = ?', [listIdForName, a.workspaceId])?.name ?? 'list'}`
+        : filteredSearch ? `Leads · ${filteredSearch.slice(0, 40)} (${records.length})`
         : `Leads · ${records.length}`);
     const tableId = store.createTable(a.workspaceId, name);
     for (const col of ['Email', 'First name', 'Last name', 'Full name', 'Company', 'Title', 'Company domain', 'Lead status']) store.createColumn(tableId, { name: col, type: 'text' });

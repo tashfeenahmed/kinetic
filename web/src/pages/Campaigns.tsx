@@ -9,6 +9,7 @@ import { Button, Card, EmptyState, Field, IconButton, Input, Loading, Menu, Moda
 import { CampaignStatus } from '../components/status.tsx';
 import type { Campaign } from './campaign/types.ts';
 import { LaunchVerificationModal, type LaunchCheckData, type LeadVerificationSummary } from './campaign/LaunchVerificationModal.tsx';
+import { ReadOnlyNotice, useCampaignPermissions } from './campaign/permissions.tsx';
 
 const STATUSES = [
   { id: '', label: 'All' },
@@ -25,6 +26,7 @@ export function NewCampaignModal({ open, onClose }: { open: boolean; onClose: ()
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { toast } = useUi();
+  const { isViewer } = useCampaignPermissions();
   const create = useMutation({
     mutationFn: () => api.post('/api/campaigns', { name: name.trim(), type }),
     onSuccess: (r) => {
@@ -35,6 +37,20 @@ export function NewCampaignModal({ open, onClose }: { open: boolean; onClose: ()
     },
     onError: (e) => toast(errorMessage(e), 'error'),
   });
+  if (isViewer) {
+    return (
+      <Modal
+        open={open}
+        onClose={onClose}
+        title="Read-only workspace access"
+        description="Viewers can read campaigns and stats, but cannot create or edit campaigns."
+        size="sm"
+        footer={<Button onClick={onClose}>Close</Button>}
+      >
+        <ReadOnlyNotice action="create campaigns" />
+      </Modal>
+    );
+  }
   return (
     <Modal
       open={open}
@@ -127,10 +143,12 @@ export function CampaignsPage() {
   const [creating, setCreating] = useState(false);
   const [verifyPrompt, setVerifyPrompt] = useState<{ campaign: Campaign; mode: 'launch' | 'resume'; counts: LeadVerificationSummary } | null>(null);
   const actions = useCampaignActions();
+  const { isViewer } = useCampaignPermissions();
   const { toast } = useUi();
   const navigate = useNavigate();
 
   const tryStart = async (c: Campaign) => {
+    if (isViewer) return;
     const mode: 'launch' | 'resume' = c.status === 'draft' ? 'launch' : 'resume';
     try {
       const check = await api.get(`/api/campaigns/${c.id}/launch-check`).then((r) => r.data as LaunchCheckData);
@@ -159,13 +177,18 @@ export function CampaignsPage() {
 
   const rows = list.data?.data ?? [];
   const filtered = !!search || !!status;
+  const campaignHref = (c: Campaign) => `/campaigns/${c.id}/${c.status === 'draft' ? 'sequence' : 'leads'}`;
 
   return (
     <Page wide>
       <PageHeader
         title="Campaigns"
         subtitle="Multi-step email sequences sent from your mailboxes"
-        actions={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New campaign</Button>}
+        actions={isViewer ? (
+          <ReadOnlyNotice action="create or manage campaigns" />
+        ) : (
+          <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New campaign</Button>
+        )}
       />
 
       <Card padded={false}>
@@ -190,11 +213,17 @@ export function CampaignsPage() {
         {list.isLoading ? <Loading /> : rows.length === 0 ? (
           filtered ? (
             <EmptyState icon={<Search className="size-5" />} title="No campaigns match" description="Try a different search or status." />
+          ) : isViewer ? (
+            <EmptyState
+              icon={<FileText className="size-5" />}
+              title="No campaigns yet"
+              description="You have view-only access in this workspace. Ask a workspace admin for editor permissions to create campaigns."
+            />
           ) : (
             <EmptyState
               icon={<FileText className="size-5" />}
               title="Create your first campaign"
-              description={<>1. Write a sequence &nbsp;·&nbsp; 2. Attach sender emails &nbsp;·&nbsp; 3. Add leads &nbsp;·&nbsp; 4. Launch. Emails go out inside your schedule, within each mailbox's daily limit.</>}
+              description={<>1. Write a sequence &nbsp;·&nbsp; 2. Attach sender emails &nbsp;·&nbsp; 3. Add leads &nbsp;·&nbsp; 4. Review & launch. Emails go out inside your schedule, within each mailbox's daily limit.</>}
               action={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New campaign</Button>}
             />
           )
@@ -211,14 +240,14 @@ export function CampaignsPage() {
                   <Th className="text-right">Interested</Th>
                   <Th className="text-right">Bounced</Th>
                   <Th>Created</Th>
-                  <Th />
+                  {!isViewer && <Th />}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((c) => (
-                  <tr key={c.id} className="cursor-pointer hover:bg-slate-50" onClick={() => navigate(`/campaigns/${c.id}/leads`)}>
+                  <tr key={c.id} className="cursor-pointer hover:bg-slate-50" onClick={() => navigate(campaignHref(c))}>
                     <Td>
-                      <Link to={`/campaigns/${c.id}/leads`} onClick={(e) => e.stopPropagation()} className="font-medium text-slate-900 hover:text-brand-600">{c.name}</Link>
+                      <Link to={campaignHref(c)} onClick={(e) => e.stopPropagation()} className="font-medium text-slate-900 hover:text-brand-600">{c.name}</Link>
                       <div className="mt-0.5 text-xs text-slate-500">
                         {c.type === 'reply_followup' ? 'Reply follow-up · ' : ''}{c.sequence_steps_count} {c.sequence_steps_count === 1 ? 'step' : 'steps'} · {c.sender_emails_count} {c.sender_emails_count === 1 ? 'mailbox' : 'mailboxes'}
                       </div>
@@ -244,22 +273,26 @@ export function CampaignsPage() {
                       {c.stats.bounced > 0 && <span className={cx('ml-1.5 text-xs', c.stats.bounced_percentage > 3 ? 'text-red-600' : 'text-slate-400')}>{fmtPct(c.stats.bounced_percentage)}</span>}
                     </Td>
                     <Td className="whitespace-nowrap text-slate-500">{fmtDate(c.created_at)}</Td>
-                    <Td className="text-right">
-                      <div onClick={(e) => e.stopPropagation()}>
-                        <Menu
-                          trigger={(toggle) => <IconButton label="Campaign actions" onClick={toggle}><MoreHorizontal className="size-4" /></IconButton>}
-                          items={[
-                            c.status === 'active'
-                              ? { label: 'Pause', icon: <Pause className="size-4" />, onClick: () => actions.pause(c) }
-                              : { label: c.status === 'draft' ? 'Launch' : 'Resume', icon: <Play className="size-4" />, onClick: () => tryStart(c) },
-                            { label: 'Duplicate', icon: <Copy className="size-4" />, onClick: async () => { const d = await actions.duplicate(c); if (d) navigate(`/campaigns/${d.id}/sequence`); } },
-                            { label: 'Archive', icon: <Archive className="size-4" />, onClick: () => actions.archive(c), disabled: c.status === 'archived' },
-                            'divider',
-                            { label: 'Delete', icon: <Trash2 className="size-4" />, danger: true, onClick: () => actions.remove(c) },
-                          ]}
-                        />
-                      </div>
-                    </Td>
+                    {!isViewer && (
+                      <Td className="text-right">
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <Menu
+                            trigger={(toggle) => <IconButton label="Campaign actions" onClick={toggle}><MoreHorizontal className="size-4" /></IconButton>}
+                            items={[
+                              c.status === 'active'
+                                ? { label: 'Pause', icon: <Pause className="size-4" />, onClick: () => actions.pause(c) }
+                                : c.status === 'draft'
+                                  ? { label: 'Review campaign', icon: <Play className="size-4" />, onClick: () => navigate(`/campaigns/${c.id}/review`) }
+                                  : { label: 'Resume', icon: <Play className="size-4" />, onClick: () => tryStart(c) },
+                              { label: 'Duplicate', icon: <Copy className="size-4" />, onClick: async () => { const d = await actions.duplicate(c); if (d) navigate(`/campaigns/${d.id}/sequence`); } },
+                              { label: 'Archive', icon: <Archive className="size-4" />, onClick: () => actions.archive(c), disabled: c.status === 'archived' },
+                              'divider',
+                              { label: 'Delete', icon: <Trash2 className="size-4" />, danger: true, onClick: () => actions.remove(c) },
+                            ]}
+                          />
+                        </div>
+                      </Td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -269,8 +302,8 @@ export function CampaignsPage() {
         )}
       </Card>
 
-      <NewCampaignModal open={creating} onClose={() => setCreating(false)} />
-      {verifyPrompt && (
+      {!isViewer && <NewCampaignModal open={creating} onClose={() => setCreating(false)} />}
+      {verifyPrompt && !isViewer && (
         <LaunchVerificationModal
           campaign={verifyPrompt.campaign}
           mode={verifyPrompt.mode}
@@ -286,4 +319,3 @@ export function CampaignsPage() {
     </Page>
   );
 }
-

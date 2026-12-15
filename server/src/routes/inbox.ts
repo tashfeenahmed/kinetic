@@ -88,6 +88,7 @@ export function inboxRoutes(app: FastifyInstance, ctx: Ctx) {
     sender_email_id: z.coerce.number().int().optional(),
     campaign_id: z.coerce.number().int().optional(),
     lead_id: z.coerce.number().int().optional(),
+    days: z.coerce.number().int().min(1).max(365).optional(),
     search: z.string().optional(),
     label: z.string().optional().describe('Comma-separated reply labels, e.g. meeting_request,more_info'),
   });
@@ -97,7 +98,7 @@ export function inboxRoutes(app: FastifyInstance, ctx: Ctx) {
     const where = ['r.workspace_id = ?', notWarmupMailbox('r.sender_email_id')];
     const params: any[] = [a.workspaceId, a.workspaceId];
     if (q.folder !== 'all') { where.push('r.folder = ?'); params.push(q.folder); }
-    if (q.status === 'interested') where.push('r.interested = 1');
+    if (q.status === 'interested') where.push('r.interested = 1 AND r.automated = 0');
     if (q.status === 'not_interested') where.push(`r.category = 'not_interested'`);
     if (q.status === 'automated') where.push('r.automated = 1');
     if (q.status === 'not_automated') where.push('r.automated = 0');
@@ -106,18 +107,21 @@ export function inboxRoutes(app: FastifyInstance, ctx: Ctx) {
     if (q.sender_email_id) { where.push('r.sender_email_id = ?'); params.push(q.sender_email_id); }
     if (q.campaign_id) { where.push('r.campaign_id = ?'); params.push(q.campaign_id); }
     if (q.lead_id) { where.push('r.lead_id = ?'); params.push(q.lead_id); }
+    if (q.days) { where.push('r.received_at >= ?'); params.push(new Date(ctx.now().getTime() - q.days * 86_400_000).toISOString()); }
     const labels = q.label?.split(',').map((x) => x.trim()).filter(Boolean) ?? [];
     if (labels.length) { where.push(`COALESCE(r.label, r.category) IN (${labels.map(() => '?').join(',')})`); params.push(...labels); }
     if (q.search) { where.push(`(r.from_email LIKE ? ${LIKE_ESCAPE} OR r.from_name LIKE ? ${LIKE_ESCAPE} OR r.subject LIKE ? ${LIKE_ESCAPE} OR r.body_text LIKE ? ${LIKE_ESCAPE})`); params.push(...Array(4).fill(contains(q.search))); }
-    // One row per conversation: the newest matching message.
-    const sql = `SELECT r.*, s.email AS sender_email, c.name AS campaign_name,
-        (SELECT COUNT(*) FROM replies r2 WHERE r2.thread_id = r.thread_id) AS thread_count
-      FROM replies r LEFT JOIN sender_emails s ON s.id = r.sender_email_id LEFT JOIN campaigns c ON c.id = r.campaign_id
-      WHERE ${where.join(' AND ')} AND r.id = (SELECT MAX(r3.id) FROM replies r3 WHERE r3.thread_id IS r.thread_id AND r3.folder = r.folder)
-      ORDER BY r.received_at DESC`;
-    const result = paginate(ctx, sql, params, q, (row) => ({ ...replyJson(row), preview: stripQuoted(row.body_text || htmlToText(row.body_html)).replace(/\s+/g, ' ').slice(0, 160) }));
+    // One row per conversation: the newest matching message (keeping NULL thread_id rows distinct).
+    const sql = `SELECT * FROM (
+        SELECT r.*, s.email AS sender_email, c.name AS campaign_name,
+          CASE WHEN r.thread_id IS NULL THEN 1 ELSE (SELECT COUNT(*) FROM replies r2 WHERE r2.workspace_id = r.workspace_id AND r2.thread_id = r.thread_id) END AS thread_count,
+          ROW_NUMBER() OVER (PARTITION BY COALESCE(r.thread_id, -r.id), r.folder ORDER BY r.received_at DESC, r.id DESC) AS _rn
+        FROM replies r LEFT JOIN sender_emails s ON s.id = r.sender_email_id LEFT JOIN campaigns c ON c.id = r.campaign_id
+        WHERE ${where.join(' AND ')}
+      ) WHERE _rn = 1 ORDER BY received_at DESC`;
+    const result = paginate(ctx, sql, params, q, ({ _rn: _unused, ...row }) => ({ ...replyJson(row), preview: stripQuoted(row.body_text || htmlToText(row.body_html)).replace(/\s+/g, ' ').slice(0, 160) }));
     const counts = db.get(`SELECT COALESCE(SUM(CASE WHEN folder = 'inbox' AND read = 0 THEN 1 ELSE 0 END), 0) AS unread_inbox,
-        COALESCE(SUM(CASE WHEN folder = 'inbox' AND interested = 1 AND read = 0 THEN 1 ELSE 0 END), 0) AS unread_interested
+        COALESCE(SUM(CASE WHEN folder = 'inbox' AND interested = 1 AND automated = 0 AND read = 0 THEN 1 ELSE 0 END), 0) AS unread_interested
       FROM replies WHERE workspace_id = ? AND ${notWarmupMailbox('sender_email_id')}`, [a.workspaceId, a.workspaceId]);
     return { ...result, counts };
   }, { query: listQ });
@@ -351,7 +355,12 @@ export function inboxRoutes(app: FastifyInstance, ctx: Ctx) {
 
   // ---- sent folder ----
   const sent = defineRoutes(app, 'Sent Emails');
-  const sentQ = pageQuery.extend({ kind: z.enum(['all', 'campaign', 'manual', 'reply']).default('all'), sender_email_id: z.coerce.number().int().optional(), search: z.string().optional() });
+  const sentQ = pageQuery.extend({
+    kind: z.enum(['all', 'campaign', 'manual', 'reply']).default('all'),
+    sender_email_id: z.coerce.number().int().optional(),
+    days: z.coerce.number().int().min(1).max(365).optional(),
+    search: z.string().optional(),
+  });
   sent.get('/api/sent-emails', 'Sent emails', (req) => {
     const a = auth(req);
     const q = parse(sentQ, req.query);
@@ -360,11 +369,12 @@ export function inboxRoutes(app: FastifyInstance, ctx: Ctx) {
     if (q.kind !== 'all') { where.push('s.kind = ?'); params.push(q.kind); }
     else where.push(`s.kind != 'test'`);
     if (q.sender_email_id) { where.push('s.sender_email_id = ?'); params.push(q.sender_email_id); }
+    if (q.days) { where.push('s.sent_at >= ?'); params.push(new Date(ctx.now().getTime() - q.days * 86_400_000).toISOString()); }
     if (q.search) { where.push(`(s.to_email LIKE ? ${LIKE_ESCAPE} OR s.subject LIKE ? ${LIKE_ESCAPE})`); params.push(contains(q.search), contains(q.search)); }
     return paginate(ctx,
       `SELECT s.id, s.kind, s.campaign_id, s.lead_id, s.thread_id, s.to_email, s.subject, s.opens, s.clicks, s.bounced, s.sent_at, s.sender_email_id,
          se.email AS sender_email, c.name AS campaign_name, substr(s.body_text, 1, 200) AS preview,
-         (SELECT r.id FROM replies r WHERE r.thread_id = s.thread_id ORDER BY r.id DESC LIMIT 1) AS latest_reply_id
+         (SELECT r.id FROM replies r WHERE r.workspace_id = s.workspace_id AND r.thread_id = s.thread_id ORDER BY r.id DESC LIMIT 1) AS latest_reply_id
        FROM sent_emails s LEFT JOIN sender_emails se ON se.id = s.sender_email_id LEFT JOIN campaigns c ON c.id = s.campaign_id
        WHERE ${where.join(' AND ')} ORDER BY s.sent_at DESC`, params, q);
   }, { query: sentQ });

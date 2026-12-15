@@ -6,6 +6,8 @@ import { api, errorMessage } from '../../lib/api.ts';
 import { fmtDateTime } from '../../lib/format.ts';
 import { Alert, Badge, Button, Card, Checkbox, EmptyState, Field, Loading, Modal, ProgressBar, Select, Table, Td, Th, cx, useUi, type Tone } from '../../components/ui.tsx';
 import type { Campaign, Step } from './types.ts';
+import { buildReturnToUrl } from './launchChecks.ts';
+import { ReadOnlyNotice, useCampaignPermissions } from './permissions.tsx';
 
 interface Summary {
   total: number; inbox: number; spam: number; missing: number; pending: number; inbox_rate: number;
@@ -134,6 +136,7 @@ function RunTestModal({ campaign, onClose }: { campaign: Campaign; onClose: () =
 
 export function PlacementTab({ campaign }: { campaign: Campaign }) {
   const [running, setRunning] = useState(false);
+  const { isViewer } = useCampaignPermissions();
   const seeds = useQuery({ queryKey: ['seed-accounts'], queryFn: () => api.get('/api/seed-accounts').then((r) => r.data as { id: number; provider: string; email: string }[]) });
   const tests = useQuery({
     queryKey: ['placement-tests', campaign.id],
@@ -142,6 +145,7 @@ export function PlacementTab({ campaign }: { campaign: Campaign }) {
   });
   const noSeeds = seeds.data && seeds.data.length === 0;
   const providers = [...new Set(seeds.data?.map((s) => s.provider) ?? [])];
+  const seedsHref = buildReturnToUrl('/integrations', `/campaigns/${campaign.id}/placement`, 'seeds');
 
   return (
     <div className="space-y-4">
@@ -152,11 +156,15 @@ export function PlacementTab({ campaign }: { campaign: Campaign }) {
             {providers.length ? <> ({providers.map((p) => <span key={p} className="capitalize">{p}</span>).reduce((a: React.ReactNode[], b, i) => (i ? [...a, ', ', b] : [b]), [])})</> : null}
             {' '}and checks over IMAP whether each copy reached the inbox or spam. Results usually arrive within 5 minutes.
           </div>
-          <Button variant="primary" icon={<Play className="size-4" />} disabled={!!noSeeds} onClick={() => setRunning(true)}>Run test</Button>
+          {isViewer ? (
+            <ReadOnlyNotice action="run inbox placement tests" />
+          ) : (
+            <Button variant="primary" icon={<Play className="size-4" />} disabled={!!noSeeds} onClick={() => setRunning(true)}>Run test</Button>
+          )}
         </div>
-        {noSeeds && (
+        {noSeeds && !isViewer && (
           <div className="mt-4">
-            <Alert tone="yellow" title="Add seed inboxes first" action={<Link to="/integrations" className="whitespace-nowrap text-sm font-medium text-amber-900 underline">Go to Integrations</Link>}>
+            <Alert tone="yellow" title="Add seed inboxes first" action={<Link to={seedsHref} className="whitespace-nowrap text-sm font-medium text-amber-900 underline">Go to Integrations</Link>}>
               Seed inboxes are test mailboxes (e.g. a personal Gmail, Outlook and Yahoo account) that Kinetic can read over IMAP.
             </Alert>
           </div>
@@ -174,7 +182,7 @@ export function PlacementTab({ campaign }: { campaign: Campaign }) {
         )}
       </Card>
 
-      {running && <RunTestModal campaign={campaign} onClose={() => setRunning(false)} />}
+      {running && !isViewer && <RunTestModal campaign={campaign} onClose={() => setRunning(false)} />}
     </div>
   );
 }

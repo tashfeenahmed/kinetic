@@ -1,15 +1,27 @@
-export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+export class GtmApiError extends Error {
+  status: number;
+  data: any;
+  constructor(status: number, message: string, data?: any) {
+    super(message);
+    this.name = 'GtmApiError';
+    this.status = status;
+    this.data = data;
+  }
+}
+
+export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   const res = await fetch(path, {
     method: opts.method ?? (opts.body !== undefined ? 'POST' : 'GET'),
     headers: opts.body !== undefined ? { 'content-type': 'application/json' } : undefined,
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    signal: opts.signal,
   });
   const text = await res.text();
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) {
     if (res.status === 401) window.dispatchEvent(new Event('kinetic:unauthorized'));
-    throw new Error(data?.message ?? data?.error ?? `${res.status} ${res.statusText}`);
+    throw new GtmApiError(res.status, data?.message ?? data?.error ?? `${res.status} ${res.statusText}`, data);
   }
   return data as T;
 }

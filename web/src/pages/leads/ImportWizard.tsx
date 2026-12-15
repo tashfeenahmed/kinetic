@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Papa from 'papaparse';
 import { CheckCircle2, FileUp, ShieldCheck, Upload } from 'lucide-react';
@@ -36,6 +36,12 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
   const qc = useQueryClient();
   const { toast } = useUi();
   const fileRef = useRef<HTMLInputElement>(null);
+  const chooseBtnRef = useRef<HTMLButtonElement>(null);
+  const mapContainerRef = useRef<HTMLDivElement>(null);
+  const continueBtnRef = useRef<HTMLButtonElement>(null);
+  const optionsContainerRef = useRef<HTMLDivElement>(null);
+  const doneBtnRef = useRef<HTMLButtonElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
   const [step, setStep] = useState<Step>('upload');
   const [fileName, setFileName] = useState('');
   const [csvText, setCsvText] = useState('');
@@ -60,7 +66,40 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
     setStep('upload'); setFileName(''); setCsvText(''); setHeaders([]); setRows([]); setTargets({}); setResult(null); setVerifyResult(null); setParseError('');
     setListMode('new'); setListId(''); setNewList(''); setCampaign(campaignId ? String(campaignId) : ''); setBehavior('patch');
   };
-  const close = () => { onClose(); setTimeout(reset, 200); };
+  const close = () => {
+    onClose();
+    if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      reset();
+    }, 200);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    const frame = requestAnimationFrame(() => {
+      if (step === 'upload') {
+        chooseBtnRef.current?.focus();
+      } else if (step === 'map') {
+        const first = mapContainerRef.current?.querySelector<HTMLElement>('select, button, input');
+        (first ?? continueBtnRef.current)?.focus();
+      } else if (step === 'options') {
+        const first = optionsContainerRef.current?.querySelector<HTMLElement>('select, input, button');
+        first?.focus();
+      } else if (step === 'done') {
+        doneBtnRef.current?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, step]);
+
+  useEffect(() => () => {
+    if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+  }, []);
 
   const load = (file: File) => {
     setParseError('');
@@ -170,12 +209,31 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
           onDragLeave={() => setDragging(false)}
           onDrop={(e) => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f) load(f); }}
           onClick={() => fileRef.current?.click()}
-          className={cx('flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-14 text-center transition-colors', dragging ? 'border-brand-500 bg-brand-50' : 'border-slate-300 hover:border-slate-400 hover:bg-slate-50')}
+          className={cx('flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-12 text-center transition-colors', dragging ? 'border-brand-500 bg-brand-50' : 'border-slate-300 hover:border-slate-400 hover:bg-slate-50')}
         >
           <div className="mb-3 flex size-11 items-center justify-center rounded-full bg-brand-50 text-brand-600"><Upload className="size-5" /></div>
-          <div className="text-[15px] font-medium text-slate-900">Drop a CSV file here, or click to browse</div>
-          <div className="mt-1 text-sm text-slate-500">The first row should contain column names. Any extra columns can become custom variables.</div>
-          <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) load(f); e.target.value = ''; }} />
+          <div className="text-[15px] font-medium text-slate-900">Choose a CSV file or drop it here</div>
+          <div className="mt-1 max-w-md text-sm text-slate-500">The first row should contain column names. Any extra columns can become custom variables.</div>
+          <div className="mt-4">
+            <Button
+              ref={chooseBtnRef}
+              variant="primary"
+              autoFocus
+              icon={<Upload className="size-4" />}
+              onClick={(e) => { e.stopPropagation(); fileRef.current?.click(); }}
+            >
+              Choose CSV
+            </Button>
+          </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".csv,text/csv"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="sr-only"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) load(f); e.target.value = ''; }}
+          />
         </div>
         {parseError && <div className="mt-3"><Alert tone="red">{parseError}</Alert></div>}
       </>
@@ -190,7 +248,7 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
           <FileUp className="size-4" /> <span className="font-medium text-slate-800">{fileName}</span> · {fmtNumber(rows.length)} rows
         </div>
         {!emailColumn && <div className="mb-3"><Alert tone="yellow">Map one column to <b>Email</b> to continue.</Alert></div>}
-        <div className="max-h-[50vh] overflow-y-auto rounded-lg border border-slate-200 scroll-thin">
+        <div ref={mapContainerRef} className="max-h-[50vh] overflow-y-auto rounded-lg border border-slate-200 scroll-thin">
           <Table>
             <thead className="sticky top-0 bg-slate-50"><tr><Th>CSV column</Th><Th>Sample values</Th><Th className="w-64">Import as</Th></tr></thead>
             <tbody>
@@ -201,7 +259,7 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
                     <Td className="font-medium text-slate-900">{h}</Td>
                     <Td className="max-w-xs"><div className="truncate text-slate-500">{rows.slice(0, 3).map((r) => r[h]).filter(Boolean).join(', ') || '—'}</div></Td>
                     <Td>
-                      <Select value={t} onChange={(e) => setTargets((all) => ({ ...all, [h]: e.target.value }))}>
+                      <Select aria-label={`Import ${h} as`} value={t} onChange={(e) => setTargets((all) => ({ ...all, [h]: e.target.value }))}>
                         <optgroup label="Lead fields">
                           {STANDARD.map((s) => <option key={s.key} value={s.key} disabled={usedStandard.has(s.key) && t !== s.key}>{s.label}</option>)}
                         </optgroup>
@@ -229,21 +287,21 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
         </div>
       </>
     );
-    footer = <><Button onClick={() => setStep('upload')}>Back</Button><Button variant="primary" disabled={!emailColumn} onClick={() => setStep('options')}>Continue</Button></>;
+    footer = <><Button onClick={() => setStep('upload')}>Back</Button><Button ref={continueBtnRef} variant="primary" disabled={!emailColumn} onClick={() => setStep('options')}>Continue</Button></>;
   } else if (step === 'options') {
     body = (
-      <div className="space-y-5">
+      <div ref={optionsContainerRef} className="space-y-5">
         <Alert tone="blue">{fmtNumber(validEmails)} of {fmtNumber(rows.length)} rows have a valid email address.</Alert>
         <Field label="Lead list" hint="Lists help you find and reuse groups of leads later.">
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Select value={listMode} onChange={(e) => setListMode(e.target.value as any)} className="sm:w-48">
+            <Select aria-label="Lead list option" value={listMode} onChange={(e) => setListMode(e.target.value as any)} className="sm:w-48">
               <option value="new">Create a new list</option>
               <option value="existing">Add to existing list</option>
               <option value="none">Don’t add to a list</option>
             </Select>
-            {listMode === 'new' && <Input value={newList} onChange={(e) => setNewList(e.target.value)} placeholder="List name" />}
+            {listMode === 'new' && <Input aria-label="New list name" value={newList} onChange={(e) => setNewList(e.target.value)} placeholder="List name" />}
             {listMode === 'existing' && (
-              <Select value={listId} onChange={(e) => setListId(e.target.value)} className="flex-1">
+              <Select aria-label="Existing lead list" value={listId} onChange={(e) => setListId(e.target.value)} className="flex-1">
                 <option value="">Choose a list…</option>
                 {lists.data?.map((l) => <option key={l.id} value={l.id}>{l.name} ({fmtNumber(l.leads_count ?? 0)})</option>)}
               </Select>
@@ -258,8 +316,8 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
             </Select>
           </Field>
         )}
-        <div>
-          <div className="mb-2 text-sm font-medium text-slate-700">If a lead already exists</div>
+        <fieldset>
+          <legend className="mb-2 text-sm font-medium text-slate-700">If a lead already exists</legend>
           <div className="space-y-2">
             {([
               ['patch', 'Fill in new information', 'Keep existing values, add anything that was blank.'],
@@ -267,12 +325,12 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
               ['skip', 'Skip existing leads', 'Leave them untouched.'],
             ] as const).map(([v, label, desc]) => (
               <label key={v} className={cx('flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5', behavior === v ? 'border-brand-500 bg-brand-50/50' : 'border-slate-200 hover:bg-slate-50')}>
-                <input type="radio" className="mt-1 accent-brand-600" checked={behavior === v} onChange={() => setBehavior(v)} />
+                <input type="radio" name="existing-lead-behavior" value={v} className="mt-1 accent-brand-600" checked={behavior === v} onChange={() => setBehavior(v)} />
                 <span><span className="block text-sm font-medium text-slate-800">{label}</span><span className="block text-[13px] text-slate-500">{desc}</span></span>
               </label>
             ))}
           </div>
-        </div>
+        </fieldset>
       </div>
     );
     footer = <><Button onClick={() => setStep('map')}>Back</Button><Button variant="primary" loading={run.isPending} disabled={listMode === 'existing' && !listId} onClick={() => run.mutate()}>Import {fmtNumber(validEmails)} leads</Button></>;
@@ -321,7 +379,7 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
             Verify {fmtNumber(Math.min(r.lead_ids.length, 500))} imported leads
           </Button>
         )}
-        <Button variant="primary" onClick={close}>Done</Button>
+        <Button ref={doneBtnRef} variant="primary" onClick={close}>Done</Button>
       </>
     );
   }

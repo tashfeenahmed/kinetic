@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, ListPlus, Pencil, Plus, Search, ShieldCheck, Table2, Tag as TagIcon, Trash2, Upload, Users, X } from 'lucide-react';
+import { ChevronDown, Download, ListPlus, Pencil, Plus, Search, ShieldCheck, Table2, Tag as TagIcon, Trash2, Upload, Users, X } from 'lucide-react';
 import { useOpenInTable } from '../components/openInTable.ts';
 import { api, errorMessage, withQuery, type Paginated } from '../lib/api.ts';
+import { useAuth } from '../lib/auth.tsx';
 import { avatarColor, fmtDate, fmtNumber, fmtRelative, fullName, initials } from '../lib/format.ts';
 import { Page, PageHeader } from '../components/Layout.tsx';
 import {
@@ -85,7 +87,10 @@ function StatusModal({ open, onClose, onPick }: { open: boolean; onClose: () => 
 
 export function LeadsPage() {
   const qc = useQueryClient();
+  const { me } = useAuth();
+  const canEdit = me?.role !== 'viewer';
   const { toast, confirm } = useUi();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [listId, setListId] = useState('');
@@ -94,17 +99,49 @@ export function LeadsPage() {
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [openLead, setOpenLead] = useState<number | null>(null);
-  const [modal, setModal] = useState<'import' | 'add' | 'lists' | 'campaign' | 'tag-add' | 'tag-remove' | 'status' | null>(null);
+  const [modal, setModal] = useState<'import' | 'add' | 'lists' | 'campaign' | 'tag-add' | 'tag-remove' | 'status' | null>(() =>
+    searchParams.get('import') === '1' && canEdit ? 'import' : null,
+  );
   const q = useDebounced(search);
+  const trimmedQ = q.trim();
+
+  useEffect(() => {
+    if (searchParams.get('import') === '1') {
+      if (canEdit) {
+        setModal('import');
+      } else {
+        const next = new URLSearchParams(searchParams);
+        next.delete('import');
+        setSearchParams(next, { replace: true });
+      }
+    }
+  }, [searchParams, canEdit, setSearchParams]);
+
+  const closeImport = () => {
+    setModal(null);
+    if (searchParams.has('import')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('import');
+      setSearchParams(next, { replace: true });
+    }
+  };
 
   const statKey = JSON.stringify(stat);
-  useEffect(() => { setPage(1); setSelected(new Set()); }, [q, status, listId, tagId, statKey]);
+  useEffect(() => { setPage(1); setSelected(new Set()); }, [trimmedQ, status, listId, tagId, statKey]);
 
-  const filters = { search: q, status, lead_list_id: listId, tag_id: tagId, ...stat };
+  const filters = { search: trimmedQ, status, lead_list_id: listId, tag_id: tagId, ...stat };
+  const activeFilters = Object.fromEntries(
+    Object.entries(filters).filter(([, v]) => v !== '' && v != null),
+  );
   const leads = useQuery({
-    queryKey: ['leads', { q, status, listId, tagId, stat, page }],
+    queryKey: ['leads', { q: trimmedQ, status, listId, tagId, stat, page }],
     queryFn: () => api.get<Paginated<Lead>>('/api/leads', { ...filters, page, per_page: 50 }),
     placeholderData: (prev) => prev,
+  });
+  const workspaceLeads = useQuery({
+    queryKey: ['leads', 'workspace-total'],
+    queryFn: () => api.get<Paginated<Lead>>('/api/leads', { page: 1, per_page: 1 }),
+    enabled: canEdit,
   });
   const lists = useLists();
   const tags = useTags();
@@ -115,8 +152,10 @@ export function LeadsPage() {
   const toggle = (id: number, v: boolean) => setSelected((s) => { const n = new Set(s); if (v) n.add(id); else n.delete(id); return n; });
   const ids = [...selected];
   const statActive = Object.entries(stat).some(([k, v]) => k !== 'sort' && v !== '');
-  const filtered = !!(q || status || listId || tagId || statActive);
+  const filtered = !!(trimmedQ || status || listId || tagId || statActive);
+  const filtersPending = search.trim() !== trimmedQ || leads.isPlaceholderData;
   const total = leads.data?.meta.total ?? 0;
+  const workspaceTotal = filtered ? (workspaceLeads.data?.meta.total ?? total) : total;
   const clearAll = () => { setSearch(''); setStatus(''); setListId(''); setTagId(''); setStat({}); };
   const selectAllMatching = useMutation({
     mutationFn: () => api.get('/api/leads/ids', filters).then((r) => r.data as { ids: number[]; total: number }),
@@ -129,6 +168,29 @@ export function LeadsPage() {
   });
 
   const openInTable = useOpenInTable();
+  const tableActionLabel = selected.size > 0
+    ? (selected.size === 1 ? 'Create table from 1 selected lead' : `Create table from ${fmtNumber(selected.size)} selected leads`)
+    : filtered
+      ? (total === 1 ? 'Create table from 1 match' : `Create table from ${fmtNumber(total)} matches`)
+      : (total === 1 ? 'Create table from 1 lead' : `Create table from all ${fmtNumber(total)} leads`);
+  const tableActionDisabled = selected.size === 0 && (filtersPending || leads.isLoading || total === 0);
+  const tableActionTitle = selected.size > 0
+    ? 'Create a table from the selected leads to enrich, research and sync back'
+    : filtered
+      ? (total === 0 ? 'No leads match the current filters' : 'Create a table from all filtered matches across pages')
+      : (total === 0 ? 'Add or import leads before creating a table' : 'Create a table from all leads in this workspace');
+  const runTableAction = () => {
+    if (selected.size > 0) openInTable.mutate({ lead_ids: ids });
+    else if (filtered) openInTable.mutate({ filters: activeFilters });
+    else openInTable.mutate({ all: true });
+  };
+  const showTableScopeMenu = selected.size > 0 || filtered;
+  const tableScopeItems = [
+    ...(selected.size > 0 ? [{ label: `Selected leads (${fmtNumber(selected.size)})`, onClick: () => openInTable.mutate({ lead_ids: ids }) }] : []),
+    ...(filtered ? [{ label: `All filtered matches (${fmtNumber(total)})`, disabled: filtersPending || total === 0, onClick: () => openInTable.mutate({ filters: activeFilters }) }] : []),
+    'divider' as const,
+    { label: `All workspace leads (${fmtNumber(workspaceTotal)})`, disabled: workspaceTotal === 0, onClick: () => openInTable.mutate({ all: true }) },
+  ];
   const bulk = useMutation({
     mutationFn: (fn: () => Promise<unknown>) => fn(),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['leads'] }); qc.invalidateQueries({ queryKey: ['lead'] }); },
@@ -166,17 +228,50 @@ export function LeadsPage() {
     <Page wide>
       <PageHeader
         title="Leads"
+        badge={!canEdit ? <Badge tone="gray">View-only</Badge> : undefined}
         subtitle="Store and segment all your contacts"
         actions={<>
           <a href={withQuery('/api/leads/export', filters)} download title="Download the leads matching these filters, with email stats"
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50">
             <Download className="size-4" /> Export
           </a>
-          <Button icon={<Table2 className="size-4" />} loading={openInTable.isPending} onClick={() => openInTable.mutate(listId ? { list_id: Number(listId) } : { all: true })} title="Open these leads as a table to enrich, research and sync back">
-            {listId ? 'Open list in table' : 'Open in table'}
-          </Button>
-          <Button icon={<Plus className="size-4" />} onClick={() => setModal('add')}>Add lead</Button>
-          <Button variant="primary" icon={<Upload className="size-4" />} onClick={() => setModal('import')}>Import CSV</Button>
+          {canEdit ? (
+            <>
+              <div className="inline-flex items-center">
+                <Button
+                  icon={<Table2 className="size-4" />}
+                  loading={openInTable.isPending}
+                  disabled={tableActionDisabled}
+                  onClick={runTableAction}
+                  title={tableActionTitle}
+                  className={showTableScopeMenu ? 'rounded-r-none border-r-0' : undefined}
+                >
+                  {tableActionLabel}
+                </Button>
+                {showTableScopeMenu && (
+                  <Menu
+                    align="right"
+                    trigger={(toggleMenu) => (
+                      <Button
+                        aria-label="Choose table scope"
+                        title="Choose which leads to include in the table"
+                        disabled={openInTable.isPending}
+                        onClick={toggleMenu}
+                        className="rounded-l-none px-2"
+                      >
+                        <ChevronDown className="size-4" />
+                      </Button>
+                    )}
+                    items={tableScopeItems}
+                  />
+                )}
+              </div>
+              <Button icon={<Plus className="size-4" />} onClick={() => setModal('add')}>Add lead</Button>
+              <Button variant="primary" icon={<Upload className="size-4" />} onClick={() => setModal('import')}>Import CSV</Button>
+            </>
+          ) : (
+            <span className="text-xs text-slate-500">Read-only access — ask a workspace admin for editor access to add or edit leads.</span>
+          )}
         </>}
       />
 
@@ -196,7 +291,9 @@ export function LeadsPage() {
                 <option value="">All lists</option>
                 {lists.data?.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </Select>
-              <IconButton label="Manage lists" className="h-9 w-9 border border-slate-300 bg-white" onClick={() => setModal('lists')}><ListPlus className="size-4" /></IconButton>
+              {canEdit && (
+                <IconButton label="Manage lists" className="h-9 w-9 border border-slate-300 bg-white" onClick={() => setModal('lists')}><ListPlus className="size-4" /></IconButton>
+              )}
             </div>
             <Select value={tagId} onChange={(e) => setTagId(e.target.value)} className="lg:w-40">
               <option value="">All tags</option>
@@ -208,7 +305,7 @@ export function LeadsPage() {
         <LeadFilterBar value={stat} onChange={setStat} base={{ search, status, lead_list_id: listId, tag_id: tagId }}
           onApplyBase={(b) => { setSearch(b.search ?? ''); setStatus(b.status ?? ''); setListId(b.lead_list_id ?? ''); setTagId(b.tag_id ?? ''); }} />
 
-        {selected.size > 0 && (
+        {canEdit && selected.size > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-brand-50/60 px-4 py-2.5">
             <span className="mr-2 text-sm font-medium text-slate-800">{fmtNumber(selected.size)} selected</span>
             {allSelected && total > selected.size && (
@@ -224,7 +321,6 @@ export function LeadsPage() {
               items={[{ label: 'Add tag', onClick: () => setModal('tag-add') }, { label: 'Remove tag', onClick: () => setModal('tag-remove') }]}
             />
             <Button size="sm" onClick={() => setModal('status')}>Update status</Button>
-            <Button size="sm" icon={<Table2 className="size-3.5" />} loading={openInTable.isPending} onClick={() => openInTable.mutate({ lead_ids: ids })}>Open in table</Button>
             <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50" icon={<Trash2 className="size-3.5" />} onClick={deleteSelected}>Delete</Button>
             <div className="flex-1" />
             <Button size="sm" variant="ghost" icon={<X className="size-3.5" />} onClick={() => setSelected(new Set())}>Clear</Button>
@@ -236,14 +332,16 @@ export function LeadsPage() {
             <EmptyState icon={<Search className="size-5" />} title="No leads match these filters" action={<Button onClick={clearAll}>Clear filters</Button>} />
           ) : (
             <EmptyState icon={<Users className="size-5" />} title="No leads yet" description="Import a CSV from your list builder or add leads one at a time. Unlimited storage — you never need to delete old leads."
-              action={<Button variant="primary" icon={<Upload className="size-4" />} onClick={() => setModal('import')}>Import CSV</Button>} />
+              action={canEdit
+                ? <Button variant="primary" icon={<Upload className="size-4" />} onClick={() => setModal('import')}>Import CSV</Button>
+                : <p className="text-xs text-slate-500">Read-only access — ask a workspace admin for editor access to import or add leads.</p>} />
           )
         ) : (
           <>
             <Table>
               <thead>
                 <tr>
-                  <Th className="w-10"><Checkbox checked={allSelected} indeterminate={!allSelected && selected.size > 0} onChange={toggleAll} label="Select all" /></Th>
+                  {canEdit && <Th className="w-10"><Checkbox checked={allSelected} indeterminate={!allSelected && selected.size > 0} onChange={toggleAll} label="Select all" /></Th>}
                   <Th>Lead</Th>
                   <Th>Company</Th>
                   <Th>Status</Th>
@@ -258,13 +356,20 @@ export function LeadsPage() {
               </thead>
               <tbody>
                 {rows.map((l) => (
-                  <tr key={l.id} onClick={() => setOpenLead(l.id)} className={cx('cursor-pointer hover:bg-slate-50', selected.has(l.id) && 'bg-brand-50/40')}>
-                    <Td><Checkbox checked={selected.has(l.id)} onChange={(v) => toggle(l.id, v)} label={`Select ${l.email}`} /></Td>
+                  <tr key={l.id} onClick={() => setOpenLead(l.id)} className={cx('cursor-pointer hover:bg-slate-50', canEdit && selected.has(l.id) && 'bg-brand-50/40')}>
+                    {canEdit && <Td><Checkbox checked={selected.has(l.id)} onChange={(v) => toggle(l.id, v)} label={`Select ${l.email}`} /></Td>}
                     <Td>
                       <div className="flex items-center gap-3">
                         <div className={cx('flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white', avatarColor(l.email))}>{initials(fullName(l))}</div>
                         <div className="min-w-0">
-                          <div className="truncate font-medium text-slate-900">{fullName(l) !== l.email ? fullName(l) : <span className="text-slate-500">No name</span>}</div>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); setOpenLead(l.id); }}
+                            aria-label={fullName(l) !== l.email ? undefined : `Open ${l.email}`}
+                            className="block max-w-full truncate rounded text-left font-medium text-slate-900 hover:text-brand-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1"
+                          >
+                            {fullName(l) !== l.email ? fullName(l) : <span className="text-slate-500">No name</span>}
+                          </button>
                           <div className="truncate text-[13px] text-slate-500">{l.email}</div>
                         </div>
                       </div>
@@ -295,16 +400,20 @@ export function LeadsPage() {
         )}
       </Card>
 
-      <ImportWizard open={modal === 'import'} onClose={() => setModal(null)} />
-      <LeadFormModal open={modal === 'add'} onClose={() => setModal(null)} onSaved={(l) => setOpenLead(l.id)} />
-      <ManageListsModal open={modal === 'lists'} onClose={() => setModal(null)} />
-      <AddToCampaignModal open={modal === 'campaign'} onClose={() => setModal(null)} leadIds={ids} onDone={() => setSelected(new Set())} />
-      <TagPickerModal open={modal === 'tag-add'} onClose={() => setModal(null)} title={`Add tag to ${ids.length} leads`} confirmLabel="Add tag"
-        onPick={async (tagId) => { await api.post('/api/tags/attach-to-leads', { tag_ids: [tagId], lead_ids: ids }); qc.invalidateQueries({ queryKey: ['leads'] }); toast('Tag added'); }} />
-      <TagPickerModal open={modal === 'tag-remove'} onClose={() => setModal(null)} title={`Remove tag from ${ids.length} leads`} confirmLabel="Remove tag" allowCreate={false}
-        onPick={async (tagId) => { await api.post('/api/tags/remove-from-leads', { tag_ids: [tagId], lead_ids: ids }); qc.invalidateQueries({ queryKey: ['leads'] }); toast('Tag removed'); }} />
-      <StatusModal open={modal === 'status'} onClose={() => setModal(null)}
-        onPick={(s) => bulk.mutate(async () => { await api.patch('/api/leads/bulk-update-status', { lead_ids: ids, status: s }); toast('Status updated'); })} />
+      {canEdit && (
+        <>
+          <ImportWizard open={modal === 'import'} onClose={closeImport} />
+          <LeadFormModal open={modal === 'add'} onClose={() => setModal(null)} onSaved={(l) => setOpenLead(l.id)} />
+          <ManageListsModal open={modal === 'lists'} onClose={() => setModal(null)} />
+          <AddToCampaignModal open={modal === 'campaign'} onClose={() => setModal(null)} leadIds={ids} onDone={() => setSelected(new Set())} />
+          <TagPickerModal open={modal === 'tag-add'} onClose={() => setModal(null)} title={`Add tag to ${ids.length} leads`} confirmLabel="Add tag"
+            onPick={async (tagId) => { await api.post('/api/tags/attach-to-leads', { tag_ids: [tagId], lead_ids: ids }); qc.invalidateQueries({ queryKey: ['leads'] }); toast('Tag added'); }} />
+          <TagPickerModal open={modal === 'tag-remove'} onClose={() => setModal(null)} title={`Remove tag from ${ids.length} leads`} confirmLabel="Remove tag" allowCreate={false}
+            onPick={async (tagId) => { await api.post('/api/tags/remove-from-leads', { tag_ids: [tagId], lead_ids: ids }); qc.invalidateQueries({ queryKey: ['leads'] }); toast('Tag removed'); }} />
+          <StatusModal open={modal === 'status'} onClose={() => setModal(null)}
+            onPick={(s) => bulk.mutate(async () => { await api.patch('/api/leads/bulk-update-status', { lead_ids: ids, status: s }); toast('Status updated'); })} />
+        </>
+      )}
       <LeadDrawer leadId={openLead} onClose={() => setOpenLead(null)} />
     </Page>
   );

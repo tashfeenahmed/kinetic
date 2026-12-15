@@ -62,13 +62,13 @@ export function VariantStatsTable({ test, campaign, onPick, picking }: { test: A
 }
 
 /** A/B settings + live results for one step, shown in the sequence editor when the step has variants. */
-export function AbTestPanel({ campaign, stepId, config, onConfig, dirty, onChanged }: { campaign: Campaign; stepId?: number; config?: AbConfig | null; onConfig: (c: AbConfig) => void; dirty: boolean; onChanged: () => void }) {
+export function AbTestPanel({ campaign, stepId, config, onConfig, dirty, onChanged, readOnly }: { campaign: Campaign; stepId?: number; config?: AbConfig | null; onConfig: (c: AbConfig) => void; dirty: boolean; onChanged: () => void; readOnly?: boolean }) {
   const qc = useQueryClient();
   const { toast, confirm } = useUi();
   const tests = useAbTests(campaign.id);
   const test = tests.data?.find((t) => t.step_id === stepId);
   const cfg = config ?? { ...AB_DEFAULTS, enabled: false };
-  const set = (patch: Partial<AbConfig>) => onConfig({ ...cfg, ...patch });
+  const set = (patch: Partial<AbConfig>) => { if (readOnly) return; onConfig({ ...cfg, ...patch }); };
   const refresh = () => { qc.invalidateQueries({ queryKey: ['campaign', campaign.id] }); onChanged(); };
 
   const pick = useMutation({
@@ -82,6 +82,7 @@ export function AbTestPanel({ campaign, stepId, config, onConfig, dirty, onChang
     onError: (e) => toast(errorMessage(e), 'error'),
   });
   const onPick = async (id: number) => {
+    if (readOnly) return;
     if (dirty) { toast('Save the sequence first', 'error'); return; }
     const letter = test?.variants.find((v) => v.id === id)?.letter;
     if (await confirm({ title: `Pick variant ${letter} as the winner?`, message: 'The other variants are switched off and every remaining lead gets this one.', confirmLabel: 'Pick winner' })) pick.mutate(id);
@@ -100,41 +101,41 @@ export function AbTestPanel({ campaign, stepId, config, onConfig, dirty, onChang
               : test?.reason || 'Leads are split evenly across active variants.'}
           </div>
         </div>
-        {test?.status === 'decided' && (
+        {test?.status === 'decided' && !readOnly && (
           <Button size="sm" icon={<RotateCcw className="size-3.5" />} loading={reset.isPending} onClick={async () => {
             if (await confirm({ title: 'Reset this A/B test?', message: 'Switched-off variants are turned back on and the test starts again.', confirmLabel: 'Reset test' })) reset.mutate();
           }}>Reset test</Button>
         )}
       </div>
 
-      <Toggle checked={cfg.enabled} onChange={(v) => set({ enabled: v })} label="Pick the winner automatically" description="Two-proportion z-test of the leader against every other variant. Losers are switched off and the rest of the leads get the winner." />
+      <Toggle disabled={readOnly} checked={cfg.enabled} onChange={(v) => set({ enabled: v })} label="Pick the winner automatically" description="Two-proportion z-test of the leader against every other variant. Losers are switched off and the rest of the leads get the winner." />
       {cfg.enabled && (
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="text-[12px] text-slate-600">Winning metric
-            <Select className="mt-1 h-8 text-[13px]" value={cfg.metric} onChange={(e) => set({ metric: e.target.value as AbConfig['metric'] })}>
+            <Select disabled={readOnly} className="mt-1 h-8 text-[13px]" value={cfg.metric} onChange={(e) => set({ metric: e.target.value as AbConfig['metric'] })}>
               {Object.entries(METRIC_LABELS).map(([k, l]) => <option key={k} value={k} disabled={metricBlocked(k)}>{l}{metricBlocked(k) ? ' (tracking off)' : ''}</option>)}
             </Select>
           </label>
           <label className="text-[12px] text-slate-600">Min. sends per variant
-            <Input type="number" min={1} className="mt-1 h-8 text-[13px]" value={cfg.min_sends_per_variant} onChange={(e) => set({ min_sends_per_variant: Math.max(1, Number(e.target.value) || 1) })} />
+            <Input disabled={readOnly} type="number" min={1} className="mt-1 h-8 text-[13px]" value={cfg.min_sends_per_variant} onChange={(e) => set({ min_sends_per_variant: Math.max(1, Number(e.target.value) || 1) })} />
           </label>
           <label className="text-[12px] text-slate-600">Wait for replies (days)
-            <Input type="number" min={0} className="mt-1 h-8 text-[13px]" value={cfg.reply_wait_days} onChange={(e) => set({ reply_wait_days: Math.max(0, Number(e.target.value) || 0) })} />
+            <Input disabled={readOnly} type="number" min={0} className="mt-1 h-8 text-[13px]" value={cfg.reply_wait_days} onChange={(e) => set({ reply_wait_days: Math.max(0, Number(e.target.value) || 0) })} />
           </label>
           <label className="text-[12px] text-slate-600">Confidence
-            <Select className="mt-1 h-8 text-[13px]" value={cfg.confidence} onChange={(e) => set({ confidence: Number(e.target.value) })}>
+            <Select disabled={readOnly} className="mt-1 h-8 text-[13px]" value={cfg.confidence} onChange={(e) => set({ confidence: Number(e.target.value) })}>
               {[0.8, 0.9, 0.95, 0.99].map((c) => <option key={c} value={c}>{c * 100}%</option>)}
             </Select>
           </label>
           <label className="text-[12px] text-slate-600 sm:col-span-2">Who is tested
-            <Select className="mt-1 h-8 text-[13px]" value={cfg.pool} onChange={(e) => set({ pool: e.target.value as AbConfig['pool'] })}>
+            <Select disabled={readOnly} className="mt-1 h-8 text-[13px]" value={cfg.pool} onChange={(e) => set({ pool: e.target.value as AbConfig['pool'] })}>
               <option value="all">All leads until a winner is found</option>
               <option value="percent">A share of leads, then the winner to the rest</option>
             </Select>
           </label>
           {cfg.pool === 'percent' && (
             <label className="text-[12px] text-slate-600">Test share (%)
-              <Input type="number" min={1} max={100} className="mt-1 h-8 text-[13px]" value={cfg.test_percent} onChange={(e) => set({ test_percent: Math.min(100, Math.max(1, Number(e.target.value) || 1)) })} />
+              <Input disabled={readOnly} type="number" min={1} max={100} className="mt-1 h-8 text-[13px]" value={cfg.test_percent} onChange={(e) => set({ test_percent: Math.min(100, Math.max(1, Number(e.target.value) || 1)) })} />
             </label>
           )}
         </div>
@@ -142,10 +143,10 @@ export function AbTestPanel({ campaign, stepId, config, onConfig, dirty, onChang
 
       {test && test.variants.some((v) => v.sent > 0) && (
         <div className="-mx-4 overflow-x-auto border-t border-slate-100">
-          <VariantStatsTable test={test} campaign={campaign} onPick={stepId ? onPick : undefined} picking={pick.isPending} />
+          <VariantStatsTable test={test} campaign={campaign} onPick={!readOnly && stepId ? onPick : undefined} picking={pick.isPending} />
         </div>
       )}
-      {!stepId && <div className="text-xs text-slate-400">Save the sequence to see results and pick winners.</div>}
+      {!stepId && !readOnly && <div className="text-xs text-slate-400">Save the sequence to see results and pick winners.</div>}
     </div>
   );
 }

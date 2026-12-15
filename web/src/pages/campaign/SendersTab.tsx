@@ -7,6 +7,8 @@ import { fmtNumber } from '../../lib/format.ts';
 import { Badge, Button, Card, Checkbox, EmptyState, Input, Loading, Modal, Select, Table, Td, Th, useUi } from '../../components/ui.tsx';
 import { SenderStatus, providerLabel } from '../../components/status.tsx';
 import type { Campaign } from './types.ts';
+import { buildReturnToUrl } from './launchChecks.ts';
+import { ReadOnlyNotice, useCampaignPermissions } from './permissions.tsx';
 
 interface AttachedSender {
   id: number; name: string; email: string; status: string; daily_limit: number; provider: string; warmup_enabled: number; sent_in_campaign: number;
@@ -34,6 +36,7 @@ function AddSendersModal({ campaign, attached, onClose }: { campaign: Campaign; 
     .filter((s) => !tag || s.tags.some((t) => String(t.id) === tag));
   const all = rows.length > 0 && rows.every((r) => picked.has(r.id));
   const capacity = (senders.data ?? []).filter((s) => picked.has(s.id)).reduce((n, s) => n + s.campaign_capacity, 0);
+  const connectMailboxHref = buildReturnToUrl('/sender-emails', `/campaigns/${campaign.id}/sender-emails`);
 
   const add = useMutation({
     mutationFn: () => api.post(`/api/campaigns/${campaign.id}/attach-sender-emails`, { sender_email_ids: [...picked] }),
@@ -65,7 +68,9 @@ function AddSendersModal({ campaign, attached, onClose }: { campaign: Campaign; 
       <div className="max-h-80 overflow-y-auto rounded-lg border border-slate-200 scroll-thin">
         {senders.isLoading ? <Loading /> : rows.length === 0 ? (
           <div className="px-4 py-10 text-center text-sm text-slate-500">
-            {senders.data?.length ? 'No more mailboxes to add.' : <>No mailboxes yet. <Link to="/sender-emails" className="text-brand-600 hover:underline">Connect one</Link>.</>}
+            {senders.data?.length
+              ? 'No more mailboxes to add.'
+              : <>No mailboxes yet. <Link to={connectMailboxHref} className="text-brand-600 hover:underline">Connect one</Link>.</>}
           </div>
         ) : (
           <>
@@ -94,9 +99,16 @@ function AddSendersModal({ campaign, attached, onClose }: { campaign: Campaign; 
 export function SendersTab({ campaign }: { campaign: Campaign }) {
   const qc = useQueryClient();
   const { toast, confirm } = useUi();
+  const { isViewer } = useCampaignPermissions();
   const [adding, setAdding] = useState(false);
   const q = useQuery({ queryKey: ['campaign', campaign.id, 'senders'], queryFn: () => api.get(`/api/campaigns/${campaign.id}/sender-emails`).then((r) => r.data as AttachedSender[]) });
+  const allSenders = useQuery({
+    queryKey: ['sender-emails', 'all'],
+    queryFn: () => api.get('/api/sender-emails').then((r) => r.data as Sender[]),
+    enabled: !isViewer && (q.data?.length ?? 0) === 0,
+  });
   const remove = async (s: AttachedSender) => {
+    if (isViewer) return;
     if (!(await confirm({ title: `Remove ${s.email}?`, message: 'Leads assigned to this mailbox move to another one at their next step.', confirmLabel: 'Remove', danger: true }))) return;
     try {
       await api.del(`/api/campaigns/${campaign.id}/remove-sender-emails`, { sender_email_ids: [s.id] });
@@ -115,21 +127,92 @@ export function SendersTab({ campaign }: { campaign: Campaign }) {
   const breakdown = warmup > 0
     ? `mailbox limits ${fmtNumber(limits)} minus ${fmtNumber(warmup)} warmup, campaign limit ${fmtNumber(campaign.max_emails_per_day)}`
     : `mailbox limits ${fmtNumber(limits)}, campaign limit ${fmtNumber(campaign.max_emails_per_day)}`;
+  const connectMailboxHref = buildReturnToUrl('/sender-emails', `/campaigns/${campaign.id}/sender-emails`);
+  const noWorkspaceMailboxes = !isViewer && allSenders.data?.length === 0;
 
   return (
-    <Card
-      title={`${rows.length} sender email${rows.length === 1 ? '' : 's'}`}
-      description={rows.length ? `Up to ${fmtNumber(Math.min(capacity, campaign.max_emails_per_day))} emails/day from this campaign (${breakdown}).` : undefined}
-      actions={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add sender emails</Button>}
-      padded={false}
-    >
+    <Card padded={false}>
+      <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-4 sm:flex-row sm:items-start sm:justify-between sm:px-5">
+        <div className="min-w-0">
+          <h3 className="text-[15px] font-semibold text-slate-900">
+            {rows.length} sender email{rows.length === 1 ? '' : 's'}
+          </h3>
+          {rows.length > 0 && (
+            <p className="mt-0.5 text-[13px] text-slate-500">
+              Up to {fmtNumber(Math.min(capacity, campaign.max_emails_per_day))} emails/day from this campaign ({breakdown}).
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {isViewer ? (
+            <ReadOnlyNotice action="manage sender emails" />
+          ) : (
+            <>
+              <Link
+                to={connectMailboxHref}
+                className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-800 shadow-sm transition-colors hover:bg-slate-50"
+              >
+                Connect mailbox
+              </Link>
+              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add sender emails</Button>
+            </>
+          )}
+        </div>
+      </div>
+
       {rows.length === 0 ? (
-        <EmptyState icon={<AtSign className="size-5" />} title="No mailboxes attached" description="Attach the mailboxes this campaign should send from. More mailboxes = more volume at safe per-mailbox limits."
-          action={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add sender emails</Button>} />
+        isViewer ? (
+          <EmptyState
+            icon={<AtSign className="size-5" />}
+            title="No mailboxes attached"
+            description="You have view-only access in this workspace. Ask a workspace admin for editor permissions to attach mailboxes."
+          />
+        ) : (
+          <EmptyState
+            icon={<AtSign className="size-5" />}
+            title={noWorkspaceMailboxes ? 'No mailboxes connected yet' : 'No mailboxes attached'}
+            description={
+              noWorkspaceMailboxes
+                ? 'Connect a sender email first, then return here to attach it to this campaign.'
+                : 'Attach the mailboxes this campaign should send from. More mailboxes = more volume at safe per-mailbox limits.'
+            }
+            action={
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {noWorkspaceMailboxes ? (
+                  <Link
+                    to={connectMailboxHref}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-zinc-900 px-3.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-zinc-800"
+                  >
+                    <Plus className="size-4" />
+                    Connect a mailbox
+                  </Link>
+                ) : (
+                  <>
+                    <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add sender emails</Button>
+                    <Link
+                      to={connectMailboxHref}
+                      className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-800 shadow-sm transition-colors hover:bg-slate-50"
+                    >
+                      Connect new mailbox
+                    </Link>
+                  </>
+                )}
+              </div>
+            }
+          />
+        )
       ) : (
         <Table>
           <thead>
-            <tr><Th>Email</Th><Th>Status</Th><Th>Provider</Th><Th className="text-right">Daily limit</Th><Th className="text-right">For campaigns</Th><Th className="text-right">Sent in campaign</Th><Th /></tr>
+            <tr>
+              <Th>Email</Th>
+              <Th>Status</Th>
+              <Th>Provider</Th>
+              <Th className="text-right">Daily limit</Th>
+              <Th className="text-right">For campaigns</Th>
+              <Th className="text-right">Sent in campaign</Th>
+              {!isViewer && <Th />}
+            </tr>
           </thead>
           <tbody>
             {rows.map((s) => (
@@ -146,13 +229,15 @@ export function SendersTab({ campaign }: { campaign: Campaign }) {
                   {s.warmup_today > 0 && <div className="text-xs text-slate-500">{fmtNumber(s.warmup_today)} warmup</div>}
                 </Td>
                 <Td className="text-right tabular-nums">{fmtNumber(s.sent_in_campaign)}</Td>
-                <Td className="text-right"><Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} onClick={() => remove(s)}>Remove</Button></Td>
+                {!isViewer && (
+                  <Td className="text-right"><Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} onClick={() => remove(s)}>Remove</Button></Td>
+                )}
               </tr>
             ))}
           </tbody>
         </Table>
       )}
-      {adding && <AddSendersModal campaign={campaign} attached={new Set(rows.map((r) => r.id))} onClose={() => setAdding(false)} />}
+      {adding && !isViewer && <AddSendersModal campaign={campaign} attached={new Set(rows.map((r) => r.id))} onClose={() => setAdding(false)} />}
     </Card>
   );
 }

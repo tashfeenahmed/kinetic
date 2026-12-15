@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pause, Play, ShieldCheck } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.ts';
 import { Alert, Button, Card, Field, Input, Loading, Select, Toggle, cx, useUi } from '../../components/ui.tsx';
-import { usePhantoms, type CompanionSettings, type DaysMap } from './shared.tsx';
+import { useCompanionStatus, usePhantoms, type CompanionSettings, type DaysMap } from './shared.tsx';
 
 const DAYS: (keyof DaysMap)[] = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
@@ -12,6 +13,7 @@ export function Limits() {
   const qc = useQueryClient();
   const { toast } = useUi();
   const phantoms = usePhantoms();
+  const companion = useCompanionStatus();
   const settings = useQuery({ queryKey: ['automations', 'settings'], queryFn: () => api.get<{ data: CompanionSettings }>('/api/automations/settings').then((r) => r.data) });
   const [draft, setDraft] = useState<CompanionSettings | null>(null);
   useEffect(() => { if (settings.data) setDraft(structuredClone(settings.data)); }, [settings.data]);
@@ -33,26 +35,47 @@ export function Limits() {
   const set = (fn: (d: CompanionSettings) => void) => setDraft((d) => { const c = structuredClone(d!); fn(c); return c; });
   const num = (v: string) => (v === '' ? 0 : Math.max(0, Number(v)));
   const actions = Object.keys({ ...labels, ...draft.limits });
+  const devices = companion.data?.devices.length ?? 0;
+  const online = !!companion.data?.online;
+
+  const statusSummary = draft.paused
+    ? 'All automations are paused. No browser tasks or scheduled jobs will start until you resume.'
+    : companion.isSuccess && !devices
+      ? <>Global pause is off, but no browser is paired yet. Limits apply once you <Link to="/automations/extension" className="font-medium underline">pair the Companion</Link> (server exports still run).</>
+      : companion.isSuccess && !online
+        ? <>Global pause is off, and your paired browser is currently offline. Browser actions wait until Chrome is open (<Link to="/automations/extension" className="font-medium underline">check browser</Link>).</>
+        : 'Browser is online and automation dispatch is active. Pause everything instantly if something looks wrong.';
 
   return (
     <div className="space-y-6">
       <div className={cx('flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3 text-[13px]', draft.paused ? 'border-amber-200 bg-amber-50' : 'border-zinc-200 bg-white')}>
-        <ShieldCheck className="size-4 text-zinc-500" />
-        <span className="flex-1 text-zinc-700">{draft.paused ? 'Everything is paused: the extension takes no new tasks until you resume.' : 'Automations are running. Pause everything instantly if something looks wrong.'}</span>
+        <ShieldCheck className="size-4 shrink-0 text-zinc-500" />
+        <span className="min-w-0 flex-1 text-zinc-700">{statusSummary}</span>
         <Button variant={draft.paused ? 'primary' : 'danger'} size="sm" icon={draft.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
           loading={pauseAll.isPending} onClick={() => pauseAll.mutate(!draft.paused)}>{draft.paused ? 'Resume all' : 'Pause all'}</Button>
       </div>
 
-      <Card title="Daily and weekly limits" description="The server never hands out more work than these. LinkedIn restricts accounts that go much higher; defaults are conservative.">
+      <Card title="Daily and weekly browser limits" description="Applied to Companion browser automations and LinkedIn campaigns. Email campaign schedules live in Sending Schedule; Reddit reply projects always post manually.">
         <div className="divide-y divide-zinc-100">
-          <div className="grid grid-cols-[1fr_110px_110px] gap-3 pb-2 text-[11.5px] font-semibold uppercase tracking-wide text-zinc-400"><span>Action</span><span>Per day</span><span>Per week</span></div>
+          <div className="hidden grid-cols-[1fr_110px_110px] gap-3 pb-2 text-[11.5px] font-semibold uppercase tracking-wide text-zinc-400 sm:grid">
+            <span>Action</span><span>Per day</span><span>Per week</span>
+          </div>
           {actions.map((a) => {
             const l = draft.limits[a] ?? { daily: labels[a]?.daily ?? 0, weekly: labels[a]?.weekly ?? null };
             return (
-              <div key={a} className="grid grid-cols-[1fr_110px_110px] items-center gap-3 py-2 text-[13px]">
-                <span className="text-zinc-700">{labels[a]?.label ?? a}<span className="ml-2 text-[11.5px] text-zinc-400">{a}</span></span>
-                <Input type="number" min={0} value={l.daily} onChange={(e) => set((d) => { d.limits[a] = { ...l, daily: num(e.target.value) }; })} />
-                <Input type="number" min={0} placeholder="—" value={l.weekly ?? ''} onChange={(e) => set((d) => { d.limits[a] = { ...l, weekly: e.target.value === '' ? null : num(e.target.value) }; })} />
+              <div key={a} className="grid grid-cols-2 items-center gap-2 py-3 text-[13px] sm:grid-cols-[1fr_110px_110px] sm:gap-3 sm:py-2">
+                <span className="col-span-2 text-zinc-700 sm:col-span-1">
+                  {labels[a]?.label ?? a}
+                  <span className="ml-2 text-[11.5px] text-zinc-400">{a}</span>
+                </span>
+                <div>
+                  <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-400 sm:hidden">Per day</div>
+                  <Input type="number" min={0} aria-label={`${labels[a]?.label ?? a} per day`} value={l.daily} onChange={(e) => set((d) => { d.limits[a] = { ...l, daily: num(e.target.value) }; })} />
+                </div>
+                <div>
+                  <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-400 sm:hidden">Per week</div>
+                  <Input type="number" min={0} aria-label={`${labels[a]?.label ?? a} per week`} placeholder="—" value={l.weekly ?? ''} onChange={(e) => set((d) => { d.limits[a] = { ...l, weekly: e.target.value === '' ? null : num(e.target.value) }; })} />
+                </div>
               </div>
             );
           })}
@@ -85,7 +108,7 @@ export function Limits() {
       </Card>
 
       <Card title="Pacing" description="Randomised delays make activity look human. The extension also scrolls and pauses like a person.">
-        <div className="grid gap-3 sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           <Field label="Between actions, min (s)"><Input type="number" min={5} value={draft.delays.action_min_sec} onChange={(e) => set((d) => { d.delays.action_min_sec = num(e.target.value); })} /></Field>
           <Field label="Between actions, max (s)"><Input type="number" min={5} value={draft.delays.action_max_sec} onChange={(e) => set((d) => { d.delays.action_max_sec = num(e.target.value); })} /></Field>
           <Field label="Between pages, min (s)"><Input type="number" min={1} value={draft.delays.page_min_sec} onChange={(e) => set((d) => { d.delays.page_min_sec = num(e.target.value); })} /></Field>
@@ -95,7 +118,7 @@ export function Limits() {
         {draft.delays.action_min_sec > draft.delays.action_max_sec && <div className="mt-3"><Alert tone="yellow">The minimum delay is larger than the maximum.</Alert></div>}
       </Card>
 
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <Button onClick={() => settings.data && setDraft(structuredClone(settings.data))}>Reset</Button>
         <Button variant="primary" loading={save.isPending} onClick={() => { const { paused: _p, ...rest } = draft; save.mutate(rest); }}>Save settings</Button>
       </div>

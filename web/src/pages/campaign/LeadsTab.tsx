@@ -9,6 +9,7 @@ import { CampaignLeadStatus } from '../../components/status.tsx';
 import type { Campaign } from './types.ts';
 import { AddLeadsModal } from './AddLeadsModal.tsx';
 import { LeadPathDrawer } from './LeadPathDrawer.tsx';
+import { ReadOnlyNotice, useCampaignPermissions } from './permissions.tsx';
 
 interface CampaignLeadRow {
   id: number;
@@ -110,6 +111,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
   const [pathLead, setPathLead] = useState<number | null>(null);
   const qc = useQueryClient();
   const { toast, confirm } = useUi();
+  const { isViewer } = useCampaignPermissions();
 
   const list = useQuery({
     queryKey: ['campaign', campaign.id, 'leads', { search, status, page }],
@@ -126,6 +128,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
   };
 
   const act = async (kind: 'stop' | 'resume' | 'remove', ids: number[]) => {
+    if (isViewer) return;
     if (kind === 'remove' && !(await confirm({ title: `Remove ${ids.length} lead${ids.length === 1 ? '' : 's'} from this campaign?`, message: 'Their progress in this campaign is deleted. The leads stay in your workspace.', confirmLabel: 'Remove', danger: true }))) return;
     try {
       if (kind === 'stop') await api.post(`/api/campaigns/${campaign.id}/leads/stop-future-emails`, { lead_ids: ids });
@@ -164,6 +167,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
   });
 
   const verifyOne = async (leadId: number) => {
+    if (isViewer) return;
     setVerifyingId(leadId);
     try {
       const d = await api.post(`/api/leads/${leadId}/verify`, { force: true })
@@ -192,21 +196,28 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
   const openInTable = useOpenInTable();
   const ids = useMemo(() => [...selected], [selected]);
   const filtered = !!search || !!status;
+  const totalLeads = !filtered && list.data?.meta ? list.data.meta.total : (campaign.stats?.total_leads ?? 0);
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       <Card padded={false}>
-        <div className="flex items-center justify-between gap-3 px-6 py-5">
+        <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-5">
           <span className="text-[15px] font-medium text-slate-900">Filters and Search</span>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button onClick={() => setShowFilters((v) => !v)}>Toggle Filters</Button>
-            <Button icon={<ShieldCheck className="size-4" />} loading={verify.isPending} onClick={() => verify.mutate(undefined)} title="Verify unverified leads in this campaign and stop invalid addresses before sending">Verify leads</Button>
-            <Button icon={<Table2 className="size-4" />} loading={openInTable.isPending} onClick={() => openInTable.mutate({ campaign_id: campaign.id })} title="Open this campaign's leads as a table — enrich, research, watch outreach status">Open in table</Button>
-            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add leads</Button>
+            {isViewer ? (
+              <ReadOnlyNotice action="add or manage leads" />
+            ) : (
+              <>
+                <Button icon={<ShieldCheck className="size-4" />} loading={verify.isPending} onClick={() => verify.mutate(undefined)} title="Verify unverified leads in this campaign and stop invalid addresses before sending">Verify leads</Button>
+                {!filtered && <Button icon={<Table2 className="size-4" />} disabled={totalLeads === 0} loading={openInTable.isPending} onClick={() => openInTable.mutate({ campaign_id: campaign.id })} title="Create a table with all leads in this campaign">Create table from all leads ({fmtNumber(totalLeads)})</Button>}
+                <Button variant="primary" className="order-first sm:order-none" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add leads</Button>
+              </>
+            )}
           </div>
         </div>
         {showFilters && (
-          <div className="grid gap-3 border-t border-slate-100 px-6 py-4 sm:grid-cols-[1fr_220px]">
+          <div className="grid gap-3 border-t border-slate-100 px-4 py-4 sm:grid-cols-[1fr_220px] sm:px-6">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
               <Input className="pl-9" placeholder="Search name, email or company" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
@@ -218,7 +229,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
         )}
       </Card>
 
-      {selected.size > 0 && (
+      {!isViewer && selected.size > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-4 py-2.5 text-sm">
           <span className="font-medium text-brand-700">{selected.size} selected</span>
           <div className="flex-1" />
@@ -226,17 +237,23 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
           <Button size="sm" icon={<Ban className="size-3.5" />} onClick={() => act('stop', ids)}>Stop future emails</Button>
           <Button size="sm" icon={<Play className="size-3.5" />} onClick={() => act('resume', ids)}>Resume</Button>
           <Button size="sm" icon={<ArrowRightLeft className="size-3.5" />} onClick={() => setMoving(ids)}>Move</Button>
-          <Button size="sm" icon={<Table2 className="size-3.5" />} onClick={() => openInTable.mutate({ lead_ids: ids, name: `${campaign.name} · ${ids.length} leads` })}>Open in table</Button>
+          <Button size="sm" variant="primary" icon={<Table2 className="size-3.5" />} loading={openInTable.isPending} onClick={() => openInTable.mutate({ lead_ids: ids, name: `${campaign.name} · ${ids.length} leads` })}>Create table from {ids.length} selected</Button>
           <Button size="sm" variant="danger" icon={<Trash2 className="size-3.5" />} onClick={() => act('remove', ids)}>Remove</Button>
           <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>Clear</Button>
         </div>
       )}
 
-      <div>
+      <div className="min-w-0">
         {list.isLoading ? <Loading /> : rows.length === 0 ? (
           <Card>
             {filtered ? (
               <EmptyState icon={<Search className="size-5" />} title="No leads match these filters" />
+            ) : isViewer ? (
+              <EmptyState
+                icon={<Users className="size-5" />}
+                title="No leads in this campaign yet"
+                description="You have view-only access in this workspace. Ask a workspace admin for editor permissions to add leads."
+              />
             ) : (
               <EmptyState icon={<Users className="size-5" />} title="No leads in this campaign yet" description="Add existing leads, a lead list, or import a CSV. Each lead goes through the sequence one step at a time."
                 action={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add leads</Button>} />
@@ -247,7 +264,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
             <Table>
               <thead>
                 <tr>
-                  <Th className="w-10 pl-0"><Checkbox checked={allOnPage} indeterminate={!allOnPage && rows.some((r) => selected.has(r.id))} onChange={toggleAll} label="Select all" /></Th>
+                  {!isViewer && <Th className="w-10 pl-0"><Checkbox checked={allOnPage} indeterminate={!allOnPage && rows.some((r) => selected.has(r.id))} onChange={toggleAll} label="Select all" /></Th>}
                   <Th>Lead</Th>
                   <Th>Status</Th>
                   <Th>Tags</Th>
@@ -255,21 +272,21 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
                   <Th>Sent</Th>
                   <Th>Opens</Th>
                   <Th>Replies</Th>
-                  <Th>Manage</Th>
+                  <Th>{isViewer ? 'Path' : 'Manage'}</Th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.campaign_lead_id} className={selected.has(r.id) ? 'bg-brand-50/40' : 'hover:bg-slate-50/60'}>
-                    <Td className="pl-0"><Checkbox checked={selected.has(r.id)} onChange={(v) => setSelected((s) => { const n = new Set(s); v ? n.add(r.id) : n.delete(r.id); return n; })} label={`Select ${r.email}`} /></Td>
+                  <tr key={r.campaign_lead_id} className={!isViewer && selected.has(r.id) ? 'bg-brand-50/40' : 'hover:bg-slate-50/60'}>
+                    {!isViewer && <Td className="pl-0"><Checkbox checked={selected.has(r.id)} onChange={(v) => setSelected((s) => { const n = new Set(s); v ? n.add(r.id) : n.delete(r.id); return n; })} label={`Select ${r.email}`} /></Td>}
                     <Td>
                       <div className="font-medium text-slate-900">{fullName(r) === r.email ? r.email.split('@')[0] : fullName(r)}</div>
-                      <div className="flex items-center gap-1.5 text-[13px] text-slate-500">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[13px] text-slate-500">
                         <span>{r.email}</span>
                         {r.lead_status === 'verified' && <Badge tone="green">Verified</Badge>}
                         {r.lead_status === 'risky' && <Badge tone="yellow">Risky</Badge>}
                         {(r.lead_status === 'unverified' || r.lead_status === 'unknown') && <Badge tone="gray">Not verified</Badge>}
-                        {(r.lead_status === 'unverified' || r.lead_status === 'unknown' || r.lead_status === 'risky') && (
+                        {!isViewer && (r.lead_status === 'unverified' || r.lead_status === 'unknown' || r.lead_status === 'risky') && (
                           <button
                             type="button"
                             disabled={verifyingId !== null || verify.isPending}
@@ -301,17 +318,21 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
                     <Td className="tabular-nums">{fmtNumber(r.opens)}</Td>
                     <Td className="tabular-nums">{fmtNumber(r.replies)}</Td>
                     <Td>
-                      <Menu
-                        trigger={(toggle) => <Button size="sm" onClick={toggle}>Manage</Button>}
-                        items={[
-                          { label: 'Stop future emails', icon: <Ban className="size-4" />, onClick: () => act('stop', [r.id]), disabled: !['pending', 'in_sequence'].includes(r.status) },
-                          { label: 'Resume sequence', icon: <Play className="size-4" />, onClick: () => act('resume', [r.id]), disabled: !['stopped', 'paused', 'replied'].includes(r.status) },
-                          { label: 'View path', icon: <GitBranch className="size-4" />, onClick: () => setPathLead(r.id) },
-                          { label: 'Move to another campaign', icon: <ArrowRightLeft className="size-4" />, onClick: () => setMoving([r.id]) },
-                          'divider',
-                          { label: 'Remove from campaign', icon: <Trash2 className="size-4" />, danger: true, onClick: () => act('remove', [r.id]) },
-                        ]}
-                      />
+                      {isViewer ? (
+                        <Button size="sm" icon={<GitBranch className="size-3.5" />} onClick={() => setPathLead(r.id)}>View path</Button>
+                      ) : (
+                        <Menu
+                          trigger={(toggle) => <Button size="sm" onClick={toggle}>Manage</Button>}
+                          items={[
+                            { label: 'Stop future emails', icon: <Ban className="size-4" />, onClick: () => act('stop', [r.id]), disabled: !['pending', 'in_sequence'].includes(r.status) },
+                            { label: 'Resume sequence', icon: <Play className="size-4" />, onClick: () => act('resume', [r.id]), disabled: !['stopped', 'paused', 'replied'].includes(r.status) },
+                            { label: 'View path', icon: <GitBranch className="size-4" />, onClick: () => setPathLead(r.id) },
+                            { label: 'Move to another campaign', icon: <ArrowRightLeft className="size-4" />, onClick: () => setMoving([r.id]) },
+                            'divider',
+                            { label: 'Remove from campaign', icon: <Trash2 className="size-4" />, danger: true, onClick: () => act('remove', [r.id]) },
+                          ]}
+                        />
+                      )}
                     </Td>
                   </tr>
                 ))}
@@ -322,9 +343,16 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
         )}
       </div>
 
-      {adding && <AddLeadsModal campaign={campaign} onClose={() => setAdding(false)} onDone={refresh} />}
+      {!isViewer && filtered && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
+          <span>Select rows above to copy only those leads. This button copies the full campaign.</span>
+          <Button size="sm" icon={<Table2 className="size-3.5" />} disabled={totalLeads === 0} loading={openInTable.isPending} onClick={() => openInTable.mutate({ campaign_id: campaign.id })} title="Create a table with all leads in this campaign (ignores active filters)">Create table from all leads ({fmtNumber(totalLeads)})</Button>
+        </div>
+      )}
+
+      {adding && !isViewer && <AddLeadsModal campaign={campaign} onClose={() => setAdding(false)} onDone={refresh} />}
       {pathLead && <LeadPathDrawer campaign={campaign} leadId={pathLead} onClose={() => setPathLead(null)} />}
-      {moving && <MoveModal campaign={campaign} leadIds={moving} onClose={() => setMoving(null)} onDone={refresh} />}
+      {moving && !isViewer && <MoveModal campaign={campaign} leadIds={moving} onClose={() => setMoving(null)} onDone={refresh} />}
     </div>
   );
 }

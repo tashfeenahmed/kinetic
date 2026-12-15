@@ -1,13 +1,43 @@
-import { useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link, NavLink, useLocation } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, ExternalLink, KeyRound, Plus, Send, Trash2, Webhook } from 'lucide-react';
+import { BookOpen, Code2, ExternalLink, HelpCircle, KeyRound, Plus, Puzzle, Send, Trash2, Webhook } from 'lucide-react';
 import { api, errorMessage } from '../lib/api.ts';
 import { fmtDateTime, fmtRelative } from '../lib/format.ts';
 import { Page, PageHeader } from '../components/Layout.tsx';
 import {
-  Alert, Badge, Button, Card, Checkbox, CopyText, Drawer, EmptyState, Field, Input, Loading, Menu, Modal, Pagination, Select, Table, Td, Th, useUi,
+  Alert, Badge, Button, Card, Checkbox, CopyText, Drawer, EmptyState, Field, Input, Loading, Menu, Modal, Pagination, Select, Table, Td, Th, cx, useUi,
 } from '../components/ui.tsx';
+
+const DEV_SHORTCUTS = [
+  { to: '/developers/docs', label: 'Documentation', icon: BookOpen },
+  { to: '/developers/api', label: 'Developer API', icon: Code2 },
+  { to: '/developers/webhooks', label: 'Webhooks & Listeners', icon: Webhook },
+  { to: '/help', label: 'Help & Support', icon: HelpCircle },
+  { to: '/integrations', label: 'Integrations', icon: Puzzle },
+];
+
+function DeveloperNav() {
+  return (
+    <nav aria-label="Help and developer shortcuts" className="mb-6 flex flex-wrap gap-1.5">
+      {DEV_SHORTCUTS.map((item) => (
+        <NavLink
+          key={item.to}
+          to={item.to}
+          className={({ isActive }) => cx(
+            'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[13px] font-medium transition-colors',
+            isActive
+              ? 'border-slate-900 bg-slate-900 text-white'
+              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900',
+          )}
+        >
+          <item.icon className="size-3.5" />
+          {item.label}
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
 
 function Code({ children }: { children: string }) {
   return <pre className="overflow-x-auto rounded-lg bg-slate-900 p-4 text-[12.5px] leading-relaxed text-slate-100 scroll-thin"><code>{children}</code></pre>;
@@ -18,7 +48,7 @@ function Code({ children }: { children: string }) {
 // ---------------------------------------------------------------------------
 function DocSection({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section id={id} className="scroll-mt-6 border-b border-slate-100 pb-8">
+    <section id={id} tabIndex={-1} className="scroll-mt-10 border-b border-slate-100 pb-8 outline-none">
       <h2 className="mb-3 text-lg font-semibold text-slate-900">{title}</h2>
       <div className="space-y-3 text-[14.5px] leading-relaxed text-slate-700">{children}</div>
     </section>
@@ -34,9 +64,23 @@ const TOC = [
 ] as const;
 
 export function DocsPage() {
+  const { hash } = useLocation();
+  useEffect(() => {
+    const id = hash.replace(/^#/, '');
+    if (!id) return;
+    const raf = requestAnimationFrame(() => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.scrollIntoView({ block: 'start', behavior: 'auto' });
+      el.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [hash]);
+
   return (
     <Page>
       <PageHeader title="Documentation" subtitle="Everything you need to run Kinetic: tables, enrichment, signals and cold email." />
+      <DeveloperNav />
       <div className="flex gap-10">
         <nav className="sticky top-6 hidden h-fit w-56 shrink-0 lg:block">
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">On this page</div>
@@ -61,7 +105,7 @@ export function DocsPage() {
               <li><b>Signals</b> watch hiring, news, Hacker News, SEC filings, government contracts, tech stack, page changes, GitHub and new subdomains on a schedule; changes appear in <Link className="text-brand-600 underline" to="/signals">Signals</Link>.</li>
               <li><b>Actions</b> post to Slack, webhooks, HubSpot, Salesforce — or into your campaigns.</li>
             </ul>
-            <p>Use <span className="font-mono text-sm">{'{{Column}}'}</span> in any input. Auto-run columns re-run when their inputs change; <span className="font-mono text-sm">changed("Column")</span> in a run-if turns them into alerts. Provider keys live in the <Link className="text-brand-600 underline" to="/integrations">Integrations</Link> page.</p>
+            <p>Use <span className="font-mono text-sm">{'{{Column}}'}</span> in any input. Auto-run columns re-run when their inputs change; <span className="font-mono text-sm">changed("Column")</span> in a run-if turns them into alerts. Provider keys live on <Link className="text-brand-600 underline" to="/integrations#providers">Integrations</Link> (or jump straight to <Link className="text-brand-600 underline" to="/integrations#ai">AI keys</Link>).</p>
           </DocSection>
           <DocSection id="tables-outreach" title="Tables → campaigns → replies">
             <ol className="list-decimal space-y-1.5 pl-5">
@@ -74,7 +118,7 @@ export function DocsPage() {
           </DocSection>
           <DocSection id="mailboxes" title="Connecting mailboxes">
             <p><b>Google Workspace / Gmail:</b> turn on 2-Step Verification, create an app password at <span className="font-mono text-sm">myaccount.google.com/apppasswords</span>, make sure IMAP is enabled, then add the account with the Google option. No Google approval is needed.</p>
-            <p><b>Microsoft 365:</b> register your own app in Microsoft Entra (Integrations page explains the steps), grant admin consent in your tenant, then use “Sign in with Microsoft”. Microsoft is turning password SMTP off by default, so OAuth is the reliable option.</p>
+            <p><b>Microsoft 365:</b> register your own app in Microsoft Entra (<Link className="text-brand-600 underline" to="/integrations#mailboxes">Integrations → Mailbox sign-in</Link> explains the steps), grant admin consent in your tenant, then use “Sign in with Microsoft”. Microsoft is turning password SMTP off by default, so OAuth is the reliable option.</p>
             <p><b>Other providers:</b> enter the IMAP and SMTP servers. Every account is tested over SMTP and IMAP before it is saved.</p>
             <p>Keep daily limits around 30–50 emails per mailbox. Spread volume across more mailboxes instead of raising limits.</p>
           </DocSection>
@@ -118,11 +162,11 @@ export function DocsPage() {
               <li>30–50 emails per mailbox per day, 2–3 mailboxes per domain.</li>
               <li>Plain text, no tracking pixel, few links in the first email.</li>
               <li>Verify your lists; keep bounces under 2% and spam complaints under 0.3%.</li>
-              <li>Run inbox placement tests before big launches.</li>
+              <li>Run inbox placement tests before big launches (<Link className="text-brand-600 underline" to="/integrations#seeds">configure seed inboxes</Link>).</li>
             </ul>
           </DocSection>
           <DocSection id="ips" title="Sending IPs">
-            <p>Mail is delivered by Google or Microsoft, so their IPs do the sending. What you control is the address your server logs in from. Add a static IP or SOCKS5 proxy in <Link className="text-brand-600 underline" to="/integrations">Integrations</Link> and assign mailboxes to it (about 30 per IP). Never change a mailbox's IP once it is in use.</p>
+            <p>Mail is delivered by Google or Microsoft, so their IPs do the sending. What you control is the address your server logs in from. Add a static IP or SOCKS5 proxy in <Link className="text-brand-600 underline" to="/integrations#sending">Integrations</Link> and assign mailboxes to it (about 30 per IP). Never change a mailbox's IP once it is in use.</p>
           </DocSection>
           <DocSection id="api" title="API & webhooks">
             <p>Everything in the app is available over a REST API. Create a token on the <Link className="text-brand-600 underline" to="/developers/api">Developer API</Link> page and browse the <a className="text-brand-600 underline" href="/api/reference" target="_blank" rel="noreferrer">API reference</a>. Subscribe to events on <Link className="text-brand-600 underline" to="/developers/webhooks">Webhooks & Listeners</Link>.</p>
@@ -168,6 +212,7 @@ export function DeveloperApiPage() {
           <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New API token</Button>
         </>}
       />
+      <DeveloperNav />
       {created && (
         <div className="mb-6">
           <Alert tone="green" title="Copy your new token now — it won't be shown again">
@@ -357,6 +402,7 @@ export function WebhooksPage() {
     <Page>
       <PageHeader title="Webhooks & Listeners" subtitle="Get notified the moment something happens — replies, interest, bounces, unsubscribes and more."
         actions={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing(null)}>New webhook</Button>} />
+      <DeveloperNav />
 
       <Card title="Endpoints" padded={false}>
         {hooks.isLoading ? <Loading /> : hooks.data?.length === 0 ? (

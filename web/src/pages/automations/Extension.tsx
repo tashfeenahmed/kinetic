@@ -29,15 +29,22 @@ export function Extension() {
   if (!s) return <Alert tone="red">Could not load the extension status.</Alert>;
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
+    <div className="grid min-w-0 gap-6 lg:grid-cols-[1fr_380px]">
       <CompanionGuide open={guide} onClose={() => setGuide(false)} />
-      <div className="space-y-6">
-        <Card title="Install Kinetic Companion" description="A Chrome extension that runs your automations inside your own logged-in browser, at human pace. Kinetic never sees your LinkedIn password or cookies." actions={<Button variant="primary" onClick={() => setGuide(true)}>Show me step by step</Button>}>
+      <div className="min-w-0 space-y-6">
+        <Card className="min-w-0">
+          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <h3 className="text-[15px] font-semibold text-slate-900">Install Kinetic Companion</h3>
+              <p className="mt-0.5 text-[13px] text-slate-500">A Chrome extension that runs your automations inside your own logged-in browser, at human pace. Kinetic never sees your LinkedIn password or cookies.</p>
+            </div>
+            <Button variant="primary" className="w-fit shrink-0" onClick={() => setGuide(true)}>Show me step by step</Button>
+          </div>
           <ol className="space-y-4 text-[13.5px]">
             <Step n={1} title="Download the extension">
               {s.extension.available
-                ? <a href={s.extension.download_url} download><Button variant="primary" icon={<Download className="size-4" />}>Download kinetic-companion.zip{s.extension.version ? ` (v${s.extension.version})` : ''}</Button></a>
-                : <Alert tone="yellow">The extension hasn't been built on this server yet. Run <code className="rounded bg-white/70 px-1">npm run build:extension</code> and reload.</Alert>}
+                ? <div className="flex flex-wrap items-center gap-2"><a href={s.extension.download_url} download className="max-w-full"><Button variant="primary" className="h-auto min-h-9 max-w-full whitespace-normal py-1.5" icon={<Download className="size-4 shrink-0" />}>Download extension</Button></a><span className="break-all font-mono text-xs text-zinc-500">kinetic-companion.zip{s.extension.version ? ` (v${s.extension.version})` : ''}</span></div>
+                : <Alert tone="yellow">The extension hasn't been built on this server yet. Run <code className="break-all rounded bg-white/70 px-1">npm run build:extension</code> and reload.</Alert>}
             </Step>
             <Step n={2} title="Load it in Chrome (or Edge, Brave, Arc)">
               Unzip the file, open <CopyText value="chrome://extensions" />, switch on <b>Developer mode</b> (top right), then click <b>Load unpacked</b> and pick the unzipped folder — or simply drag the zip onto that page.
@@ -49,13 +56,13 @@ export function Extension() {
                 <CopyText value={code?.kinetic_url ?? s.kinetic_url} />
                 <div className="mb-1 mt-3 text-[11.5px] font-semibold uppercase tracking-wide text-zinc-400">Pairing code</div>
                 {code && left > 0 ? (
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono text-2xl font-semibold tracking-[0.2em] text-zinc-900">{code.code}</span>
+                  <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                    <span className="font-mono text-xl font-semibold tracking-[0.2em] text-zinc-900 sm:text-2xl">{code.code}</span>
                     <CopyText value={code.code} />
                     <span className="text-[12px] text-zinc-500">expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</span>
                   </div>
                 ) : (
-                  <Button icon={<KeyRound className="size-4" />} loading={pair.isPending} onClick={() => pair.mutate()}>{code ? 'Code expired — generate a new one' : 'Generate pairing code'}</Button>
+                  <Button className="h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left" icon={<KeyRound className="size-4 shrink-0" />} loading={pair.isPending} onClick={() => pair.mutate()}>{code ? 'Code expired — new code' : 'Generate pairing code'}</Button>
                 )}
                 <p className="mt-2 text-[12px] text-zinc-500">Or paste an API token from Developers → Developer API instead of a code.</p>
               </div>
@@ -71,8 +78,8 @@ export function Extension() {
         </Alert>
       </div>
 
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
+      <div className="min-w-0 space-y-3">
+        <div className="flex items-center justify-between gap-2">
           <h3 className="text-[14px] font-semibold text-zinc-900">Paired browsers</h3>
           <Badge tone={s.online ? 'green' : 'gray'} dot>{s.online ? 'Online' : 'Offline'}</Badge>
         </div>
@@ -88,7 +95,7 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   return (
     <li className="flex gap-3">
       <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-[12px] font-semibold text-white">{n}</span>
-      <div className="min-w-0 flex-1"><div className="mb-1 font-medium text-zinc-900">{title}</div><div className="text-zinc-600">{children}</div></div>
+      <div className="min-w-0 flex-1"><div className="mb-1 font-medium text-zinc-900">{title}</div><div className="break-words text-zinc-600">{children}</div></div>
     </li>
   );
 }
@@ -108,10 +115,10 @@ function DeviceCard({ d, onChange }: { d: Device; onChange: () => void }) {
   };
   const pauses = Object.entries(d.site_pauses ?? {}).filter(([, until]) => until && Date.parse(until) > Date.now());
   return (
-    <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 text-[13px]">
+    <div className="min-w-0 rounded-2xl border border-zinc-200 bg-white p-3.5 text-[13px]">
       <div className="flex items-center gap-2">
-        <span className={cx('size-2 rounded-full', d.online ? 'bg-emerald-500' : 'bg-zinc-300')} />
-        <span className="flex-1 truncate font-medium text-zinc-900">{d.name}</span>
+        <span className={cx('size-2 shrink-0 rounded-full', d.online ? 'bg-emerald-500' : 'bg-zinc-300')} />
+        <span className="min-w-0 flex-1 truncate font-medium text-zinc-900">{d.name}</span>
         {d.paused && <Badge tone="yellow">Paused</Badge>}
       </div>
       <div className="mt-1 text-[12px] text-zinc-500">{d.version ? `v${d.version} · ` : ''}seen {fmtRelative(d.last_seen_at)}</div>
@@ -120,13 +127,13 @@ function DeviceCard({ d, onChange }: { d: Device; onChange: () => void }) {
         {SITES.map((site) => <Badge key={site} tone={d.accounts?.[site] ? 'green' : 'gray'}>{site}{d.accounts?.[site] ? ' ✓' : ''}</Badge>)}
       </div>
       {pauses.map(([site, until]) => (
-        <div key={site} className="mt-2 flex items-center gap-2 rounded-md bg-amber-50 px-2 py-1 text-[12px] text-amber-800">
-          <span className="flex-1">{site} paused by a safety stop until {fmtRelative(until)}</span>
-          <button onClick={() => patch.mutate({ clear_site_pause: site })} className="inline-flex items-center gap-0.5 font-medium hover:underline"><X className="size-3" />Clear</button>
+        <div key={site} className="mt-2 flex flex-wrap items-center gap-2 rounded-md bg-amber-50 px-2 py-1 text-[12px] text-amber-800">
+          <span className="min-w-0 flex-1">{site} paused by a safety stop until {fmtRelative(until)}</span>
+          <button onClick={() => patch.mutate({ clear_site_pause: site })} className="inline-flex shrink-0 items-center gap-0.5 font-medium hover:underline"><X className="size-3" />Clear</button>
         </div>
       ))}
-      {d.last_error && <div className="mt-2 text-[12px] text-red-600">{d.last_error}</div>}
-      <div className="mt-3 flex gap-2">
+      {d.last_error && <div className="mt-2 break-words text-[12px] text-red-600">{d.last_error}</div>}
+      <div className="mt-3 flex flex-wrap gap-2">
         <Button size="sm" icon={d.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />} onClick={() => patch.mutate({ paused: !d.paused })}>{d.paused ? 'Resume' : 'Pause'}</Button>
         <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} onClick={unpair}>Unpair</Button>
       </div>
