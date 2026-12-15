@@ -107,6 +107,9 @@ describe('GET /api/gtm/signals pagination & filtering', () => {
       data: { diagnostic: 'Mailbox unavailable' },
     });
 
+    const empty = await env.api('GET', '/api/gtm/signals?limit=0');
+    expect(empty.status).toBe(200);
+    expect(empty.body).toEqual([]);
     const full = await env.api('GET', '/api/gtm/signals');
     expect(full.status).toBe(200);
     expect(Array.isArray(full.body)).toBe(true);
@@ -472,7 +475,7 @@ describe('GET /api/gtm/signals pagination & filtering', () => {
       '/api/gtm/signals?source=invalid',
       '/api/gtm/signals?days=0',
       '/api/gtm/signals?days=-7',
-      '/api/gtm/signals?limit=0',
+      '/api/gtm/signals?limit=-1',
       '/api/gtm/signals?limit=1000',
     ]) {
       const res = await env.api('GET', badUrl);

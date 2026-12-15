@@ -9,7 +9,7 @@ const labels: Record<string, string> = {
 };
 
 export const signalsQuery = z.object({
-  limit: z.coerce.number().int().min(1).max(500).optional(),
+  limit: z.coerce.number().int().min(0).max(500).optional(),
   page: z.coerce.number().int().min(1).max(100_000).optional(),
   per_page: z.coerce.number().int().min(1).max(200).optional(),
   source: z.enum(['all', 'outreach', 'table']).optional(),
