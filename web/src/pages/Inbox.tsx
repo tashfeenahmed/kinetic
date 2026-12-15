@@ -266,29 +266,30 @@ export function InboxPage() {
   const toggleChecked = (id: number, v: boolean) => setChecked((s) => { const n = new Set(s); if (v) n.add(id); else n.delete(id); return n; });
 
   return (
-    <div className="flex h-full min-h-0 bg-white">
+    <div className="flex h-full min-h-0 bg-[#f2f3f5] p-2.5 sm:p-4">
+      <div className="panel-card flex min-h-0 flex-1 overflow-hidden rounded-[23px] bg-white">
       {/* Folders & filters */}
-      <aside style={{ width: folderPane.width }} className={cx('shrink-0 flex-col overflow-y-auto px-2 py-3 scroll-thin', detailOpen ? 'hidden xl:flex' : 'hidden md:flex')}>
+      <aside style={{ width: folderPane.width }} className={cx('shrink-0 flex-col overflow-y-auto px-3 py-3.5 scroll-thin', detailOpen ? 'hidden xl:flex' : 'hidden md:flex')}>
         <button onClick={() => setComposing(true)}
-          className="mb-3 flex h-8 items-center justify-center gap-2 rounded-[7px] bg-zinc-900 px-3 text-[13px] font-medium text-white hover:bg-zinc-800">
+          className="mb-3 flex h-9 items-center justify-center gap-2 rounded-[13px] bg-[#354fe7] px-3 text-[13px] font-semibold text-white transition-colors hover:bg-[#243dce]">
           <PenSquare className="size-3.5" /> Compose
         </button>
-        <nav className="flex flex-col gap-px">
+        <nav className="flex flex-col gap-0.5">
           {FOLDERS.map((f) => {
             const Icon = f.icon;
             const active = folder === f.id;
             return (
               <button key={f.id} onClick={() => switchFolder(f.id)}
-                className={cx('flex h-8 items-center gap-2.5 rounded-[7px] px-2 text-[13px] transition-colors', active ? 'bg-zinc-100 font-medium text-zinc-900' : 'text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900')}>
+                className={cx('flex h-9 items-center gap-2.5 rounded-[12px] px-2.5 text-[13px] transition-colors', active ? 'bg-[#e8edff] font-semibold text-[#243fcb]' : 'font-medium text-zinc-600 hover:bg-[#f2f3f5] hover:text-zinc-900')}>
                 <Icon className="size-4 shrink-0" strokeWidth={1.75} />
                 <span className="flex-1 truncate text-left">{f.label}</span>
-                {f.id === 'inbox' && !!counts.data?.unread_inbox && <span className="text-[11.5px] font-semibold text-brand-600">{counts.data.unread_inbox}</span>}
+                {f.id === 'inbox' && !!counts.data?.unread_inbox && <span className={cx('text-[11.5px] font-semibold', active ? 'text-[#243fcb]' : 'text-[#354fe7]')}>{counts.data.unread_inbox}</span>}
               </button>
             );
           })}
         </nav>
         <div className="px-2 pb-1.5 pt-5 text-[11px] font-semibold uppercase tracking-[.06em] text-zinc-400">Filters</div>
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-2">
           {folder !== 'sent' && (
             <FilterSelect value={status} onChange={(v) => updateParams({ status: v })} placeholder="Any status" ariaLabel="Status filter">
               <StatusOptions />
@@ -306,7 +307,7 @@ export function InboxPage() {
             </FilterSelect>
           )}
           {filtered && (
-            <button type="button" onClick={clearFilters} className="flex h-7 items-center gap-1.5 px-2 text-[12.5px] text-zinc-500 hover:text-zinc-900">
+            <button type="button" onClick={clearFilters} className="flex h-8 items-center gap-1.5 rounded-[11px] px-2.5 text-[12.5px] font-medium text-zinc-500 transition-colors hover:bg-[#f2f3f5] hover:text-zinc-900">
               <X className="size-3.5" /> Clear filters
             </button>
           )}
@@ -317,15 +318,15 @@ export function InboxPage() {
       {/* Thread list */}
       <section style={{ '--list-w': `${listPane.width}px` } as CSSProperties}
         className={cx('min-h-0 w-full flex-col lg:w-[var(--list-w)] lg:shrink-0', detailOpen ? 'hidden lg:flex' : 'flex')}>
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-slate-200 px-3">
+        <div className="flex h-14 shrink-0 items-center gap-2 border-b border-slate-100 px-3.5">
           {/* Folder switch for small screens */}
-          <select aria-label="Folder" className="h-8 rounded-md bg-transparent px-1 text-[13px] font-medium text-zinc-900 outline-none md:hidden" value={folder} onChange={(e) => switchFolder(e.target.value as Folder)}>
+          <select aria-label="Folder" className="h-9 rounded-[13px] bg-[#f2f3f5] px-2.5 text-[13px] font-medium text-zinc-900 outline-none md:hidden" value={folder} onChange={(e) => switchFolder(e.target.value as Folder)}>
             {FOLDERS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
           </select>
           <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-zinc-400" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-400" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={folder === 'sent' ? 'Search sent' : 'Search threads'}
-              className="h-8 w-full rounded-md bg-transparent pl-7 pr-2 text-[13px] text-zinc-900 outline-none placeholder:text-zinc-400 hover:bg-zinc-50 focus:bg-zinc-50" />
+              className="h-9 w-full rounded-[13px] bg-[#f2f3f5] pl-8 pr-3 text-[13px] text-zinc-900 outline-none placeholder:text-zinc-400 transition-colors hover:bg-[#e9ebf0] focus:bg-[#f2f3f5] focus-visible:ring-2 focus-visible:ring-[#354fe7]" />
           </div>
           <button
             type="button"
@@ -333,15 +334,15 @@ export function InboxPage() {
             aria-label="Filters"
             title="Filters"
             className={cx(
-              'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium transition-colors',
+              'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[13px] px-2.5 text-[12.5px] font-medium transition-colors',
               detailOpen ? 'xl:hidden' : 'md:hidden',
-              sheetFilterCount > 0 ? 'bg-brand-50 text-brand-700 hover:bg-brand-100' : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900',
+              sheetFilterCount > 0 ? 'bg-[#e8edff] text-[#243fcb] hover:bg-[#dce3ff]' : 'bg-[#f2f3f5] text-zinc-700 hover:bg-[#e4e6ec] hover:text-zinc-900',
             )}
           >
             <SlidersHorizontal className="size-3.5" />
             <span>Filters</span>
             {sheetFilterCount > 0 && (
-              <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-brand-600 px-1 text-[10.5px] font-semibold text-white">
+              <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-[#354fe7] px-1 text-[10.5px] font-semibold text-white">
                 {sheetFilterCount}
               </span>
             )}
@@ -350,7 +351,7 @@ export function InboxPage() {
           {checked.size > 0 && <span className="shrink-0 text-[12px] text-zinc-600">{checked.size} selected</span>}
           {checked.size > 0 && aiStatus.data?.active && (
             <button onClick={() => resort.mutate([...checked])} disabled={resort.isPending} title="Classify the selected conversations again with AI (your manual labels are kept)"
-              className="flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50">
+              className="flex h-8 shrink-0 items-center gap-1 rounded-[11px] bg-[#f2f3f5] px-2 text-[12px] font-medium text-zinc-700 hover:bg-[#e4e6ec] hover:text-zinc-900 disabled:opacity-50">
               <ArrowDownUp className="size-3.5" /> Re-sort
             </button>
           )}
@@ -358,11 +359,11 @@ export function InboxPage() {
           <IconButton label="Compose" className="md:hidden" onClick={() => setComposing(true)}><PenSquare className="size-4" /></IconButton>
         </div>
         {filtered && (
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-slate-50/80 px-3 py-2 text-[12px]">
+          <div className="flex flex-wrap items-center gap-1.5 bg-[#f2f3f5]/70 px-3.5 py-2 text-[12px]">
             {activeFilterChips.map((chip) => (
-              <span key={chip.key} className="inline-flex max-w-full items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 font-medium text-slate-700">
+              <span key={chip.key} className="inline-flex max-w-full items-center gap-1 rounded-full bg-white px-2.5 py-0.5 font-medium text-slate-700">
                 <span className="truncate">{chip.label}</span>
-                <button type="button" onClick={chip.onClear} aria-label={`Remove ${chip.label} filter`} className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                <button type="button" onClick={chip.onClear} aria-label={`Remove ${chip.label} filter`} className="rounded-full p-0.5 text-slate-400 hover:bg-[#f2f3f5] hover:text-slate-700">
                   <X className="size-3" />
                 </button>
               </span>
@@ -447,7 +448,7 @@ export function InboxPage() {
           )}
         </div>
         {meta && meta.last_page > 1 && (
-          <div className="flex h-10 shrink-0 items-center justify-between border-t border-slate-200 px-3 text-[12px] text-zinc-500">
+          <div className="flex h-11 shrink-0 items-center justify-between border-t border-slate-100 px-3.5 text-[12px] text-zinc-500">
             <span className="tabular-nums">Page {meta.current_page} of {meta.last_page}</span>
             <div className="flex gap-1">
               <IconButton label="Previous page" className="disabled:pointer-events-none disabled:opacity-30" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}><ChevronLeft className="size-4" /></IconButton>
@@ -470,6 +471,7 @@ export function InboxPage() {
           </div>
         )}
       </section>
+      </div>
 
       <Drawer
         open={filtersOpen}
@@ -478,7 +480,7 @@ export function InboxPage() {
         subtitle={meta ? `${meta.total.toLocaleString()} ${folder === 'sent' ? 'sent' : meta.total === 1 ? 'conversation' : 'conversations'}` : undefined}
         width="max-w-sm"
       >
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4 [--control:var(--canvas)]">
           {folder !== 'sent' && (
             <Field label="Status">
               <Select value={status} onChange={(e) => updateParams({ status: e.target.value })}>
@@ -520,8 +522,8 @@ export function InboxPage() {
 }
 
 const rowClass = (active: boolean) => cx(
-  'relative flex items-start gap-3 border-b border-zinc-100 px-4 py-2.5 transition-colors',
-  active ? 'bg-zinc-100/80 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-brand-600' : 'hover:bg-zinc-50',
+  'relative flex items-start gap-3 border-b border-slate-100/80 px-4 py-3 transition-colors',
+  active ? 'bg-[#eef1ff]/80 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-[#354fe7]' : 'hover:bg-[#f2f3f5]/60',
 );
 
 function Avatar({ seed, name }: { seed: string; name: string }) {
@@ -529,7 +531,7 @@ function Avatar({ seed, name }: { seed: string; name: string }) {
 }
 
 function Tag({ children }: { children: ReactNode }) {
-  return <span className="max-w-[45%] shrink-0 truncate rounded bg-zinc-100 px-1.5 py-px text-[11px] text-zinc-500">{children}</span>;
+  return <span className="max-w-[45%] shrink-0 truncate rounded-full bg-[#f2f3f5] px-2 py-0.5 text-[11px] font-medium text-zinc-600">{children}</span>;
 }
 
 function StatusOptions() {
@@ -558,11 +560,11 @@ function FilterSelect({ value, onChange, placeholder, ariaLabel, children }: { v
   return (
     <div className="relative flex items-center">
       <select aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)}
-        className={cx('h-8 w-full appearance-none truncate rounded-[7px] bg-transparent pl-2 pr-7 py-0 text-[13px] leading-8 outline-none hover:bg-zinc-50 focus:bg-zinc-50', value ? 'font-medium text-zinc-900' : 'text-zinc-500')}>
+        className={cx('h-9 w-full appearance-none truncate rounded-[13px] bg-[#f2f3f5] pl-3 pr-7 py-0 text-[13px] leading-9 outline-none transition-colors hover:bg-[#e4e6ec] focus-visible:ring-2 focus-visible:ring-[#354fe7]', value ? 'font-medium text-zinc-900' : 'text-zinc-500')}>
         <option value="">{placeholder}</option>
         {children}
       </select>
-      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-zinc-400" />
+      <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-400" />
     </div>
   );
 }

@@ -209,9 +209,9 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
           onDragLeave={() => setDragging(false)}
           onDrop={(e) => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f) load(f); }}
           onClick={() => fileRef.current?.click()}
-          className={cx('flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-12 text-center transition-colors', dragging ? 'border-brand-500 bg-brand-50' : 'border-slate-300 hover:border-slate-400 hover:bg-slate-50')}
+          className={cx('flex cursor-pointer flex-col items-center justify-center rounded-[18px] border-2 border-dashed px-6 py-12 text-center transition-colors', dragging ? 'border-[#354fe7] bg-[#eef1ff]' : 'border-slate-300/80 bg-[#f2f3f5]/60 hover:border-slate-400 hover:bg-[#f2f3f5]')}
         >
-          <div className="mb-3 flex size-11 items-center justify-center rounded-full bg-brand-50 text-brand-600"><Upload className="size-5" /></div>
+          <div className="mb-3 flex size-11 items-center justify-center rounded-full bg-[#e8edff] text-[#354fe7]"><Upload className="size-5" /></div>
           <div className="text-[15px] font-medium text-slate-900">Choose a CSV file or drop it here</div>
           <div className="mt-1 max-w-md text-sm text-slate-500">The first row should contain column names. Any extra columns can become custom variables.</div>
           <div className="mt-4">
@@ -248,9 +248,9 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
           <FileUp className="size-4" /> <span className="font-medium text-slate-800">{fileName}</span> · {fmtNumber(rows.length)} rows
         </div>
         {!emailColumn && <div className="mb-3"><Alert tone="yellow">Map one column to <b>Email</b> to continue.</Alert></div>}
-        <div ref={mapContainerRef} className="max-h-[50vh] overflow-y-auto rounded-lg border border-slate-200 scroll-thin">
+        <div ref={mapContainerRef} className="max-h-[50vh] overflow-y-auto rounded-[16px] border border-slate-100 [--control:var(--canvas)] scroll-thin">
           <Table>
-            <thead className="sticky top-0 bg-slate-50"><tr><Th>CSV column</Th><Th>Sample values</Th><Th className="w-64">Import as</Th></tr></thead>
+            <thead className="sticky top-0 bg-[#f2f3f5]"><tr><Th>CSV column</Th><Th>Sample values</Th><Th className="w-64">Import as</Th></tr></thead>
             <tbody>
               {headers.map((h) => {
                 const t = targets[h] ?? 'skip';
@@ -278,9 +278,9 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
         </div>
         <div className="mt-5">
           <div className="mb-2 text-sm font-medium text-slate-700">Preview</div>
-          <div className="overflow-x-auto rounded-lg border border-slate-200 scroll-thin">
+          <div className="overflow-x-auto rounded-[16px] border border-slate-100 scroll-thin">
             <Table>
-              <thead className="bg-slate-50"><tr>{headers.map((h) => <Th key={h}>{h}</Th>)}</tr></thead>
+              <thead className="bg-[#f2f3f5]"><tr>{headers.map((h) => <Th key={h}>{h}</Th>)}</tr></thead>
               <tbody>{rows.slice(0, 5).map((r, i) => <tr key={i}>{headers.map((h) => <Td key={h} className="max-w-[200px] truncate">{r[h]}</Td>)}</tr>)}</tbody>
             </Table>
           </div>
@@ -290,7 +290,7 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
     footer = <><Button onClick={() => setStep('upload')}>Back</Button><Button ref={continueBtnRef} variant="primary" disabled={!emailColumn} onClick={() => setStep('options')}>Continue</Button></>;
   } else if (step === 'options') {
     body = (
-      <div ref={optionsContainerRef} className="space-y-5">
+      <div ref={optionsContainerRef} className="space-y-5 [--control:var(--canvas)]">
         <Alert tone="blue">{fmtNumber(validEmails)} of {fmtNumber(rows.length)} rows have a valid email address.</Alert>
         <Field label="Lead list" hint="Lists help you find and reuse groups of leads later.">
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -324,9 +324,9 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
               ['put', 'Overwrite with the file', 'Replace existing values with what is in this CSV.'],
               ['skip', 'Skip existing leads', 'Leave them untouched.'],
             ] as const).map(([v, label, desc]) => (
-              <label key={v} className={cx('flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5', behavior === v ? 'border-brand-500 bg-brand-50/50' : 'border-slate-200 hover:bg-slate-50')}>
+              <label key={v} className={cx('flex cursor-pointer items-start gap-3 rounded-[15px] px-3.5 py-3 transition-colors', behavior === v ? 'bg-[#eef1ff] ring-1 ring-inset ring-[#354fe7]/30' : 'bg-[#f2f3f5] hover:bg-[#e4e6ec]/70')}>
                 <input type="radio" name="existing-lead-behavior" value={v} className="mt-1 accent-brand-600" checked={behavior === v} onChange={() => setBehavior(v)} />
-                <span><span className="block text-sm font-medium text-slate-800">{label}</span><span className="block text-[13px] text-slate-500">{desc}</span></span>
+                <span><span className="block text-sm font-semibold text-slate-900">{label}</span><span className="block text-[13px] text-slate-500">{desc}</span></span>
               </label>
             ))}
           </div>
@@ -342,10 +342,10 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
           <CheckCircle2 className="size-10 text-emerald-500" />
           <h3 className="mt-3 text-lg font-semibold text-slate-900">Import complete</h3>
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           {[['Created', r.created], ['Updated', r.updated], ['Skipped', r.skipped], ['Invalid', r.invalid?.length ?? 0]].map(([l, v]) => (
-            <div key={l} className="rounded-lg border border-slate-200 px-3 py-2.5 text-center">
-              <div className="text-xl font-semibold text-slate-900">{fmtNumber(v as number)}</div>
+            <div key={l} className="rounded-[15px] bg-[#f2f3f5] px-3 py-3 text-center">
+              <div className="text-xl font-semibold text-slate-900 tabular-nums">{fmtNumber(v as number)}</div>
               <div className="text-xs text-slate-500">{l}</div>
             </div>
           ))}
@@ -362,9 +362,9 @@ export function ImportWizard({ open, onClose, campaignId }: { open: boolean; onC
         {r.invalid?.length > 0 && (
           <div className="mt-5">
             <div className="mb-2 text-sm font-medium text-slate-700">Rows that were not imported</div>
-            <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 scroll-thin">
+            <div className="max-h-56 overflow-y-auto rounded-[16px] border border-slate-100 scroll-thin">
               <Table>
-                <thead className="bg-slate-50"><tr><Th>Line</Th><Th>Email</Th><Th>Reason</Th></tr></thead>
+                <thead className="bg-[#f2f3f5]"><tr><Th>Line</Th><Th>Email</Th><Th>Reason</Th></tr></thead>
                 <tbody>{r.invalid.map((x: any) => <tr key={x.line}><Td>{x.line}</Td><Td>{x.email || <span className="text-slate-400">(empty)</span>}</Td><Td><Badge tone="red">{x.reason}</Badge></Td></tr>)}</tbody>
               </Table>
             </div>

@@ -11,14 +11,14 @@ export function NotFoundPage() {
 
   return (
     <Page>
-      <div className="py-10">
+      <div className="panel-card rounded-[23px] bg-white py-10">
         <EmptyState
           icon={<Compass className="size-5" />}
           title="Page not found"
           description={
             <>
               There isn&apos;t a page at{' '}
-              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-700">
+              <span className="rounded-md bg-[#f2f3f5] px-1.5 py-0.5 font-mono text-xs text-slate-800">
                 {location.pathname}
               </span>
               . It may have moved or the link may be out of date.

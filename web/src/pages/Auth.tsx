@@ -5,14 +5,14 @@ import { Alert, Button, Field, Input } from '../components/ui.tsx';
 
 function AuthShell({ title, subtitle, children, footer }: { title: string; subtitle: string; children: ReactNode; footer?: ReactNode }) {
   return (
-    <div className="flex min-h-full items-center justify-center bg-slate-50 px-4 py-12">
+    <div className="flex min-h-full items-center justify-center bg-[var(--canvas)] px-4 py-12">
       <div className="w-full max-w-sm">
         <div className="mb-8 flex flex-col items-center text-center">
           <img src="/logo.svg" alt="" className="size-12" />
           <h1 className="mt-4 text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>
           <p className="mt-1 text-sm text-slate-500">{subtitle}</p>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">{children}</div>
+        <div className="panel-card rounded-2xl bg-white p-6">{children}</div>
         {footer && <div className="mt-4 text-center text-xs leading-relaxed text-slate-500">{footer}</div>}
       </div>
     </div>
@@ -79,7 +79,7 @@ export function SetupPage() {
       footer="Only this first account can be created here. After that, admins add everyone else under Settings → Workspace & team.">
       <form onSubmit={submit} className="space-y-4">
         {error && <Alert tone="red">{error}</Alert>}
-        <div className="rounded-lg bg-slate-50 px-3 py-2.5 text-[13px] leading-relaxed text-slate-600">
+        <div className="rounded-lg bg-[var(--canvas)] px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-600">
           As the admin you can connect mailboxes and integrations, and add teammates as <b>admins</b>, <b>editors</b> (run campaigns) or <b>viewers</b> (read only).
         </div>
         <Field label="Your name"><Input required autoFocus value={form.name} onChange={set('name')} /></Field>
@@ -118,7 +118,7 @@ export function ChoosePasswordPage() {
   return (
     <AuthShell title={`Welcome${me?.name ? `, ${me.name.split(' ')[0]}` : ''}`}
       subtitle={me?.team ? `You’ve been added to ${me.team.name} as ${`${/^[aeiou]/.test(me.team.role) ? 'an' : 'a'} ${me.team.role}`}.` : 'Choose your password to continue.'}
-      footer={<button onClick={signOut} className="text-slate-500 underline hover:text-slate-700">Sign out</button>}>
+      footer={<button type="button" onClick={signOut} className="rounded text-slate-500 underline hover:text-slate-900">Sign out</button>}>
       <form onSubmit={submit} className="space-y-4">
         <p className="text-sm text-slate-600">You signed in with a temporary password. Choose your own to continue.</p>
         {error && <Alert tone="red">{error}</Alert>}

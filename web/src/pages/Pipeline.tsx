@@ -147,21 +147,23 @@ export function PipelinePage() {
         ) : undefined}
       />
       {deals.isLoading ? <Loading /> : !all.length ? (
-        <EmptyState icon={<Kanban className="size-5" />} title="No deals yet" description="When a lead says they're interested or asks for a meeting, a deal appears here. You can also open one from a conversation in the Master Inbox." />
+        <div className="panel-card rounded-[23px] bg-white">
+          <EmptyState icon={<Kanban className="size-5" />} title="No deals yet" description="When a lead says they're interested or asks for a meeting, a deal appears here. You can also open one from a conversation in the Master Inbox." />
+        </div>
       ) : (
         <>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by stage">
               <button
                 type="button"
                 onClick={() => setFilter({ stage: '' })}
                 className={cx(
-                  'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[13px] font-medium transition-colors',
-                  !stage ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900',
+                  'inline-flex h-9 items-center gap-1.5 rounded-[13px] px-3.5 text-[13px] font-semibold transition-colors',
+                  !stage ? 'bg-[#354fe7] text-white' : 'bg-white text-slate-700 hover:bg-[#e4e6ec] hover:text-slate-900',
                 )}
               >
                 All stages
-                <span className={cx('tabular-nums text-[11.5px]', !stage ? 'text-slate-300' : 'text-slate-400')}>{windowDeals.length}</span>
+                <span className={cx('tabular-nums text-[11.5px]', !stage ? 'text-white/80' : 'text-slate-400')}>{windowDeals.length}</span>
               </button>
               {DEAL_STAGES.map((s) => {
                 const count = all.filter((d) => d.stage === s.id && dealInWindow(d, cutoff, s.id)).length;
@@ -172,12 +174,12 @@ export function PipelinePage() {
                     type="button"
                     onClick={() => setFilter({ stage: active ? '' : s.id })}
                     className={cx(
-                      'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[13px] font-medium transition-colors',
-                      active ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900',
+                      'inline-flex h-9 items-center gap-1.5 rounded-[13px] px-3.5 text-[13px] font-semibold transition-colors',
+                      active ? 'bg-[#354fe7] text-white' : 'bg-white text-slate-700 hover:bg-[#e4e6ec] hover:text-slate-900',
                     )}
                   >
                     {s.label}
-                    <span className={cx('tabular-nums text-[11.5px]', active ? 'text-slate-300' : 'text-slate-400')}>{count}</span>
+                    <span className={cx('tabular-nums text-[11.5px]', active ? 'text-white/80' : 'text-slate-400')}>{count}</span>
                   </button>
                 );
               })}
@@ -188,20 +190,20 @@ export function PipelinePage() {
           </div>
 
           {filtered && (
-            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-[13px]">
-              <span className="text-xs font-medium uppercase tracking-wide text-slate-400">Filtered</span>
+            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-[17px] bg-white px-4 py-2.5 text-[13px]">
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">Filtered</span>
               {selectedStageMeta && (
-                <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 font-medium text-slate-800">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#f2f3f5] px-2.5 py-0.5 font-medium text-slate-800">
                   {selectedStageMeta.label}
-                  <button type="button" onClick={() => setFilter({ stage: '' })} aria-label={`Remove ${selectedStageMeta.label} filter`} className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                  <button type="button" onClick={() => setFilter({ stage: '' })} aria-label={`Remove ${selectedStageMeta.label} filter`} className="rounded-full p-0.5 text-slate-400 hover:bg-[#e4e6ec] hover:text-slate-700">
                     <X className="size-3" />
                   </button>
                 </span>
               )}
               {days != null && (
-                <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 font-medium text-slate-800">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#f2f3f5] px-2.5 py-0.5 font-medium text-slate-800">
                   {daysLabel(days)}
-                  <button type="button" onClick={() => setFilter({ days: null })} aria-label={`Remove ${daysLabel(days)} filter`} className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                  <button type="button" onClick={() => setFilter({ days: null })} aria-label={`Remove ${daysLabel(days)} filter`} className="rounded-full p-0.5 text-slate-400 hover:bg-[#e4e6ec] hover:text-slate-700">
                     <X className="size-3" />
                   </button>
                 </span>
@@ -230,22 +232,24 @@ export function PipelinePage() {
                 const d = all.find((x) => x.id === id);
                 if (d && d.stage !== selectedStageMeta.id) update.mutate({ id, stage: selectedStageMeta.id });
               }}
-              className={cx('flex min-h-40 flex-col rounded-2xl border bg-slate-50/60 p-3', over === selectedStageMeta.id ? 'border-brand-400 bg-brand-50/40' : 'border-slate-200')}
+              className={cx('flex min-h-40 flex-col rounded-[23px] p-3.5 transition-colors', over === selectedStageMeta.id ? 'bg-[#e8edff] ring-2 ring-[#354fe7]/50' : 'bg-[#e8eaef]/70')}
             >
               <header className="mb-3 flex items-center justify-between px-1">
-                <span className="flex items-center gap-2 text-[13.5px] font-medium text-slate-800">
+                <span className="flex items-center gap-2 text-[13.5px] font-semibold text-slate-800">
                   <Badge tone={selectedStageMeta.tone} dot>{selectedStageMeta.label}</Badge>
-                  <span className="tabular-nums text-slate-400">{visibleDeals.length}</span>
+                  <span className="tabular-nums text-slate-500">{visibleDeals.length}</span>
                 </span>
                 {focusedValue > 0 && <span className="text-xs font-medium text-slate-500">{fmtNumber(focusedValue)}</span>}
               </header>
               {visibleDeals.length === 0 ? (
-                <EmptyState
-                  icon={<Kanban className="size-5" />}
-                  title={`No ${selectedStageMeta.label.toLowerCase()} deals`}
-                  description={days != null ? `No deals in ${selectedStageMeta.label} in the ${daysLabel(days).toLowerCase()}.` : `There are no deals in ${selectedStageMeta.label} right now.`}
-                  action={<Button size="sm" onClick={clearFilters}>Show all stages</Button>}
-                />
+                <div className="panel-card rounded-[18px] bg-white">
+                  <EmptyState
+                    icon={<Kanban className="size-5" />}
+                    title={`No ${selectedStageMeta.label.toLowerCase()} deals`}
+                    description={days != null ? `No deals in ${selectedStageMeta.label} in the ${daysLabel(days).toLowerCase()}.` : `There are no deals in ${selectedStageMeta.label} right now.`}
+                    action={<Button size="sm" onClick={clearFilters}>Show all stages</Button>}
+                  />
+                </div>
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {visibleDeals.map((d) => <DealCard key={d.id} deal={d} onRemove={() => remove(d)} />)}
@@ -261,12 +265,12 @@ export function PipelinePage() {
                   <section key={s.id}
                     onDragOver={(e) => { e.preventDefault(); setOver(s.id); }} onDragLeave={() => setOver(null)}
                     onDrop={(e) => { e.preventDefault(); setOver(null); const id = Number(e.dataTransfer.getData('text/deal')); const d = all.find((x) => x.id === id); if (d && d.stage !== s.id) update.mutate({ id, stage: s.id }); }}
-                    className={cx('flex min-h-40 flex-col rounded-2xl border bg-slate-50/60 p-2', over === s.id ? 'border-brand-400 bg-brand-50/40' : 'border-slate-200')}>
-                    <header className="mb-2 flex items-center justify-between px-1.5 pt-1">
-                      <span className="flex items-center gap-2 text-[13px] font-medium text-slate-800"><Badge tone={s.tone} dot>{s.label}</Badge><span className="text-slate-400">{items.length}</span></span>
-                      {total > 0 && <span className="text-xs text-slate-500">{fmtNumber(total)}</span>}
+                    className={cx('flex min-h-40 flex-col rounded-[23px] p-2.5 transition-colors', over === s.id ? 'bg-[#e8edff] ring-2 ring-[#354fe7]/50' : 'bg-[#e8eaef]/70')}>
+                    <header className="mb-2.5 flex items-center justify-between px-1.5 pt-1">
+                      <span className="flex items-center gap-2 text-[13px] font-semibold text-slate-800"><Badge tone={s.tone} dot>{s.label}</Badge><span className="text-slate-500">{items.length}</span></span>
+                      {total > 0 && <span className="text-xs font-medium text-slate-500">{fmtNumber(total)}</span>}
                     </header>
-                    <div className="flex flex-col gap-2">
+                    <div className="flex flex-col gap-2.5">
                       {items.map((d) => <DealCard key={d.id} deal={d} onRemove={() => remove(d)} />)}
                     </div>
                   </section>
@@ -289,23 +293,23 @@ function DealCard({ deal: d, onRemove }: { deal: Deal; onRemove: () => void }) {
   };
   return (
     <article draggable onDragStart={(e) => e.dataTransfer.setData('text/deal', String(d.id))}
-      className="cursor-grab rounded-xl border border-slate-200 bg-white p-3 shadow-sm active:cursor-grabbing">
+      className="panel-card cursor-grab rounded-[18px] bg-white p-3.5 active:cursor-grabbing">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13.5px] font-medium text-slate-900">{d.lead.company || fullName(d.lead)}</div>
+          <div className="truncate text-[13.5px] font-semibold text-slate-900">{d.lead.company || fullName(d.lead)}</div>
           <div className="truncate text-xs text-slate-500">{d.lead.company ? fullName(d.lead) : d.lead.title || ''}</div>
         </div>
         <IconButton label="Delete deal" onClick={onRemove}><Trash2 className="size-3.5" /></IconButton>
       </div>
       {d.campaign_name && <Link to={`/campaigns/${d.campaign_id}`} className="mt-1 block truncate text-xs text-slate-500 hover:text-brand-600">{d.campaign_name}</Link>}
-      <div className="mt-2 grid grid-cols-[minmax(0,1fr)_4rem] gap-1.5">
+      <div className="mt-2.5 grid grid-cols-[minmax(0,1fr)_4rem] gap-1.5">
         <Input key={`v${d.value}`} type="number" min={0} placeholder="Value" defaultValue={d.value ?? ''} onBlur={(e) => save('value', e.target.value)} className="h-8 text-[13px]" aria-label="Deal value" />
         <Input key={`c${d.currency}`} placeholder="EUR" defaultValue={d.currency ?? ''} onBlur={(e) => save('currency', e.target.value)} className="h-8 text-[13px]" aria-label="Currency" />
       </div>
       {d.stage === 'lost' && (
         <Input key={`l${d.lost_reason}`} placeholder="Why was it lost?" defaultValue={d.lost_reason ?? ''} onBlur={(e) => save('lost_reason', e.target.value)} className="mt-1.5 h-8 text-[13px]" aria-label="Lost reason" />
       )}
-      <div className="mt-2 flex items-center justify-between gap-2">
+      <div className="mt-2.5 flex items-center justify-between gap-2">
         <Select value={d.stage} onChange={(e) => update.mutate({ id: d.id, stage: e.target.value })} className="h-8 w-auto text-[12.5px]" aria-label="Stage">
           {DEAL_STAGES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
         </Select>

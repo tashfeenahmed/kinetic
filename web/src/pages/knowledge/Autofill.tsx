@@ -115,21 +115,21 @@ export function AutofillModal({ open, folders, onClose, onCreated }: { open: boo
           <Button variant="primary" loading={creating} disabled={!picked.size} onClick={create}>Create {picked.size} document{picked.size === 1 ? '' : 's'}</Button>
         </>}>
         {result.drafts.length === 0 ? <p className="text-[13px] text-zinc-500">Nothing could be drafted from this site.</p> : (
-          <div className="max-h-[62vh] divide-y divide-zinc-100 overflow-y-auto rounded-lg border border-zinc-200 scroll-thin">
+          <div className="max-h-[62vh] divide-y divide-white overflow-y-auto rounded-[16px] bg-[#f2f3f5] scroll-thin">
             {result.drafts.map((d) => {
               const expanded = openKey === d.key;
               return (
-                <div key={d.key} className={cx(!picked.has(d.key) && 'bg-zinc-50/60')}>
-                  <div className="flex items-center gap-2.5 px-3 py-2.5">
+                <div key={d.key} className={cx(!picked.has(d.key) && 'opacity-70')}>
+                  <div className="flex items-center gap-2.5 px-3.5 py-2.5">
                     <Checkbox checked={picked.has(d.key)} onChange={(v) => toggle(d.key, v)} />
                     <button className="flex min-w-0 flex-1 items-center gap-1.5 text-left" onClick={() => setOpenKey(expanded ? null : d.key)}>
                       {expanded ? <ChevronDown className="size-3.5 shrink-0 text-zinc-400" /> : <ChevronRight className="size-3.5 shrink-0 text-zinc-400" />}
-                      <span className="truncate text-[13.5px] font-medium text-zinc-900">{d.title}</span>
+                      <span className="truncate text-[13.5px] font-semibold text-zinc-900">{d.title}</span>
                       <span className="shrink-0 text-[12px] text-zinc-400">{d.content.length.toLocaleString()} chars</span>
                     </button>
                   </div>
                   {expanded && (
-                    <div className="px-10 pb-4 pt-1">
+                    <div className="mx-3.5 mb-3.5 rounded-[13px] bg-white px-5 py-4">
                       <Suspense fallback={<p className="text-shimmer text-[12.5px]">Loading preview…</p>}><MarkdownPreview markdown={d.content} /></Suspense>
                     </div>
                   )}
@@ -149,7 +149,7 @@ export function AutofillModal({ open, folders, onClose, onCreated }: { open: boo
         {busy ? <Button onClick={stop}>Stop</Button> : <Button onClick={onClose}>Cancel</Button>}
         <Button variant="primary" disabled={!domain.trim() || busy} onClick={read} icon={<Globe className="size-4" />}>Research website</Button>
       </>}>
-      <form onSubmit={(e) => { e.preventDefault(); if (domain.trim() && !busy) void read(); }}>
+      <form className="[--control:var(--canvas)]" onSubmit={(e) => { e.preventDefault(); if (domain.trim() && !busy) void read(); }}>
         <Input autoFocus value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="yourcompany.com" disabled={busy} />
       </form>
       {run && run.status !== 'stopped' && <Progress run={run} />}

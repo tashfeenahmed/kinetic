@@ -9,9 +9,9 @@ const ICON = {
 };
 
 const CHIP = {
-  pass: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  warn: 'bg-amber-50 text-amber-800 ring-amber-200',
-  fail: 'bg-red-50 text-red-700 ring-red-200',
+  pass: 'bg-emerald-50 text-emerald-700',
+  warn: 'bg-amber-50 text-amber-800',
+  fail: 'bg-red-50 text-red-700',
 };
 
 /** Compact chips, one per record, for tables. */
@@ -19,7 +19,7 @@ export function DnsChips({ report }: { report: DomainReport }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {report.checks.map((c) => (
-        <span key={c.name} title={c.advice} className={cx('inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset', CHIP[c.status])}>
+        <span key={c.name} title={c.advice} className={cx('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold', CHIP[c.status])}>
           {c.status === 'pass' ? '✓' : c.status === 'warn' ? '!' : '✕'} {c.name}
         </span>
       ))}

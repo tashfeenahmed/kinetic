@@ -117,7 +117,7 @@ export function HomePage() {
 
   const signals = useQuery({
     queryKey: ['home-signals'],
-    queryFn: () => api.get<HomeSignal[]>('/api/gtm/signals', { limit: 6 }),
+    queryFn: () => api.get<Paginated<HomeSignal>>('/api/gtm/signals', { page: 1, per_page: 6 }).then((res) => res.data),
     refetchInterval: 60_000,
   });
 
@@ -231,7 +231,7 @@ export function HomePage() {
 
     const recentSignals: UpNextItem[] = (signals.data ?? [])
       .filter((x) => {
-        if (x.source === 'outreach') return false;
+        if (x.source === 'outreach' || x.intent?.level !== 'act') return false;
         if (!x.at) return true;
         const age = nowMs - Date.parse(x.at);
         return !Number.isNaN(age) && age <= WEEK_MS;
@@ -241,11 +241,9 @@ export function HomePage() {
         id: `signal-${x.tableId ?? idx}-${x.at ?? idx}`,
         kind: 'signal',
         title: String(x.row || x.table || 'Account signal'),
-        subtitle: x.column
-          ? `${x.column}${formatShortValue(x.to) ? ` · ${formatShortValue(x.to)}` : ''}`
-          : (formatShortValue(x.to) || 'Account updated'),
+        subtitle: x.intent?.evidence ?? formatShortValue(x.to),
         at: x.at ?? null,
-        to: x.tableId ? `/tables/${x.tableId}` : '/signals',
+        to: `/signals?row=${x.rowId}&column=${x.columnId}`,
       }));
 
     const out: UpNextItem[] = [];

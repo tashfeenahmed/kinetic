@@ -44,7 +44,7 @@ export function WarmupDrawer({ senderId, onClose }: { senderId: number | null; o
               ['Sent (30d)', s30!.sent],
               ['Rescued from spam', s30!.rescued],
             ].map(([label, value], i) => (
-              <div key={i} className="rounded-lg bg-slate-50 px-3 py-2">
+              <div key={i} className="rounded-[13px] bg-[#f2f3f5] px-3.5 py-2.5">
                 <div className="text-xs text-slate-500">{label}</div>
                 <div className="mt-0.5 text-lg font-semibold text-slate-900">{value}</div>
               </div>
@@ -54,10 +54,10 @@ export function WarmupDrawer({ senderId, onClose }: { senderId: number | null; o
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={fill(d.daily)} margin={{ left: -20, right: 8, top: 4 }}>
-                  <CartesianGrid vertical={false} stroke="#f1f5f9" />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} interval={4} tickLine={false} axisLine={false} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={false} />
-                  <Tooltip cursor={{ fill: '#f8fafc' }} contentStyle={{ borderRadius: 8, borderColor: '#e2e8f0', fontSize: 12 }} />
+                  <CartesianGrid vertical={false} stroke="#e5e8ef" strokeDasharray="3 4" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#454550' }} interval={4} tickLine={false} axisLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#454550' }} tickLine={false} axisLine={false} />
+                  <Tooltip cursor={{ fill: '#f2f3f5' }} contentStyle={{ borderRadius: 13, border: 'none', fontSize: 13, boxShadow: '0 6px 20px #0001' }} />
                   <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
                   <Bar dataKey="inbox" name="Landed in inbox" stackId="placed" fill="#10b981" radius={[0, 0, 0, 0]} />
                   <Bar dataKey="spam" name="Landed in spam" stackId="placed" fill="#ef4444" radius={[3, 3, 0, 0]} />

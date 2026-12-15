@@ -62,7 +62,7 @@ export function NewCampaignModal({ open, onClose }: { open: boolean; onClose: ()
         <Button variant="primary" loading={create.isPending} disabled={!name.trim()} onClick={() => create.mutate()}>Create campaign</Button>
       </>}
     >
-      <div className="space-y-4">
+      <div className="space-y-4 [--control:var(--canvas)]">
         <Field label="Campaign name">
           <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="[SaaS outreach] Companies with 100+ employees" onKeyDown={(e) => e.key === 'Enter' && name.trim() && create.mutate()} />
         </Field>
@@ -77,9 +77,9 @@ export function NewCampaignModal({ open, onClose }: { open: boolean; onClose: ()
                 key={id}
                 type="button"
                 onClick={() => setType(id)}
-                className={cx('rounded-lg border p-3 text-left transition-colors', type === id ? 'border-brand-500 bg-brand-50 ring-1 ring-brand-500' : 'border-slate-200 hover:bg-slate-50')}
+                className={cx('rounded-[15px] p-3.5 text-left transition-colors', type === id ? 'bg-[#eef1ff] ring-1 ring-inset ring-[#354fe7]/35' : 'bg-[#f2f3f5] hover:bg-[#e4e6ec]/75')}
               >
-                <div className="text-sm font-medium text-slate-900">{label}</div>
+                <div className="text-sm font-semibold text-slate-900">{label}</div>
                 <div className="mt-0.5 text-xs text-slate-500">{desc}</div>
               </button>
             ))}
@@ -192,17 +192,17 @@ export function CampaignsPage() {
       />
 
       <Card padded={false}>
-        <div className="flex flex-col gap-3 border-b border-slate-100 p-4 lg:flex-row lg:items-center">
+        <div className="flex flex-col gap-3 px-4 pb-3 pt-4 lg:flex-row lg:items-center">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
             <Input className="pl-9" placeholder="Search campaigns" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
           </div>
-          <div className="flex h-9 items-center gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1">
+          <div className="flex h-10 items-center gap-1 overflow-x-auto rounded-[13px] bg-[#f2f3f5] p-1">
             {STATUSES.map((s) => (
               <button
                 key={s.id}
                 onClick={() => { setStatus(s.id); setPage(1); }}
-                className={cx('h-7 whitespace-nowrap rounded-md px-3 text-sm font-medium', status === s.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}
+                className={cx('h-8 whitespace-nowrap rounded-[10px] px-3 text-[13px] transition-colors', status === s.id ? 'bg-white font-semibold text-slate-900' : 'font-medium text-slate-600 hover:text-slate-900')}
               >
                 {s.label}
               </button>
@@ -229,23 +229,24 @@ export function CampaignsPage() {
           )
         ) : (
           <>
+            <div className="px-2 pb-2 sm:px-3">
             <Table>
               <thead>
-                <tr>
-                  <Th>Name</Th>
+                <tr className="bg-[#f2f3f5]">
+                  <Th className="rounded-l-[13px]">Name</Th>
                   <Th>Status</Th>
                   <Th className="min-w-40">Progress</Th>
                   <Th className="text-right">Sent</Th>
                   <Th className="text-right">Replies</Th>
                   <Th className="text-right">Interested</Th>
                   <Th className="text-right">Bounced</Th>
-                  <Th>Created</Th>
-                  {!isViewer && <Th />}
+                  <Th className={cx(isViewer && 'rounded-r-[13px]')}>Created</Th>
+                  {!isViewer && <Th className="rounded-r-[13px]" />}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((c) => (
-                  <tr key={c.id} className="cursor-pointer hover:bg-slate-50" onClick={() => navigate(campaignHref(c))}>
+                  <tr key={c.id} className="cursor-pointer transition-colors hover:bg-[#f2f3f5]/60" onClick={() => navigate(campaignHref(c))}>
                     <Td>
                       <Link to={campaignHref(c)} onClick={(e) => e.stopPropagation()} className="font-medium text-slate-900 hover:text-brand-600">{c.name}</Link>
                       <div className="mt-0.5 text-xs text-slate-500">
@@ -297,6 +298,7 @@ export function CampaignsPage() {
                 ))}
               </tbody>
             </Table>
+            </div>
             <Pagination sticky meta={list.data?.meta} onPage={setPage} />
           </>
         )}

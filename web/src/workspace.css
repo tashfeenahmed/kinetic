@@ -1,19 +1,23 @@
-/* The route shell sets the outer surface. Cards swap the control background
-   so inputs and secondary actions remain distinct on either surface. */
+/* The document body sets the outer surface so pages and portals inherit it.
+   White surfaces swap the control background so inputs and secondary actions
+   remain distinct on either surface. */
 .workspace-surface {
   --canvas: #f2f3f5;
   --control: white;
+  --color-brand-500: #354fe7;
   --color-brand-600: #354fe7;
   --color-brand-700: #243dce;
   --color-slate-400: #555963;
   --color-slate-500: #393c44;
   --color-slate-600: #2a2c32;
   --color-slate-700: #202127;
+  --color-slate-800: #18191e;
   --color-slate-900: #101115;
   --color-zinc-400: var(--color-slate-400);
   --color-zinc-500: var(--color-slate-500);
   --color-zinc-600: var(--color-slate-600);
   --color-zinc-700: var(--color-slate-700);
+  --color-zinc-800: var(--color-slate-800);
   --color-zinc-900: var(--color-slate-900);
   --font-weight-medium: 560;
   --font-weight-semibold: 640;
@@ -49,6 +53,10 @@
   border-radius: 16px;
   padding-block: 9px;
 }
+.workspace-surface .workspace-account > button:hover,
+.workspace-surface .workspace-account > button[aria-expanded="true"] {
+  background: #e4e6ec;
+}
 .workspace-surface .workspace-account > button > span:first-child {
   background: #e5e9ff;
   color: #3149c4;
@@ -58,13 +66,24 @@
   border: 0;
   padding-bottom: 0;
 }
-.workspace-surface h1 {
+.workspace-surface h1:where(:not(.gtm *, .kn-prose *, .email-body *)) {
   font-weight: 700;
   letter-spacing: -.045em;
 }
-.workspace-surface .panel-card {
+.workspace-surface :is(.panel-card, .modal-panel, .drawer-panel, .overlay-popover, .bg-white):where(:not(button, a, input, select, textarea, .field-control, .gtm *, .kn-prose *, .email-body *)) {
   --control: var(--canvas);
+}
+.workspace-surface :is([class~="bg-[#f2f3f5]"], [class~="bg-[var(--canvas)]"], [class~="bg-brand-50/60"], .alert-banner):where(:not(button, a, input, select, textarea, .field-control, .gtm *, .kn-prose *, .email-body *)) {
+  --control: white;
+}
+.workspace-surface .panel-card {
   border: none;
+}
+.workspace-surface :is(.modal-panel, .drawer-panel) .panel-card {
+  border: 1px solid #e6e8ee;
+}
+.workspace-surface :is(.rounded-2xl.bg-white.border-slate-200, .rounded-2xl.bg-white.border-zinc-200):where(:not(:hover, .border-dashed, .bg-white *, .panel-card *, .modal-panel *, .drawer-panel *, .gtm *, .kn-prose *, .email-body *)) {
+  border-color: transparent;
 }
 .workspace-surface .panel-card > header h3 {
   font-size: 16px;
@@ -98,12 +117,18 @@
 .workspace-surface button[data-variant="secondary"]:enabled:hover {
   background-color: #e4e6ec;
 }
+.workspace-surface .field-control:disabled {
+  opacity: .62;
+}
 .workspace-surface .field-control:not(.border-red-400):not(:focus) {
   border-color: transparent;
 }
-.workspace-surface :is(button, a, .field-control):focus-visible {
+.workspace-surface :where(button, a, .field-control, select, summary, input[type="checkbox"], input[type="radio"], input[type="range"]):where(:not(.gtm *, .kn-prose *, .email-body *, .recharts-wrapper *)):focus-visible {
   outline: 2px solid var(--color-brand-600);
   outline-offset: 2px;
+}
+.workspace-surface .field-control.border-red-400:focus-visible {
+  outline-color: #dc2626;
 }
 .workspace-surface .tab-strip {
   background: transparent;
@@ -113,6 +138,10 @@
   color: #24262d;
   font-size: 13px;
   padding-block: 10px;
+}
+.workspace-surface .tab-strip > button:not([aria-selected="true"]):hover {
+  background: rgba(16, 17, 21, 0.045);
+  color: #101115;
 }
 .workspace-surface .tab-strip > [aria-selected="true"] {
   background: var(--control);
@@ -128,9 +157,16 @@
   color: #23252c;
   font-size: 12px;
 }
-.workspace-surface .data-grid tbody > tr:nth-child(even):not(:hover) {
-  background: #fafbfc;
+
+@layer components {
+  .workspace-surface button[data-variant="ghost"]:enabled:hover {
+    background-color: rgba(16, 17, 21, 0.06);
+  }
+  .workspace-surface .data-grid tbody > tr:nth-child(even):not(:hover):not([aria-selected="true"]) {
+    background: #fafbfc;
+  }
 }
+
 @media (max-width: 640px) {
   .workspace-surface {
     --radius-2xl: 20px;

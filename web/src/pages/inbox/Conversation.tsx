@@ -92,21 +92,21 @@ function Composer({ thread, replyId, onSent }: { thread: Thread; replyId: number
 
   const to = thread.reply.from_email;
   return (
-    <div className="border-t border-slate-200 bg-white px-4 py-3">
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px] text-slate-500">
-        <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
-          <button onClick={() => setReplyAll(false)} className={cx('inline-flex items-center gap-1 rounded-md px-2 py-1', !replyAll ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600')}><Reply className="size-3.5" /> Reply</button>
-          <button onClick={() => setReplyAll(true)} className={cx('inline-flex items-center gap-1 rounded-md px-2 py-1', replyAll ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600')}><ReplyAll className="size-3.5" /> Reply all</button>
+    <div className="border-t border-slate-100 bg-white px-4 py-3.5">
+      <div className="mb-2.5 flex flex-wrap items-center gap-2 text-[13px] text-slate-500">
+        <div className="inline-flex gap-0.5 rounded-[13px] bg-[#f2f3f5] p-0.5">
+          <button onClick={() => setReplyAll(false)} className={cx('inline-flex items-center gap-1 rounded-[11px] px-2.5 py-1 transition-colors', !replyAll ? 'bg-white font-semibold text-slate-900' : 'font-medium text-slate-600 hover:text-slate-900')}><Reply className="size-3.5" /> Reply</button>
+          <button onClick={() => setReplyAll(true)} className={cx('inline-flex items-center gap-1 rounded-[11px] px-2.5 py-1 transition-colors', replyAll ? 'bg-white font-semibold text-slate-900' : 'font-medium text-slate-600 hover:text-slate-900')}><ReplyAll className="size-3.5" /> Reply all</button>
         </div>
         <span className="truncate">to <span className="text-slate-700">{to}</span>{thread.sender_email && <> from <span className="text-slate-700">{thread.sender_email.email}</span></>}</span>
         <div className="flex-1" />
         {aiStatus.data?.configured && (
           <button onClick={() => draft.mutate()} disabled={draft.isPending} title={body.trim() ? 'Draft a reply with AI, using what you typed as instructions' : 'Draft a reply with AI from the thread, lead, campaign and knowledge'}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50">
+            className="inline-flex items-center gap-1.5 rounded-[11px] bg-[#f2f3f5] px-2.5 py-1 font-medium text-slate-700 transition-colors hover:bg-[#e4e6ec] hover:text-slate-900 disabled:opacity-50">
             {draft.isPending ? <Shimmer>Drafting…</Shimmer> : <><PenLine className="size-3.5" /> Draft with AI</>}
           </button>
         )}
-        {!showCc && <button className="text-brand-600 hover:underline" onClick={() => setShowCc(true)}>Add Cc</button>}
+        {!showCc && <button className="font-medium text-brand-600 hover:underline" onClick={() => setShowCc(true)}>Add Cc</button>}
         {!!templates.data?.length && (
           <Select className="w-44" value="" onChange={(e) => { const t = templates.data!.find((x) => String(x.id) === e.target.value); if (t) setBody((b) => (b ? `${b}\n\n${t.body}` : t.body)); }}>
             <option value="">Insert template…</option>
@@ -115,7 +115,7 @@ function Composer({ thread, replyId, onSent }: { thread: Thread; replyId: number
         )}
       </div>
       {showCc && <Input className="mb-2" placeholder="Cc: name@company.com" value={cc} onChange={(e) => setCc(e.target.value)} />}
-      <MarkdownEditor rows={3} className="resize-none border-slate-200 shadow-none" placeholder={`Reply to ${thread.reply.from_name || to}…`} value={body} onChange={setBody}
+      <MarkdownEditor rows={3} className="resize-none" placeholder={`Reply to ${thread.reply.from_name || to}…`} value={body} onChange={setBody}
         onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && body.trim()) send.mutate(); }} />
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <AttachmentPicker att={att} className="flex-1" />
@@ -139,7 +139,7 @@ function ForwardModal({ open, onClose, replyId }: { open: boolean; onClose: () =
   return (
     <Modal open={open} onClose={onClose} title="Forward conversation" size="md"
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={go.isPending} disabled={!parseEmails(to).length} onClick={() => go.mutate()}>Forward</Button></>}>
-      <div className="space-y-3">
+      <div className="space-y-3 [--control:var(--canvas)]">
         <Field label="To"><Input autoFocus value={to} onChange={(e) => setTo(e.target.value)} placeholder="teammate@company.com" /></Field>
         <Field label="Note" hint="Attachments on the original email are forwarded too."><MarkdownEditor rows={4} value={note} onChange={setNote} placeholder="Add a note (optional)" /></Field>
       </div>
@@ -165,7 +165,7 @@ function PushModal({ open, onClose, replyId }: { open: boolean; onClose: () => v
       {campaigns.isLoading ? <Loading /> : followups.length === 0 ? (
         <p className="text-sm text-slate-600">You don’t have a reply follow-up campaign yet. Create a campaign with the type <b>Reply follow-up</b> first.</p>
       ) : (
-        <Field label="Campaign">
+        <Field label="Campaign" className="[--control:var(--canvas)]">
           <Select value={campaignId} onChange={(e) => setCampaignId(e.target.value)}>
             <option value="">Choose…</option>
             {followups.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.status})</option>)}
@@ -201,7 +201,7 @@ export function Conversation({ replyId, onBack, onDeleted }: { replyId: number; 
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="border-b border-slate-200 bg-white px-5 py-3">
+      <header className="border-b border-slate-100 bg-white px-5 py-3.5">
         <div className="flex items-start gap-2">
           <IconButton label="Back" className="lg:hidden" onClick={onBack}><ArrowLeft className="size-4" /></IconButton>
           <div className="min-w-0 flex-1">
@@ -301,8 +301,8 @@ function AiSummary({ reply: r }: { reply: any }) {
     d.return_date && `Back ${d.return_date}`,
   ].filter(Boolean);
   return (
-    <div className="mt-2 flex items-start gap-2 text-[12.5px] leading-snug">
-      <span className="mt-px inline-flex shrink-0 items-center gap-0.5 rounded bg-violet-50 px-1 py-px text-[10.5px] font-semibold text-violet-700" title={r.ai_model ?? 'AI'}>
+    <div className="mt-2.5 flex items-start gap-2 rounded-[13px] bg-[#f2f3f5] px-3 py-2 text-[12.5px] leading-snug">
+      <span className="mt-px inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#e8edff] px-2 py-0.5 text-[10.5px] font-semibold text-[#243fcb]" title={r.ai_model ?? 'AI'}>
         AI
       </span>
       <div className="min-w-0 flex-1">
@@ -323,7 +323,7 @@ export function SentDetail({ sentId, onBack }: { sentId: number; onBack: () => v
   if (!s) return null;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex items-start gap-2 border-b border-slate-200 bg-white px-5 py-3">
+      <header className="flex items-start gap-2 border-b border-slate-100 bg-white px-5 py-3.5">
         <IconButton label="Back" className="lg:hidden" onClick={onBack}><ArrowLeft className="size-4" /></IconButton>
         <div className="min-w-0">
           <h2 className="truncate text-[15px] font-semibold text-slate-900">{s.subject}</h2>

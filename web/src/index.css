@@ -7,20 +7,20 @@
   --color-brand-50: #eef1ff;
   --color-brand-100: #e0e6ff;
   --color-brand-200: #c7d0fe;
-  --color-brand-500: #3b5bfd;
-  --color-brand-600: #3b5bfd;
-  --color-brand-700: #2f49d8;
+  --color-brand-500: #354fe7;
+  --color-brand-600: #354fe7;
+  --color-brand-700: #243dce;
   /* Neutral grays everywhere: slate maps to zinc so outreach pages match the tables UI */
   --color-slate-50: #fafafa;
   --color-slate-100: #f4f4f5;
   --color-slate-200: #e4e4e7;
   --color-slate-300: #d4d4d8;
-  --color-slate-400: #a1a1aa;
-  --color-slate-500: #71717a;
-  --color-slate-600: #52525b;
-  --color-slate-700: #3f3f46;
-  --color-slate-800: #27272a;
-  --color-slate-900: #18181b;
+  --color-slate-400: #555963;
+  --color-slate-500: #393c44;
+  --color-slate-600: #2a2c32;
+  --color-slate-700: #202127;
+  --color-slate-800: #18191e;
+  --color-slate-900: #101115;
 }
 
 html,
@@ -29,8 +29,12 @@ body,
   height: 100%;
 }
 
+html {
+  background-color: #f2f3f5;
+}
+
 body {
-  @apply bg-white text-slate-900 antialiased;
+  @apply bg-[#f2f3f5] text-slate-900 antialiased;
   font-feature-settings: "cv11", "ss01";
 }
 
@@ -59,6 +63,8 @@ select.appearance-none::-ms-expand {
 /* Rendered email bodies in the inbox */
 .email-body {
   @apply text-sm leading-relaxed text-slate-800 break-words;
+  font-weight: 400;
+  letter-spacing: normal;
 }
 .email-body p {
   margin: 0 0 0.75em;
@@ -77,7 +83,7 @@ select.appearance-none::-ms-expand {
 /* Loading text: a light → dark → light grey band sweeping left to right */
 .text-shimmer {
   color: transparent;
-  background-image: linear-gradient(90deg, #a1a1aa 0%, #a1a1aa 35%, #27272a 50%, #a1a1aa 65%, #a1a1aa 100%);
+  background-image: linear-gradient(90deg, #6b707d 0%, #6b707d 35%, #101115 50%, #6b707d 65%, #6b707d 100%);
   background-size: 250% 100%;
   background-position: 120% 0;
   -webkit-background-clip: text;
@@ -93,6 +99,6 @@ select.appearance-none::-ms-expand {
   .text-shimmer {
     animation: none;
     background: none;
-    color: #71717a;
+    color: #555963;
   }
 }

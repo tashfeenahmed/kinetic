@@ -103,7 +103,7 @@ export function TablesPage() {
         subtitle="Prospect lists you enrich, monitor and push into campaigns."
         actions={
           isViewer ? (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900">
+            <span className="inline-flex items-center gap-1.5 rounded-[13px] border border-amber-200 bg-amber-50 px-3.5 py-1.5 text-xs font-medium text-amber-900">
               <Lock className="size-3.5 text-amber-700" />
               Read-only · Ask a workspace admin for Editor access to create tables
             </span>
@@ -138,20 +138,22 @@ export function TablesPage() {
             {pinnedTables.map((t) => (
               <div
                 key={t.id}
-                className="group flex items-start justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 transition hover:border-slate-300 hover:shadow-sm"
+                className="panel-card group flex items-start justify-between gap-2 rounded-[23px] bg-white p-4 transition-colors hover:bg-white/90"
               >
                 <Link to={`/tables/${t.id}`} className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <Table2 className="size-4 shrink-0 text-brand-600" />
-                    <span className="truncate text-sm font-medium text-slate-900 group-hover:text-brand-700">{t.name}</span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-[11px] bg-[#eef1ff] text-[#354fe7]">
+                      <Table2 className="size-4" />
+                    </span>
+                    <span className="truncate text-sm font-semibold text-slate-900 group-hover:text-brand-700">{t.name}</span>
                   </div>
-                  <div className="mt-1.5 text-xs text-slate-500">
+                  <div className="mt-2 text-xs text-slate-500">
                     {fmtNumber(t.row_count)} {t.row_count === 1 ? 'row' : 'rows'} · {fmtRelative(t.updated_at)}
                   </div>
                 </Link>
                 <IconButton
                   label="Unpin from sidebar"
-                  className="size-7 shrink-0 text-brand-600 hover:text-slate-700"
+                  className="size-7 shrink-0 rounded-[9px] text-brand-600 hover:bg-[#f2f3f5] hover:text-slate-700"
                   onClick={() => togglePin(t.id)}
                 >
                   <PinOff className="size-3.5" />
@@ -163,7 +165,7 @@ export function TablesPage() {
       )}
 
       <Card padded={false}>
-        <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 px-4 pb-3 pt-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative flex-1 sm:max-w-sm">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
             <Input
@@ -178,26 +180,26 @@ export function TablesPage() {
                 type="button"
                 aria-label="Clear search"
                 onClick={() => setQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-white/80 hover:text-slate-700"
               >
                 <X className="size-3.5" />
               </button>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             {pinnedTables.length > 0 && (
-              <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-medium">
+              <div className="inline-flex gap-0.5 rounded-[13px] bg-[#f2f3f5] p-1 text-xs font-medium">
                 <button
                   type="button"
                   onClick={() => setFilter('all')}
-                  className={cx('rounded-md px-2.5 py-1 transition-colors', filter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}
+                  className={cx('rounded-[10px] px-2.5 py-1 transition-colors', filter === 'all' ? 'bg-white font-semibold text-slate-900' : 'text-slate-600 hover:text-slate-900')}
                 >
                   All ({allTables.length})
                 </button>
                 <button
                   type="button"
                   onClick={() => setFilter('pinned')}
-                  className={cx('rounded-md px-2.5 py-1 transition-colors', filter === 'pinned' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}
+                  className={cx('rounded-[10px] px-2.5 py-1 transition-colors', filter === 'pinned' ? 'bg-white font-semibold text-slate-900' : 'text-slate-600 hover:text-slate-900')}
                 >
                   Pinned ({pinnedTables.length})
                 </button>
@@ -245,20 +247,21 @@ export function TablesPage() {
             }
           />
         ) : (
+          <div className="px-2 pb-2 sm:px-3">
           <Table>
             <thead>
-              <tr>
-                <Th>Table</Th>
+              <tr className="bg-[#f2f3f5]">
+                <Th className="rounded-l-[13px]">Table</Th>
                 <Th className="text-right">Rows</Th>
                 <Th>Updated</Th>
-                <Th className="w-24 text-right">Actions</Th>
+                <Th className="w-24 rounded-r-[13px] text-right">Actions</Th>
               </tr>
             </thead>
             <tbody>
               {filteredTables.map((t) => {
                 const pinned = isPinned(t.id);
                 return (
-                  <tr key={t.id} className="group hover:bg-slate-50/70">
+                  <tr key={t.id} className="group transition-colors hover:bg-[#f2f3f5]/60">
                     <Td>
                       <div className="flex items-center gap-2.5">
                         <Table2 className={cx('size-4 shrink-0', pinned ? 'text-brand-600' : 'text-slate-400')} />
@@ -317,6 +320,7 @@ export function TablesPage() {
               })}
             </tbody>
           </Table>
+          </div>
         )}
       </Card>
 
@@ -339,7 +343,7 @@ export function TablesPage() {
           </>
         }
       >
-        <Field label="Name">
+        <Field label="Name" className="[--control:var(--canvas)]">
           <Input
             autoFocus
             value={renaming?.name ?? ''}
@@ -468,13 +472,11 @@ export function NewTablePage() {
           disabled={!!creating}
           onClick={() => void createTable({ key: 'csv', defaultName: 'CSV import', template: 'blank', query: '?import=1' })}
           className={cx(
-            'flex items-start gap-3.5 rounded-2xl border bg-white p-5 text-left transition hover:shadow-sm disabled:opacity-60',
-            importMode
-              ? 'border-brand-500 ring-2 ring-brand-500/20'
-              : 'border-slate-200 hover:border-slate-300',
+            'panel-card flex items-start gap-3.5 rounded-[23px] bg-white p-5 text-left transition-colors hover:bg-white/90 disabled:opacity-60',
+            importMode && 'ring-2 ring-[#354fe7]/50',
           )}
         >
-          <span className={cx('flex size-10 shrink-0 items-center justify-center rounded-xl', importMode ? 'bg-brand-50 text-brand-600' : 'bg-slate-100 text-slate-700')}>
+          <span className={cx('flex size-10 shrink-0 items-center justify-center rounded-[13px]', importMode ? 'bg-[#eef1ff] text-[#354fe7]' : 'bg-[#f2f3f5] text-slate-700')}>
             {creating === 'csv' ? <Spinner className="size-4 text-brand-600" /> : <Upload className="size-5" />}
           </span>
           <div className="min-w-0 flex-1">
@@ -497,9 +499,9 @@ export function NewTablePage() {
           type="button"
           disabled={!!creating}
           onClick={() => void createTable({ key: 'blank', defaultName: 'Untitled table', template: 'blank' })}
-          className="flex items-start gap-3.5 rounded-2xl border border-slate-200 bg-white p-5 text-left transition hover:border-slate-300 hover:shadow-sm disabled:opacity-60"
+          className="panel-card flex items-start gap-3.5 rounded-[23px] bg-white p-5 text-left transition-colors hover:bg-white/90 disabled:opacity-60"
         >
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] bg-[#f2f3f5] text-slate-700">
             {creating === 'blank' ? <Spinner className="size-4" /> : <FileSpreadsheet className="size-5" />}
           </span>
           <div className="min-w-0 flex-1">
@@ -526,13 +528,13 @@ export function NewTablePage() {
                 query: t.id === 'signals' ? '?signals=1' : '',
               })
             }
-            className="rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-slate-300 hover:shadow-sm disabled:opacity-60"
+            className="panel-card rounded-[23px] bg-white p-5 text-left transition-colors hover:bg-white/90 disabled:opacity-60"
           >
-            <span className="flex size-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
+            <span className="flex size-9 items-center justify-center rounded-[11px] bg-[#f2f3f5] text-slate-700">
               {creating === t.id ? <Spinner className="size-4" /> : <t.icon className="size-4" />}
             </span>
-            <div className="mt-2.5 text-sm font-semibold text-slate-900">{t.title}</div>
-            <div className="mt-0.5 text-[13px] text-slate-500">{t.desc}</div>
+            <div className="mt-3 text-sm font-semibold text-slate-900">{t.title}</div>
+            <div className="mt-1 text-[13px] text-slate-500">{t.desc}</div>
           </button>
         ))}
       </div>

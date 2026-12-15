@@ -134,7 +134,7 @@ function Toolbar({ editor, onAskAgent }: { editor: Editor; onAskAgent?: () => vo
 function TableTools({ editor }: { editor: Editor }) {
   const c = () => editor.chain().focus();
   return (
-    <span className="flex items-center gap-0.5 rounded-md bg-zinc-50 px-0.5" role="group" aria-label="Table">
+    <span className="flex items-center gap-0.5 rounded-[10px] bg-[#f2f3f5] px-0.5" role="group" aria-label="Table">
       <Btn label="Add row above" onClick={() => c().addRowBefore().run()}><BetweenHorizontalStart /></Btn>
       <Btn label="Add row below" onClick={() => c().addRowAfter().run()}><BetweenHorizontalEnd /></Btn>
       <Btn label="Add column left" onClick={() => c().addColumnBefore().run()}><BetweenVerticalStart /></Btn>
@@ -162,8 +162,8 @@ function LinkInput({ editor, onDone }: { editor: Editor; onDone: () => void }) {
   return (
     <form className="flex w-full items-center gap-2 px-1 pb-0.5 pt-1.5" onSubmit={(e) => { e.preventDefault(); apply(); }}>
       <input ref={ref} value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && onDone()} placeholder="Paste a link and press Enter (empty removes it)"
-        className="h-7 flex-1 rounded-md border border-zinc-200 px-2 text-[13px] text-zinc-800 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none" />
-      <button type="submit" className="h-7 rounded-md bg-zinc-900 px-2.5 text-[12.5px] font-medium text-white hover:bg-zinc-800">Apply</button>
+        className="h-8 flex-1 rounded-[11px] border-0 bg-[#f2f3f5] px-2.5 text-[13px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#354fe7]" />
+      <button type="submit" className="h-8 rounded-[11px] bg-[#354fe7] px-3 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#243dce]">Apply</button>
     </form>
   );
 }
@@ -171,8 +171,8 @@ function LinkInput({ editor, onDone }: { editor: Editor; onDone: () => void }) {
 function Btn({ label, active, disabled, onClick, children }: { label: string; active?: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" title={label} aria-label={label} aria-pressed={active} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={onClick}
-      className={cx('inline-flex size-7 items-center justify-center rounded-md transition-colors [&>svg]:size-[15px] disabled:opacity-30',
-        active ? 'bg-zinc-200/70 text-zinc-900' : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900')}>
+      className={cx('inline-flex size-7 items-center justify-center rounded-[9px] transition-colors [&>svg]:size-[15px] disabled:opacity-30',
+        active ? 'bg-[#e8edff] text-[#243fcb]' : 'text-zinc-600 hover:bg-[#f2f3f5] hover:text-zinc-900')}>
       {children}
     </button>
   );

@@ -217,10 +217,18 @@ export function TablePage({ tableId, catalog, tables, onTablesChanged }: { table
 
   useEffect(() => {
     if (!loc.search || !Number.isSafeInteger(tableId) || tableId <= 0) return;
+    const params = new URLSearchParams(loc.search);
+    const rowId = Number(params.get('row')), colId = Number(params.get('column'));
+    if (rowId && colId) {
+      if (!view) return;
+      if (view.rows.some((r) => r.id === rowId) && view.columns.some((c) => c.id === colId)) {
+        setPanel({ kind: 'cell', rowId, colId });
+      } else flash('This row or column is no longer available.');
+    }
     const next = dialogFromSearch(loc.search);
     if (next) setDialog(next);
     navigate(`/tables/${tableId}`, { replace: true });
-  }, [loc.search, tableId, navigate]);
+  }, [loc.search, tableId, navigate, view, flash]);
 
   // Live updates (only while the tab is visible and the table loaded): cell events are batched per animation frame.
   const frame = useRef(0);
@@ -527,7 +535,7 @@ export function TablePage({ tableId, catalog, tables, onTablesChanged }: { table
       </div>
 
       {dialog === 'import' && <ImportDialog tableId={tableId} webhookUrl={view.table.webhookUrl} onClose={() => setDialog(null)} onDone={() => { void load({ silent: true }); }} />}
-      {dialog === 'signals' && <SignalPackDialog tableId={tableId} columns={view.columns} catalog={catalog} onClose={() => setDialog(null)} onDone={() => { void load({ silent: true }); }} />}
+      {dialog === 'signals' && <SignalPackDialog tableId={tableId} interval={view.table.schedule?.everyMinutes} columns={view.columns} catalog={catalog} onClose={() => setDialog(null)} onDone={() => { void load({ silent: true }); }} />}
       {(dialog === 'campaign' || dialog === 'leads') && (
         <SendRowsDialog tableId={tableId} tableName={view.table.name} columns={view.columns} scopes={scopes} initialDest={dialog}
           onClose={() => setDialog(null)} onDone={(m) => { flash(m); void load({ silent: true }); }} />

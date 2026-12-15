@@ -37,15 +37,15 @@ function ManageListsModal({ open, onClose }: { open: boolean; onClose: () => voi
 
   return (
     <Modal open={open} onClose={onClose} title="Lead lists" description="Group leads into lists to filter them and add them to campaigns together." footer={<Button onClick={onClose}>Done</Button>}>
-      <div className="flex gap-2">
+      <div className="flex gap-2 [--control:var(--canvas)]">
         <Input placeholder="New list name" value={name} onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) { mut.mutate(() => api.post('/api/lead-lists', { name: name.trim() })); setName(''); } }} />
         <Button variant="primary" disabled={!name.trim()} onClick={() => { mut.mutate(() => api.post('/api/lead-lists', { name: name.trim() })); setName(''); }}>Create</Button>
       </div>
-      <div className="mt-4 max-h-80 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 scroll-thin">
+      <div className="mt-4 max-h-80 divide-y divide-white overflow-y-auto rounded-[16px] bg-[#f2f3f5] scroll-thin">
         {lists.data?.length === 0 && <p className="px-4 py-6 text-center text-sm text-slate-500">No lists yet.</p>}
         {lists.data?.map((l) => (
-          <div key={l.id} className="flex items-center gap-2 px-3 py-2">
+          <div key={l.id} className="flex items-center gap-2 px-3.5 py-2.5">
             {editing?.id === l.id ? (
               <>
                 <Input autoFocus value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })}
@@ -54,7 +54,7 @@ function ManageListsModal({ open, onClose }: { open: boolean; onClose: () => voi
               </>
             ) : (
               <>
-                <span className="flex-1 truncate text-sm text-slate-800">{l.name}</span>
+                <span className="flex-1 truncate text-sm font-medium text-slate-900">{l.name}</span>
                 <span className="text-xs text-slate-500">{fmtNumber(l.leads_count ?? 0)} leads</span>
                 <IconButton label="Rename" onClick={() => setEditing({ id: l.id, name: l.name })}><Pencil className="size-3.5" /></IconButton>
                 <IconButton label="Delete" onClick={async () => {
@@ -76,7 +76,7 @@ function StatusModal({ open, onClose, onPick }: { open: boolean; onClose: () => 
   return (
     <Modal open={open} onClose={onClose} title="Update status" size="sm"
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={() => { onPick(status); onClose(); }}>Update</Button></>}>
-      <Field label="New status" hint={status === 'unsubscribed' ? 'Unsubscribed leads are removed from all active sequences.' : undefined}>
+      <Field label="New status" className="[--control:var(--canvas)]" hint={status === 'unsubscribed' ? 'Unsubscribed leads are removed from all active sequences.' : undefined}>
         <Select value={status} onChange={(e) => setStatus(e.target.value)}>
           {LEAD_STATUSES.map((s) => <option key={s} value={s}>{s[0]!.toUpperCase() + s.slice(1)}</option>)}
         </Select>
@@ -232,7 +232,7 @@ export function LeadsPage() {
         subtitle="Store and segment all your contacts"
         actions={<>
           <a href={withQuery('/api/leads/export', filters)} download title="Download the leads matching these filters, with email stats"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50">
+            className="inline-flex h-9 items-center gap-1.5 rounded-[13px] bg-white px-3.5 text-[13px] font-semibold text-slate-800 transition-colors hover:bg-[#e4e6ec]">
             <Download className="size-4" /> Export
           </a>
           {canEdit ? (
@@ -276,7 +276,7 @@ export function LeadsPage() {
       />
 
       <Card padded={false}>
-        <div className="flex flex-col gap-3 border-b border-slate-100 p-4 lg:flex-row lg:items-center">
+        <div className="flex flex-col gap-3 px-4 pb-3 pt-4 lg:flex-row lg:items-center">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
             <Input className="pl-9" placeholder="Search by name, email or company" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -286,13 +286,13 @@ export function LeadsPage() {
               <option value="">All statuses</option>
               {LEAD_STATUSES.map((s) => <option key={s} value={s}>{s[0]!.toUpperCase() + s.slice(1)}</option>)}
             </Select>
-            <div className="flex gap-1 lg:w-56">
+            <div className="flex gap-1.5 lg:w-56">
               <Select value={listId} onChange={(e) => setListId(e.target.value)} className="flex-1">
                 <option value="">All lists</option>
                 {lists.data?.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </Select>
               {canEdit && (
-                <IconButton label="Manage lists" className="h-9 w-9 border border-slate-300 bg-white" onClick={() => setModal('lists')}><ListPlus className="size-4" /></IconButton>
+                <IconButton label="Manage lists" className="h-9 w-9 rounded-[13px] bg-[#f2f3f5] text-slate-700 hover:bg-[#e4e6ec] hover:text-slate-900" onClick={() => setModal('lists')}><ListPlus className="size-4" /></IconButton>
               )}
             </div>
             <Select value={tagId} onChange={(e) => setTagId(e.target.value)} className="lg:w-40">
@@ -306,7 +306,7 @@ export function LeadsPage() {
           onApplyBase={(b) => { setSearch(b.search ?? ''); setStatus(b.status ?? ''); setListId(b.lead_list_id ?? ''); setTagId(b.tag_id ?? ''); }} />
 
         {canEdit && selected.size > 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-brand-50/60 px-4 py-2.5">
+          <div className="mx-3 mb-2 flex flex-wrap items-center gap-2 rounded-[15px] bg-[#eef1ff] px-3.5 py-2.5 [--control:white]">
             <span className="mr-2 text-sm font-medium text-slate-800">{fmtNumber(selected.size)} selected</span>
             {allSelected && total > selected.size && (
               <button onClick={() => selectAllMatching.mutate()} disabled={selectAllMatching.isPending} className="mr-2 text-[13px] font-medium text-brand-600 hover:underline disabled:opacity-50">
@@ -338,11 +338,12 @@ export function LeadsPage() {
           )
         ) : (
           <>
+            <div className="px-2 pb-2 sm:px-3">
             <Table>
               <thead>
-                <tr>
-                  {canEdit && <Th className="w-10"><Checkbox checked={allSelected} indeterminate={!allSelected && selected.size > 0} onChange={toggleAll} label="Select all" /></Th>}
-                  <Th>Lead</Th>
+                <tr className="bg-[#f2f3f5]">
+                  {canEdit && <Th className="w-10 rounded-l-[13px]"><Checkbox checked={allSelected} indeterminate={!allSelected && selected.size > 0} onChange={toggleAll} label="Select all" /></Th>}
+                  <Th className={cx(!canEdit && 'rounded-l-[13px]')}>Lead</Th>
                   <Th>Company</Th>
                   <Th>Status</Th>
                   <Th>Tags</Th>
@@ -351,12 +352,12 @@ export function LeadsPage() {
                   <Th className="text-right">Opens</Th>
                   <Th className="text-right">Replies</Th>
                   <Th>Last contacted</Th>
-                  <Th>Added</Th>
+                  <Th className="rounded-r-[13px]">Added</Th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((l) => (
-                  <tr key={l.id} onClick={() => setOpenLead(l.id)} className={cx('cursor-pointer hover:bg-slate-50', canEdit && selected.has(l.id) && 'bg-brand-50/40')}>
+                  <tr key={l.id} onClick={() => setOpenLead(l.id)} className={cx('cursor-pointer transition-colors hover:bg-[#f2f3f5]/60', canEdit && selected.has(l.id) && 'bg-[#eef1ff]/70')}>
                     {canEdit && <Td><Checkbox checked={selected.has(l.id)} onChange={(v) => toggle(l.id, v)} label={`Select ${l.email}`} /></Td>}
                     <Td>
                       <div className="flex items-center gap-3">
@@ -395,6 +396,7 @@ export function LeadsPage() {
                 ))}
               </tbody>
             </Table>
+            </div>
             <Pagination sticky meta={leads.data?.meta} onPage={(p) => { setPage(p); setSelected(new Set()); }} />
           </>
         )}

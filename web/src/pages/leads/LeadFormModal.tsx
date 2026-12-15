@@ -54,7 +54,7 @@ export function LeadFormModal({ open, onClose, lead, onSaved }: { open: boolean;
       size="lg"
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={save.isPending} disabled={!form.email.trim()} onClick={() => save.mutate()}>{lead ? 'Save changes' : 'Add lead'}</Button></>}
     >
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 [--control:var(--canvas)] sm:grid-cols-2">
         <Field label="Email" className="sm:col-span-2" error={fieldErrors.email?.[0]}>
           <Input type="email" autoFocus value={form.email} onChange={set('email')} invalid={!!fieldErrors.email} placeholder="jane@acme.com" />
         </Field>
@@ -64,7 +64,7 @@ export function LeadFormModal({ open, onClose, lead, onSaved }: { open: boolean;
         <Field label="Title"><Input value={form.title} onChange={set('title')} /></Field>
         <Field label="Notes" className="sm:col-span-2"><Textarea rows={2} value={form.notes} onChange={set('notes')} /></Field>
       </div>
-      <div className="mt-5">
+      <div className="mt-5 [--control:var(--canvas)]">
         <div className="mb-2 flex items-center justify-between">
           <span className="text-sm font-medium text-slate-700">Custom variables</span>
           <Button size="sm" variant="ghost" icon={<Plus className="size-4" />} onClick={() => setVars((v) => [...v, { name: '', value: '' }])}>Add variable</Button>

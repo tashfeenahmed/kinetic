@@ -148,19 +148,19 @@ export function KnowledgePage() {
   const current = docs.find((d) => d.id === selected) ?? null;
 
   return (
-    <div className="flex h-full min-h-0 bg-white">
+    <div className="flex h-full min-h-0 gap-3 bg-[#f2f3f5] p-3 sm:p-4">
       {/* Document list */}
-      <aside className={cx('w-full shrink-0 flex-col border-r border-zinc-200 bg-zinc-50/40 md:w-[272px]', current ? 'hidden md:flex' : 'flex')}>
+      <aside className={cx('panel-card w-full shrink-0 flex-col rounded-[23px] bg-white md:w-[276px]', current ? 'hidden md:flex' : 'flex')}>
         <div className="px-4 pb-3 pt-5">
           <div className="flex items-center justify-between">
-            <h1 className="flex items-center gap-2 text-[15px] font-semibold text-zinc-900"><BookOpen className="size-4 text-zinc-500" strokeWidth={1.75} />Knowledge</h1>
-            {newMenu((open) => <IconButton label="New document" onClick={open} className="size-7"><Plus className="size-4" /></IconButton>)}
+            <h1 className="flex items-center gap-2 text-[16px] font-bold text-zinc-900"><BookOpen className="size-4 text-zinc-500" strokeWidth={1.75} />Knowledge</h1>
+            {newMenu((open) => <IconButton label="New document" onClick={open} className="size-7 rounded-[10px] hover:bg-[#f2f3f5]"><Plus className="size-4" /></IconButton>)}
           </div>
           <p className="mt-1 text-[12px] leading-snug text-zinc-500">Documents the agent, AI columns and reply drafts read.</p>
           <div className="relative mt-3">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-400" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search docs"
-              className="h-8 w-full rounded-[7px] border border-zinc-200 bg-white pl-8 pr-2 text-[13px] text-zinc-800 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none" />
+              className="h-9 w-full rounded-[13px] bg-[#f2f3f5] pl-8 pr-3 text-[13px] text-zinc-900 placeholder:text-zinc-400 outline-none transition-colors hover:bg-[#e9ebf0] focus:bg-[#f2f3f5] focus-visible:ring-2 focus-visible:ring-[#354fe7]" />
           </div>
         </div>
         {q ? <SearchResults docs={shown} selected={selected} q={q} onSelect={select} /> : (
@@ -169,14 +169,14 @@ export function KnowledgePage() {
             onNewDoc={(folderId, t) => create(t, folderId)} onNewFolder={newFolder} onRename={rename} onDeleteFolder={setDeleting} onMoveTo={setMoving}
             onPin={(d) => patch(d, { pinned: !d.pinned })} onDuplicate={duplicate} onDeleteDoc={remove} />
         )}
-        <div className="space-y-0.5 border-t border-zinc-200 p-2">
+        <div className="space-y-0.5 border-t border-slate-100 p-2.5">
           <SideButton icon={<Globe className="size-4" />} onClick={() => setAutofill(true)}>Fill from website</SideButton>
           <SideButton icon={<Eye className="size-4" />} onClick={() => setShowContext(true)}>What the AI sees</SideButton>
         </div>
       </aside>
 
       {/* Editor */}
-      <section className={cx('min-w-0 flex-1 overflow-y-auto scroll-thin', !current && 'hidden md:block')}>
+      <section className={cx('panel-card min-w-0 flex-1 overflow-y-auto rounded-[23px] bg-white scroll-thin', !current && 'hidden md:block')}>
         {current ? (
           <DocPane key={current.id} row={current} autoFocus={fresh === current.id} onBack={() => select(null)}
             onPin={() => patch(current, { pinned: !current.pinned })} onDuplicate={() => duplicate(current)} onDelete={() => remove(current)}
@@ -203,7 +203,7 @@ export function KnowledgePage() {
 
 function SideButton({ icon, onClick, children }: { icon: ReactNode; onClick: () => void; children: ReactNode }) {
   return (
-    <button onClick={onClick} className="flex h-8 w-full items-center gap-2.5 rounded-[7px] px-2 text-[13px] text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 [&>svg]:text-zinc-400">
+    <button onClick={onClick} className="flex h-9 w-full items-center gap-2.5 rounded-[12px] px-2.5 text-[13px] font-medium text-zinc-700 transition-colors hover:bg-[#f2f3f5] hover:text-zinc-900 [&>svg]:text-zinc-500">
       {icon}{children}
     </button>
   );
@@ -258,15 +258,15 @@ function DocPane({ row, autoFocus, onBack, onPin, onDuplicate, onDelete, onMoveT
   const source = SOURCE_LABEL[row.created_by];
   return (
     <div className="min-h-full">
-      <div className="sticky top-0 z-20 flex h-11 items-center gap-2 border-b border-zinc-100 bg-white/90 px-4 backdrop-blur">
-        <button onClick={onBack} className="-ml-1 rounded-md p-1 text-zinc-500 hover:bg-zinc-100 md:hidden" aria-label="All documents"><ChevronLeft className="size-4" /></button>
-        <span className="min-w-0 truncate text-[13px] text-zinc-500">Knowledge {row.folder_path?.split(' / ').map((part, i) => <span key={i}><span className="text-zinc-300">/</span> {part} </span>)}<span className="text-zinc-300">/</span> <span className="text-zinc-800">{title || 'Untitled'}</span></span>
+      <div className="sticky top-0 z-20 flex h-12 items-center gap-2 border-b border-slate-100 bg-white/95 px-4 backdrop-blur">
+        <button onClick={onBack} className="-ml-1 rounded-[10px] p-1.5 text-zinc-500 hover:bg-[#f2f3f5] md:hidden" aria-label="All documents"><ChevronLeft className="size-4" /></button>
+        <span className="min-w-0 truncate text-[13px] text-zinc-500">Knowledge {row.folder_path?.split(' / ').map((part, i) => <span key={i}><span className="text-zinc-300">/</span> {part} </span>)}<span className="text-zinc-300">/</span> <span className="font-medium text-zinc-900">{title || 'Untitled'}</span></span>
         <span className="flex-1" />
         <SaveIndicator state={state} savedAt={savedAt} onRetry={() => void flush()} />
-        <IconButton label={row.pinned ? 'Unpin' : 'Pin to top'} onClick={onPin} className={cx('size-7', row.pinned && 'text-zinc-900')}>
+        <IconButton label={row.pinned ? 'Unpin' : 'Pin to top'} onClick={onPin} className={cx('size-7 rounded-[10px] hover:bg-[#f2f3f5]', row.pinned && 'text-[#354fe7]')}>
           {row.pinned ? <Pin className="size-4 fill-current" /> : <Pin className="size-4" />}
         </IconButton>
-        <Menu trigger={(open) => <IconButton label="More" onClick={open} className="size-7"><MoreHorizontal className="size-4" /></IconButton>} items={[
+        <Menu trigger={(open) => <IconButton label="More" onClick={open} className="size-7 rounded-[10px] hover:bg-[#f2f3f5]"><MoreHorizontal className="size-4" /></IconButton>} items={[
           { label: 'Duplicate', icon: <Copy className="size-4" />, onClick: onDuplicate },
           { label: 'Move to…', icon: <FolderInput className="size-4" />, onClick: onMoveTo },
           'divider',
@@ -277,9 +277,9 @@ function DocPane({ row, autoFocus, onBack, onPin, onDuplicate, onDelete, onMoveT
       <div className="mx-auto w-full max-w-[760px] px-6 pb-10 pt-12 sm:px-12">
         <input value={title} onChange={(e) => { setTitle(e.target.value); if (e.target.value.trim()) queue({ title: e.target.value.trim() }); }}
           placeholder="Untitled" aria-label="Title"
-          className="w-full border-none bg-transparent p-0 text-[30px] font-semibold leading-tight tracking-tight text-zinc-900 placeholder:text-zinc-300 focus:outline-none" />
+          className="w-full border-none bg-transparent p-0 text-[30px] font-bold leading-tight tracking-[-0.03em] text-zinc-900 placeholder:text-zinc-300 focus:outline-none" />
         <div className="mb-6 mt-2 flex flex-wrap items-center gap-x-2 text-[12px] text-zinc-400">
-          {source && <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-zinc-500">{source}</span>}
+          {source && <span className="rounded-full bg-[#f2f3f5] px-2 py-0.5 font-medium text-zinc-600">{source}</span>}
           {row.source_url && <a href={row.source_url} target="_blank" rel="noreferrer" className="truncate hover:text-zinc-600">{row.source_url.replace(/^https?:\/\//, '')}</a>}
           <span>Created {fmtRelative(row.created_at)}</span>
         </div>
@@ -302,7 +302,7 @@ function SaveIndicator({ state, savedAt, onRetry }: { state: SaveState; savedAt:
 function Welcome({ templates, onCreate, onAutofill }: { templates: Template[]; onCreate: (t?: Template) => void; onAutofill: () => void }) {
   return (
     <div className="mx-auto max-w-[760px] px-6 py-16 sm:px-12">
-      <h2 className="text-[26px] font-semibold tracking-tight text-zinc-900">Your knowledge hub</h2>
+      <h2 className="text-[26px] font-bold tracking-[-0.03em] text-zinc-900">Your knowledge hub</h2>
       <p className="mt-2 max-w-xl text-[14px] leading-relaxed text-zinc-500">
         Plain documents about what you sell and to whom. The agent reads them in every chat and can write them for you; AI research columns and reply drafts use them too.
       </p>
@@ -312,11 +312,11 @@ function Welcome({ templates, onCreate, onAutofill }: { templates: Template[]; o
       </div>
       {templates.length > 0 && (
         <>
-          <div className="mb-2 mt-10 text-[11px] font-medium uppercase tracking-wide text-zinc-400">Start from a template</div>
+          <div className="mb-2.5 mt-10 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Start from a template</div>
           <div className="grid gap-2 sm:grid-cols-2">
             {templates.map((t) => (
-              <button key={t.key} onClick={() => onCreate(t)} className="flex items-center gap-2.5 rounded-lg border border-zinc-200 px-3 py-2.5 text-left text-[13px] text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50">
-                <FileText className="size-4 shrink-0 text-zinc-400" strokeWidth={1.75} />{t.title}
+              <button key={t.key} onClick={() => onCreate(t)} className="flex items-center gap-2.5 rounded-[15px] bg-[#f2f3f5] px-3.5 py-3 text-left text-[13px] font-medium text-zinc-800 transition-colors hover:bg-[#e4e6ec]">
+                <FileText className="size-4 shrink-0 text-zinc-500" strokeWidth={1.75} />{t.title}
               </button>
             ))}
           </div>
@@ -333,7 +333,7 @@ function ContextModal({ open, onClose }: { open: boolean; onClose: () => void })
     <Modal open={open} onClose={onClose} size="lg" title="What the AI sees"
       description="The compact text added to agent chats, AI research columns and reply drafts: pinned documents first, long ones cut. The agent can open any document in full.">
       {q.isLoading ? <p className="text-shimmer text-[13px]">Building context…</p>
-        : <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-50 p-3 font-mono text-[11.5px] leading-snug text-zinc-700 scroll-thin">{text || 'Nothing yet — add a document.'}</pre>}
+        : <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap rounded-[13px] bg-[#f2f3f5] p-3.5 font-mono text-[11.5px] leading-snug text-zinc-700 scroll-thin">{text || 'Nothing yet — add a document.'}</pre>}
       {!!text && <p className="mt-2 text-[12px] text-zinc-400">{text.length.toLocaleString()} characters</p>}
     </Modal>
   );

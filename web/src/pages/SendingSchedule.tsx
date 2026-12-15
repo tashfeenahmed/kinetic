@@ -65,7 +65,7 @@ export function SendingSchedulePage() {
     <Page wide>
       <PageHeader title="Sending Schedule" subtitle="Emails are booked when a campaign's window opens and spread across the day" />
 
-      <div className="mb-8 grid grid-cols-2 gap-6 rounded-2xl border border-slate-200 bg-white p-5 lg:grid-cols-4">
+      <div className="mb-8 grid grid-cols-2 gap-6 rounded-[23px] bg-white p-5 lg:grid-cols-4">
         <Stat label="Daily capacity" value={fmtNumber(summary.data?.capacity ?? 0)} />
         <Stat label="Sent today" value={fmtNumber(today?.sent ?? 0)} />
         <Stat label="Scheduled today" value={fmtNumber(today?.scheduled ?? 0)} />
@@ -78,13 +78,13 @@ export function SendingSchedulePage() {
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chart} margin={{ left: -16, right: 8, top: 4 }}>
-                  <CartesianGrid vertical={false} stroke="#f1f5f9" />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={false} interval={0} angle={-30} textAnchor="end" height={44} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} tickLine={false} axisLine={false} />
-                  <Tooltip cursor={{ fill: '#f8fafc' }} contentStyle={{ borderRadius: 8, borderColor: '#e2e8f0', fontSize: 12 }} />
+                  <CartesianGrid vertical={false} stroke="#e5e8ef" strokeDasharray="3 4" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#454550' }} tickLine={false} axisLine={false} interval={0} angle={-30} textAnchor="end" height={44} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#454550' }} tickLine={false} axisLine={false} />
+                  <Tooltip cursor={{ fill: '#f2f3f5' }} contentStyle={{ borderRadius: 13, border: 'none', fontSize: 13, boxShadow: '0 6px 20px #0001' }} />
                   <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
                   <Bar dataKey="sent" name="Sent" stackId="a" fill="#10b981" />
-                  <Bar dataKey="scheduled" name="Scheduled" stackId="a" fill="#3b82f6" />
+                  <Bar dataKey="scheduled" name="Scheduled" stackId="a" fill="#354fe7" />
                   <Bar dataKey="failed" name="Failed" stackId="a" fill="#ef4444" radius={[3, 3, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
@@ -157,7 +157,7 @@ export function SendingSchedulePage() {
               <thead><tr><Th>Time</Th><Th>Campaign</Th><Th>Step</Th><Th>Lead</Th><Th>From</Th><Th>Status</Th></tr></thead>
               <tbody>
                 {slots.data.data.map((s) => (
-                  <tr key={s.id} className="hover:bg-slate-50/70">
+                  <tr key={s.id} className="hover:bg-[#f2f3f5]/60">
                     <Td className="whitespace-nowrap tabular-nums text-slate-800">{fmtTime(s.scheduled_at)}</Td>
                     <Td><Link to={`/campaigns/${s.campaign_id}`} className="font-medium text-slate-800 hover:text-brand-600">{s.campaign_name}</Link></Td>
                     <Td className="whitespace-nowrap">

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Db } from '../db/db.ts';
 import { contains, LIKE_ESCAPE } from '../lib/like.ts';
 import { unwrap } from './lib/template.ts';
+import { assessChange } from './recommendation.ts';
 
 const labels: Record<string, string> = {
   LEAD_REPLIED: 'Replied', LEAD_INTERESTED: 'Interested', EMAIL_BOUNCED: 'Bounced',
@@ -13,6 +14,9 @@ export const signalsQuery = z.object({
   page: z.coerce.number().int().min(1).max(100_000).optional(),
   per_page: z.coerce.number().int().min(1).max(200).optional(),
   source: z.enum(['all', 'outreach', 'table']).optional(),
+  intent: z.enum(['act', 'research', 'watch']).optional(),
+  row_id: z.coerce.number().int().positive().optional(),
+  column_id: z.coerce.number().int().positive().optional(),
   days: z.coerce.number().int().min(1).max(3650).optional(),
   search: z.string().trim().max(200).optional(),
 });
@@ -34,6 +38,21 @@ const valueOf = (field: string) => `CASE WHEN json_type(${field}, '$.value') IS 
 
 type Query = z.infer<typeof signalsQuery>;
 
+// Only filtered requests need to classify rows outside the visible page.
+// Run the same rules as the drawer before COUNT and LIMIT to keep totals exact.
+const registered = new WeakSet<Db>();
+function registerIntentFilter(db: Db) {
+  if (registered.has(db)) return;
+  db.raw.function('kinetic_intent', (kind, name, before, after, at, now) => {
+    const change = {
+      type: 'signal' as const, name: String(name), kind: String(kind),
+      from: JSON.parse(String(before)), to: JSON.parse(String(after)),
+    };
+    return assessChange(change, new Date(Number(now)), String(at))?.level ?? null;
+  });
+  registered.add(db);
+}
+
 function signalKeys(workspaceId: number, q: Query, now: Date) {
   const params: (number | string)[] = [];
   const parts: string[] = [];
@@ -49,15 +68,23 @@ function signalKeys(workspaceId: number, q: Query, now: Date) {
     return ` AND (${columns.map((column) => `${column} LIKE ? ${LIKE_ESCAPE}`).join(' OR ')})`;
   };
 
+  const tableOnly = !!(q.intent || q.row_id || q.column_id);
   if (q.source !== 'outreach') {
     params.push(workspaceId);
+    if (q.row_id) params.push(q.row_id);
+    if (q.column_id) params.push(q.column_id);
+    if (q.intent) params.push(now.getTime(), q.intent);
     parts.push(`SELECT 'table' AS source, c.changed_at AS at, c.row_id AS id, c.column_id AS col_id
       FROM gtm_cells c JOIN gtm_columns col ON col.id = c.column_id JOIN gtm_tables t ON t.id = col.table_id
       WHERE t.workspace_id = ? AND c.prev_value IS NOT NULL AND c.changed_at IS NOT NULL
+        ${q.row_id ? 'AND c.row_id = ?' : ''}
+        ${q.column_id ? 'AND c.column_id = ?' : ''}
+        ${q.intent ? `AND col.type = 'signal' AND kinetic_intent(json_extract(col.config, '$.kind'),
+          col.name, c.prev_value, c.value, c.changed_at, ?) = ?` : ''}
         AND col.type IN ('signal', 'enrich', 'ai', 'http')${after('c.changed_at')}
         ${search(`coalesce(json_extract(${rowLabel}, '$'), 'Row ' || c.row_id)`, 't.name', 'col.name', valueOf('c.prev_value'), valueOf('c.value'))}`);
   }
-  if (q.source !== 'table') {
+  if (q.source !== 'table' && !tableOnly) {
     const types = Object.keys(labels);
     params.push(workspaceId, ...types);
     parts.push(`SELECT 'outreach' AS source, e.created_at AS at, e.id, 0 AS col_id
@@ -65,7 +92,7 @@ function signalKeys(workspaceId: number, q: Query, now: Date) {
       WHERE e.workspace_id = ? AND e.type IN (${types.map(() => '?').join(',')})${after('e.created_at')}
         ${search(`${contact} || coalesce(' · ' || l.company, '')`, 'l.email', "coalesce(camp.name, 'Outreach')", eventLabel, activity)}`);
   }
-  return { sql: parts.join(' UNION ALL '), params };
+  return { sql: parts.join(' UNION ALL ') || 'SELECT NULL AS source, NULL AS at, 0 AS id, 0 AS col_id WHERE 0', params };
 }
 
 /** Page short identifiers before fetching any potentially large values. The remaining
@@ -75,6 +102,7 @@ export function listSignals(db: Db, workspaceId: number, q: Query, now: Date) {
   const legacy = Object.keys(q).every((key) => key === 'limit');
   const page = q.page ?? 1;
   const size = legacy ? q.limit ?? 100 : q.per_page ?? 20;
+  if (q.intent) registerIntentFilter(db);
   const { sql, params } = signalKeys(workspaceId, q, now);
 
   const items = db.all(`WITH slice AS (
@@ -92,11 +120,16 @@ export function listSignals(db: Db, workspaceId: number, q: Query, now: Date) {
     ORDER BY s.at DESC, s.source, s.id DESC, s.col_id DESC`, [...params, size, (page - 1) * size]);
   const data = items.map((r) => {
     if (r.source === 'table') {
+      const from = JSON.parse(r.prev_value), to = JSON.parse(r.value);
+      const kind = legacy ? null : JSON.parse(r.config)?.kind ?? null;
+      const intent = kind && r.column_type === 'signal'
+        ? assessChange({ type: 'signal', name: r.column_name, kind, from, to }, now, r.at)
+        : undefined;
       return {
         source: 'table', tableId: r.table_id, table: r.table_name, rowId: r.id,
         row: r.row_label ? JSON.parse(r.row_label) : `Row ${r.id}`, column: r.column_name, type: r.column_type,
-        from: unwrap(JSON.parse(r.prev_value)), to: unwrap(JSON.parse(r.value)), at: r.at,
-        ...(!legacy && { id: `table:${r.id}:${r.col_id}`, columnId: r.col_id, kind: JSON.parse(r.config)?.kind ?? null }),
+        from: unwrap(from), to: unwrap(to), at: r.at,
+        ...(!legacy && { id: `table:${r.id}:${r.col_id}`, columnId: r.col_id, kind, intent }),
       };
     }
     const label = labels[r.event];

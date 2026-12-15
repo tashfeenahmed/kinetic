@@ -66,7 +66,7 @@ export function useCollapsed() {
 type Zone = 'before' | 'after' | 'inside' | 'inside-top';
 interface DropTarget { key: string; zone: Zone; depth: number }
 
-const ROW = 'group relative flex h-[30px] cursor-pointer select-none items-center gap-1.5 rounded-[7px] pr-1 text-[13px] transition-colors';
+const ROW = 'group relative flex h-[32px] cursor-pointer select-none items-center gap-1.5 rounded-[11px] pr-1 text-[13px] transition-colors';
 const indent = (depth: number) => 6 + depth * 14;
 
 export interface TreeProps {
@@ -160,11 +160,11 @@ export function KnowledgeTree(p: TreeProps) {
 
   const indicator = (key: string) => {
     if (!drop || drop.key !== key || drop.zone === 'inside') return null;
-    return <div className={cx('pointer-events-none absolute right-1 z-10 h-[2px] rounded-full bg-sky-500', drop.zone === 'before' ? '-top-px' : '-bottom-px')} style={{ left: indent(drop.depth) }} />;
+    return <div className={cx('pointer-events-none absolute right-1 z-10 h-[2px] rounded-full bg-[#354fe7]', drop.zone === 'before' ? '-top-px' : '-bottom-px')} style={{ left: indent(drop.depth) }} />;
   };
 
   const docMenu = (d: DocRow) => (
-    <Menu trigger={(open) => <IconButton label="Document actions" onClick={open} className="size-6 text-zinc-400 hover:bg-zinc-200/70"><MoreHorizontal className="size-3.5" /></IconButton>} items={[
+    <Menu trigger={(open) => <IconButton label="Document actions" onClick={open} className="size-6 rounded-[8px] text-zinc-400 hover:bg-white/80"><MoreHorizontal className="size-3.5" /></IconButton>} items={[
       { label: d.pinned ? 'Unpin' : 'Pin to top', icon: d.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />, onClick: () => p.onPin(d) },
       { label: 'Duplicate', icon: <Copy className="size-4" />, onClick: () => p.onDuplicate(d) },
       { label: 'Move to…', icon: <FolderInput className="size-4" />, onClick: () => p.onMoveTo({ type: 'doc', id: d.id }) },
@@ -184,10 +184,10 @@ export function KnowledgeTree(p: TreeProps) {
         onDrop={shortcut ? undefined : (e) => dropOn(e, node, parent)}
         onClick={() => p.onSelect(d.id)}
         title={d.title || 'Untitled'}
-        className={cx(ROW, active ? 'bg-zinc-200/60 font-medium text-zinc-900' : 'text-zinc-700 hover:bg-zinc-100', drag?.type === 'doc' && drag.id === d.id && 'opacity-40')}
+        className={cx(ROW, active ? 'bg-[#e8edff] font-semibold text-[#243fcb]' : 'text-zinc-700 hover:bg-[#f2f3f5]', drag?.type === 'doc' && drag.id === d.id && 'opacity-40')}
         style={{ paddingLeft: indent(depth) + 18 }}>
         {!shortcut && indicator(key)}
-        {d.source_url ? <Globe className="size-4 shrink-0 text-zinc-400" strokeWidth={1.75} /> : <FileText className="size-4 shrink-0 text-zinc-400" strokeWidth={1.75} />}
+        {d.source_url ? <Globe className={cx('size-4 shrink-0', active ? 'text-[#243fcb]' : 'text-zinc-400')} strokeWidth={1.75} /> : <FileText className={cx('size-4 shrink-0', active ? 'text-[#243fcb]' : 'text-zinc-400')} strokeWidth={1.75} />}
         <span className="min-w-0 flex-1 truncate">{d.title || 'Untitled'}</span>
         {shortcut && d.folder_path && <span className="max-w-[45%] shrink truncate text-[11.5px] font-normal text-zinc-400">{d.folder_path}</span>}
         <div className="flex shrink-0 opacity-0 group-hover:opacity-100 has-[button[aria-expanded=true]]:opacity-100 [&:has(.absolute)]:opacity-100" onClick={(e) => e.stopPropagation()}>{docMenu(d)}</div>
@@ -208,7 +208,7 @@ export function KnowledgeTree(p: TreeProps) {
           onDragOver={(e) => over(e, n, depth, parent)}
           onDrop={(e) => dropOn(e, n, parent)}
           onClick={() => !isRenaming && p.onToggle(f.id)}
-          className={cx(ROW, 'text-zinc-700', isInside ? 'bg-sky-50 ring-1 ring-inset ring-sky-300' : 'hover:bg-zinc-100', drag?.type === 'folder' && drag.id === f.id && 'opacity-40')}
+          className={cx(ROW, 'text-zinc-700', isInside ? 'bg-[#e8edff] ring-1 ring-inset ring-[#354fe7]/40' : 'hover:bg-[#f2f3f5]', drag?.type === 'folder' && drag.id === f.id && 'opacity-40')}
           style={{ paddingLeft: indent(depth) }}>
           {indicator(key)}
           <ChevronRight className={cx('size-3.5 shrink-0 text-zinc-400 transition-transform', open && 'rotate-90')} />
@@ -262,7 +262,7 @@ export function KnowledgeTree(p: TreeProps) {
         onDragLeave={() => drop?.key === 'root' && setDrop(null)}
         onDrop={(e) => { e.preventDefault(); const item = drag; end(); if (item) p.onMove({ items: [item], folder_id: null }); }}
         className={cx('relative mt-0.5 min-h-10 flex-1 rounded-[7px]', drag && 'min-h-16')}>
-        {rootDrop && <div className="pointer-events-none absolute left-1.5 right-1 top-0 h-[2px] rounded-full bg-sky-500" />}
+        {rootDrop && <div className="pointer-events-none absolute left-1.5 right-1 top-0 h-[2px] rounded-full bg-[#354fe7]" />}
       </div>
     </div>
   );
@@ -277,7 +277,7 @@ function RenameInput({ initial, onDone }: { initial: string; onDone: (name?: str
       onChange={(e) => setV(e.target.value)}
       onKeyDown={(e) => { if (e.key === 'Enter') finish(v.trim() || undefined); if (e.key === 'Escape') finish(); }}
       onBlur={() => finish(v.trim() || undefined)}
-      className="h-6 min-w-0 flex-1 rounded-[5px] border border-zinc-300 bg-white px-1.5 text-[13px] text-zinc-900 focus:border-zinc-400 focus:outline-none" />
+      className="h-6 min-w-0 flex-1 rounded-[8px] border border-[#354fe7]/50 bg-white px-2 text-[13px] text-zinc-900 focus:border-[#354fe7] focus:outline-none" />
   );
 }
 
@@ -288,10 +288,10 @@ export function SearchResults({ docs, selected, q, onSelect }: { docs: DocRow[];
       {docs.length === 0 && <p className="px-2 py-3 text-[12.5px] text-zinc-400">Nothing matches “{q}”.</p>}
       {docs.map((d) => (
         <button key={d.id} onClick={() => onSelect(d.id)} data-kind="result"
-          className={cx('flex w-full items-start gap-2 rounded-[7px] px-2 py-1.5 text-left transition-colors', d.id === selected ? 'bg-zinc-200/60' : 'hover:bg-zinc-100')}>
-          <FileText className="mt-0.5 size-4 shrink-0 text-zinc-400" strokeWidth={1.75} />
+          className={cx('flex w-full items-start gap-2 rounded-[11px] px-2.5 py-2 text-left transition-colors', d.id === selected ? 'bg-[#e8edff]' : 'hover:bg-[#f2f3f5]')}>
+          <FileText className={cx('mt-0.5 size-4 shrink-0', d.id === selected ? 'text-[#243fcb]' : 'text-zinc-400')} strokeWidth={1.75} />
           <span className="min-w-0 flex-1">
-            <span className={cx('block truncate text-[13px]', d.id === selected ? 'font-medium text-zinc-900' : 'text-zinc-700')}>{d.title || 'Untitled'}</span>
+            <span className={cx('block truncate text-[13px]', d.id === selected ? 'font-semibold text-[#243fcb]' : 'text-zinc-700')}>{d.title || 'Untitled'}</span>
             <span className="block truncate text-[11.5px] text-zinc-400">{d.folder_path ? d.folder_path : 'Top level'}</span>
           </span>
         </button>
@@ -320,18 +320,18 @@ export function MoveToModal({ item, folders, docs, onClose, onPick }: { item: It
     const here = id === current;
     return (
       <button key={key} disabled={disabled || here} onClick={() => onPick(id)} data-kind="move-target"
-        className="flex h-8 w-full items-center gap-2 rounded-[7px] pr-2 text-left text-[13px] text-zinc-700 hover:bg-zinc-100 focus:bg-zinc-100 focus:outline-none disabled:cursor-not-allowed disabled:text-zinc-300 disabled:hover:bg-transparent"
-        style={{ paddingLeft: 8 + depth * 14 }}>
+        className="flex h-9 w-full items-center gap-2 rounded-[11px] pr-2.5 text-left text-[13px] text-zinc-700 transition-colors hover:bg-[#f2f3f5] focus:bg-[#f2f3f5] focus:outline-none disabled:cursor-not-allowed disabled:text-zinc-300 disabled:hover:bg-transparent"
+        style={{ paddingLeft: 10 + depth * 14 }}>
         {icon}<span className="min-w-0 flex-1 truncate">{text}</span>{here && <span className="text-[11.5px] text-zinc-400">Current</span>}
       </button>
     );
   };
   return (
     <Modal open onClose={onClose} size="sm" title={`Move “${label ?? ''}”`} description="Pick a folder. You can also drag items in the sidebar.">
-      <div className="relative mb-2">
+      <div className="relative mb-2.5">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-400" />
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a folder"
-          className="h-8 w-full rounded-[7px] border border-zinc-200 bg-white pl-8 pr-2 text-[13px] text-zinc-800 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none" />
+          className="h-9 w-full rounded-[13px] bg-[#f2f3f5] pl-8 pr-3 text-[13px] text-zinc-900 placeholder:text-zinc-400 outline-none focus-visible:ring-2 focus-visible:ring-[#354fe7]" />
       </div>
       <div className="max-h-[50vh] overflow-y-auto scroll-thin">
         {!term && option('root', null, 'Top level', 0, <CornerDownRight className="size-4 shrink-0 text-zinc-400" strokeWidth={1.75} />)}
