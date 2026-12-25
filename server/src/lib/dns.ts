@@ -19,6 +19,13 @@ export interface Resolver {
   resolveTxt(domain: string): Promise<string[][]>;
 }
 
+let demoResolver: Resolver | null = null;
+
+/** The demo answers for its made-up domains, whichever name server a check would normally ask. */
+export function setDemoResolver(r: Resolver) {
+  demoResolver = r;
+}
+
 const DKIM_SELECTORS = ['google', 'selector1', 'selector2', 'default', 'k1', 's1', 's2', 'dkim', 'mail', 'zoho', 'mxvault'];
 
 async function txt(r: Resolver, name: string): Promise<string[]> {
@@ -29,7 +36,8 @@ async function txt(r: Resolver, name: string): Promise<string[]> {
   }
 }
 
-export async function checkDomain(domain: string, resolver: Resolver = dns): Promise<DomainReport> {
+export async function checkDomain(domain: string, asked: Resolver = dns): Promise<DomainReport> {
+  const resolver = demoResolver ?? asked;
   domain = domain.toLowerCase().trim();
   const checks: DnsCheck[] = [];
 

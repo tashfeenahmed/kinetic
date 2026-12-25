@@ -2,6 +2,8 @@ import { loadConfig } from './config.ts';
 import { Db } from './db/db.ts';
 import { setEncryptionKey } from './lib/crypto.ts';
 import { RealMailGateway } from './mail/gateway.ts';
+import { DemoMail } from './demo/mail.ts';
+import { isDemo, useDemoDns } from './demo/mode.ts';
 import { buildApp } from './app.ts';
 import { Worker } from './engine/worker.ts';
 import type { Ctx, Logger } from './context.ts';
@@ -9,13 +11,15 @@ import type { Ctx, Logger } from './context.ts';
 const config = loadConfig();
 setEncryptionKey(config.appKey);
 const db = new Db(config.dbPath);
+const demo = isDemo(db);
+if (demo) useDemoDns();
 
 const app0 = { log: null as Logger | null };
 const ctx: Ctx = {
   db,
   config,
   get log() { return app0.log!; },
-  mail: new RealMailGateway(db),
+  mail: demo ? new DemoMail(db) : new RealMailGateway(db),
   now: () => new Date(),
   fetch: globalThis.fetch,
 };
