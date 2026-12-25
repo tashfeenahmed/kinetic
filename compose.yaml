@@ -1,0 +1,28 @@
+# docker compose up -d --build   then open http://localhost:4200
+services:
+  kinetic:
+    build: .
+    image: kinetic
+    restart: unless-stopped
+    init: true
+    ports:
+      # This computer only. The first account created becomes the admin, so create yours
+      # before you put a reverse proxy or tunnel in front (see "Running it for real" in the README).
+      - "127.0.0.1:${KINETIC_PORT:-4200}:4200"
+    environment:
+      # The address people open. Links in emails (unsubscribe, tracking) and sign-in callbacks use it.
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:${KINETIC_PORT:-4200}}
+      # Fixed inside the container, whatever a copied .env says.
+      HOST: 0.0.0.0
+      PORT: "4200"
+      DATA_DIR: /data
+    env_file:
+      # Provider keys, optional: every key can also be saved on the Integrations page.
+      - path: .env
+        required: false
+    volumes:
+      # Database, attachments and the encryption key. Back this volume up.
+      - kinetic-data:/data
+
+volumes:
+  kinetic-data:
