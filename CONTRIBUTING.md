@@ -20,7 +20,7 @@ npm install
 npm run dev          # API with reload + Vite on http://localhost:5273
 ```
 
-Want realistic data to click around in? See *Try it with demo data* in the [README](README.md#-quick-start).
+Want realistic data to click around in? See *Look around first* in the [README](README.md#-quick-start).
 
 ## Before you open a pull request
 

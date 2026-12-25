@@ -75,17 +75,13 @@ Open **http://localhost:4200** and create your admin account. Everything lives i
 
 **Team.** The first account you create is the admin. Add teammates under **Settings → Workspace & team** as admins, editors (run campaigns and the inbox) or viewers (read only): Kinetic gives you a temporary password to send them, and they choose their own at first sign-in. Admins can reset a teammate's password from the same list. Locked out as the only admin? On the server, run `npm run reset-password -- you@company.com` for a temporary password.
 
-<details>
-<summary><b>Try it with demo data</b></summary>
-
-Needs Docker for a local test mail server. It runs real campaigns through it with simulated time: ~10 days of sending, replies of every kind, a bounce and warmup traffic.
+**Look around first.** After `npm run build`, one command opens Kinetic on made-up data: campaigns with ten days of sending, replies of every kind, a bounce and warmup traffic. No Docker, no keys, no mailbox.
 
 ```bash
-npm run mail:up
-DATA_DIR=./demo-data npm run demo
-DATA_DIR=./demo-data npm start     # log in as demo@kinetic.test / demo-password
+npm run demo         # opens on http://localhost:4200, sign in with the button
 ```
-</details>
+
+The demo lives in its own `./demo-data` folder and no email leaves your computer. Add `-- --fresh` to start it again with new data, and run `npm start` when you are ready for the real thing.
 
 <details>
 <summary><b>Development</b></summary>

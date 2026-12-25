@@ -20,9 +20,9 @@ function AuthShell({ title, subtitle, children, footer }: { title: string; subti
 }
 
 export function LoginPage() {
-  const { refresh } = useAuth();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const { refresh, demo } = useAuth();
+  const [email, setEmail] = useState(demo?.email ?? '');
+  const [password, setPassword] = useState(demo?.password ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -41,13 +41,13 @@ export function LoginPage() {
   };
 
   return (
-    <AuthShell title="Welcome back" subtitle="Sign in to Kinetic"
-      footer={<>No account yet? Ask your Kinetic admin to add you under Settings → Workspace &amp; team.<br />Forgot your password? An admin can set a new temporary one for you there.</>}>
+    <AuthShell title={demo ? 'Kinetic demo' : 'Welcome back'} subtitle={demo ? 'Made-up data. No email leaves this computer.' : 'Sign in to Kinetic'}
+      footer={demo ? undefined : <>No account yet? Ask your Kinetic admin to add you under Settings → Workspace &amp; team.<br />Forgot your password? An admin can set a new temporary one for you there.</>}>
       <form onSubmit={submit} className="space-y-4">
         {error && <Alert tone="red">{error}</Alert>}
         <Field label="Email"><Input type="email" autoComplete="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
         <Field label="Password"><Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
-        <Button type="submit" variant="primary" className="w-full" loading={busy}>Sign in</Button>
+        <Button type="submit" variant="primary" className="w-full" loading={busy}>{demo ? 'Open the demo' : 'Sign in'}</Button>
       </form>
     </AuthShell>
   );
