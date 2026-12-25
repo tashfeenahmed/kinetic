@@ -1,4 +1,4 @@
-import { useState, type RefObject } from 'react';
+import { useState, type FormEvent, type RefObject } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -8,8 +8,9 @@ import {
 import { api, errorMessage } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { fmtNumber, fmtPct, fmtRelative } from '../../lib/format.ts';
+import { FREE_SOURCES, freeResultMessage, freeSearchBody, freeSource, type FreeSourceId } from '../../lib/findSources.ts';
 import { useTransientDraft } from '../../lib/promptDraft.ts';
-import { Alert, Button, EmptyState, IconButton, Loading, Menu, Tabs, cx, useUi } from '../../components/ui.tsx';
+import { Alert, Button, EmptyState, Field, IconButton, Input, Loading, Menu, Tabs, cx, useUi } from '../../components/ui.tsx';
 import { formatShortValue, type HomeSignal, type HomeTable, type WorkspaceStats } from './types.ts';
 
 const EXAMPLES = [
@@ -34,7 +35,6 @@ interface FindBoxProps {
   noAi: boolean;
   configLoaded: boolean;
   connectAiTo: string;
-  hasTables: boolean;
 }
 
 export function FindBox({
@@ -43,15 +43,47 @@ export function FindBox({
   noAi,
   configLoaded,
   connectAiTo,
-  hasTables,
 }: FindBoxProps) {
   const { me } = useAuth();
   const draftKey = me ? `${me.id}:${me.current_workspace_id}:home` : null;
   const [q, setQ, clearDraft] = useTransientDraft(draftKey);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [picked, setPicked] = useState<'agent' | FreeSourceId | null>(null);
+  const [what, setWhat] = useState('');
+  const [place, setPlace] = useState('');
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const { toast } = useUi();
+
+  // Without an AI model the free sources come first: they work on a fresh install.
+  const mode = picked ?? (noAi ? 'companies' : 'agent');
+  const free = mode === 'agent' ? null : freeSource(mode);
+  const body = free ? freeSearchBody(free.id, what, place) : null;
+
+  function pick(next: 'agent' | FreeSourceId) {
+    if (busy || next === mode) return;
+    setPicked(next);
+    setWhat('');
+    setPlace('');
+    setErr('');
+  }
+
+  async function findFree(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !free || !body) return;
+    setBusy(true);
+    setErr('');
+    try {
+      const r = await api.post<{ id: number; rows: number; source: string }>('/api/gtm/find', body);
+      await qc.invalidateQueries({ queryKey: ['gtm-tables'] });
+      toast(freeResultMessage(free.id, r.rows, r.source));
+      navigate(`/tables/${r.id}`);
+    } catch (error) {
+      setErr(errorMessage(error));
+      setBusy(false);
+    }
+  }
 
   async function start() {
     const text = q.trim();
@@ -80,7 +112,9 @@ export function FindBox({
         <div>
           <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-slate-900">Find new prospects</h2>
           <p className="mt-0.5 text-[13px] text-slate-500">
-            Describe who you want to reach — the agent picks sources, builds a table and enriches it.
+            {free
+              ? 'Search a free source. The results open in a new table.'
+              : 'Describe who you want to reach. The agent picks sources, builds a table and enriches it.'}
           </p>
         </div>
         <Menu
@@ -102,64 +136,85 @@ export function FindBox({
         />
       </div>
 
-      <div className="mt-3.5 rounded-[16px] bg-[#f2f3f5] p-3.5 transition-shadow focus-within:ring-2 focus-within:ring-[#354fe7]/25 sm:p-4">
-        <textarea
-          ref={inputRef}
-          rows={2}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void start();
-            }
-          }}
-          placeholder="Companies, people, local businesses, jobs… e.g. 50 Irish POS companies and their CEOs"
-          className="w-full resize-none border-0 bg-transparent p-0 text-[14.5px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-0"
-        />
-        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-          <span className="min-w-0 flex-1 text-xs text-slate-500">
-            {noAi
-              ? (q.trim()
-                ? 'Connect AI to run your search. Your draft will stay here when you return.'
-                : 'Connect OpenRouter or a local model to search with AI.')
-              : 'Enter to start, Shift+Enter for a new line.'}
-          </span>
-          {noAi ? (
-            <Button variant="primary" size="sm" onClick={() => navigate(connectAiTo)}>
-              Connect AI
-            </Button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void start()}
-              disabled={busy || !configLoaded || !q.trim()}
-              aria-label="Start AI search"
-              title="Start AI search (Enter)"
-              className="inline-flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-[#354fe7] text-white transition-colors hover:bg-[#2a42cc] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <ArrowUp className="size-4" />
-            </button>
-          )}
-        </div>
+      <div role="group" aria-label="Where to search" className="mt-3.5 flex flex-wrap gap-1.5">
+        {[{ id: 'agent' as const, label: 'Ask the agent' }, ...FREE_SOURCES].map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            aria-pressed={mode === s.id}
+            disabled={busy}
+            onClick={() => pick(s.id)}
+            className={cx(
+              'min-h-[34px] rounded-[10px] px-3 py-1 text-[13px] font-medium transition-colors disabled:cursor-not-allowed',
+              mode === s.id ? 'bg-[#eef1ff] text-[#354fe7]' : 'bg-[#f2f3f5] text-slate-700 hover:bg-slate-200/75 hover:text-slate-900',
+            )}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
 
-        {noAi && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-3 text-xs">
-            <span className="text-slate-500">Work without AI:</span>
-            <Link to="/leads?import=1" className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[10px] bg-white px-2.5 py-1 font-medium text-slate-700 transition-colors hover:bg-slate-50">
-              <Upload className="size-3.5" /> Import contacts
-            </Link>
-            <Link to="/tables/new" className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[10px] bg-white px-2.5 py-1 font-medium text-slate-700 transition-colors hover:bg-slate-50">
-              <Table2 className="size-3.5" /> Start a research table
-            </Link>
-            {hasTables && (
-              <Link to="/tables" className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[10px] bg-white px-2.5 py-1 font-medium text-slate-700 transition-colors hover:bg-slate-50">
-                Open tables
-              </Link>
+      {free ? (
+        <form onSubmit={findFree} className="mt-3 rounded-[16px] bg-[#f2f3f5] p-3.5 [--control:#fff] sm:p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <Field label={free.field} className="min-w-0 flex-1">
+              <Input value={what} disabled={busy} onChange={(e) => setWhat(e.target.value)} placeholder={free.placeholder} />
+            </Field>
+            {free.place && (
+              <Field label={free.place.field} className="min-w-0 flex-1">
+                <Input value={place} disabled={busy} onChange={(e) => setPlace(e.target.value)} placeholder={free.place.placeholder} />
+              </Field>
+            )}
+            <Button type="submit" variant="primary" loading={busy} disabled={!body} className="min-h-[36px]">
+              {busy ? 'Searching…' : 'Find'}
+            </Button>
+          </div>
+          <p className="mt-2.5 text-xs text-slate-600">{free.from}</p>
+        </form>
+      ) : (
+        <div className="mt-3 rounded-[16px] bg-[#f2f3f5] p-3.5 transition-shadow focus-within:ring-2 focus-within:ring-[#354fe7]/25 sm:p-4">
+          <textarea
+            ref={inputRef}
+            aria-label="Who you want to reach"
+            rows={2}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void start();
+              }
+            }}
+            placeholder="Companies, people, local businesses, jobs… e.g. 50 Irish POS companies and their CEOs"
+            className="w-full resize-none border-0 bg-transparent p-0 text-[14.5px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-0"
+          />
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <span className="min-w-0 flex-1 text-xs text-slate-600">
+              {noAi
+                ? (q.trim()
+                  ? 'Connect AI to run your search. Your draft will stay here when you return.'
+                  : 'The agent needs OpenRouter or a local model. The other searches work without one.')
+                : 'Enter to start, Shift+Enter for a new line.'}
+            </span>
+            {noAi ? (
+              <Button variant="primary" size="sm" onClick={() => navigate(connectAiTo)}>
+                Connect AI
+              </Button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void start()}
+                disabled={busy || !configLoaded || !q.trim()}
+                aria-label="Start AI search"
+                title="Start AI search (Enter)"
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-[#354fe7] text-white transition-colors hover:bg-[#2a42cc] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ArrowUp className="size-4" />
+              </button>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {err && (
         <div className="mt-3">
@@ -167,15 +222,21 @@ export function FindBox({
         </div>
       )}
 
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        {EXAMPLES.map((x) => (
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        {free && <span className="mr-0.5 text-[12.5px] text-slate-600">Try:</span>}
+        {(free ? free.examples : EXAMPLES.map((query) => ({ query, place: undefined }))).map((x) => (
           <button
-            key={x}
+            key={`${x.query}${x.place ?? ''}`}
             type="button"
-            onClick={() => { setQ(x); inputRef.current?.focus(); }}
-            className="min-h-[32px] rounded-full bg-[#f2f3f5] px-3 py-1 text-left text-[12.5px] text-slate-600 transition-colors hover:bg-slate-200/75 hover:text-slate-900"
+            disabled={busy}
+            onClick={() => {
+              if (free) { setWhat(x.query); setPlace(x.place ?? ''); setErr(''); return; }
+              setQ(x.query);
+              inputRef.current?.focus();
+            }}
+            className="min-h-[32px] rounded-[10px] bg-[#f2f3f5] px-3 py-1 text-left text-[12.5px] text-slate-600 transition-colors hover:bg-slate-200/75 hover:text-slate-900"
           >
-            {x}
+            {x.place ? `${x.query} in ${x.place}` : x.query}
           </button>
         ))}
       </div>

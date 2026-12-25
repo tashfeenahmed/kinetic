@@ -260,13 +260,30 @@ export function HomePage() {
 
   const upNextLoading = replies.isLoading && !replies.data;
 
+  // The box shows an input or a textarea, depending on which search is picked.
   const focusFind = () => {
-    const el = findInputRef.current;
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      el.focus();
-    }
+    const box = document.getElementById('find');
+    box?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    box?.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
   };
+
+  // "Find prospects" links elsewhere in the app land here as /#find.
+  const findReady = !isViewer && agentConfig.data != null && s != null;
+  useEffect(() => {
+    if (location.hash === '#find' && findReady) focusFind();
+  }, [location.hash, location.key, findReady]);
+
+  // With nothing in the workspace yet, finding the first prospects comes before the empty reports.
+  const needsFirstList = setupNeeded && tables.data != null && nonEmptyTables.length === 0 && (s?.total_leads ?? 0) === 0;
+  const findBox = !isViewer && (
+    <FindBox
+      inputRef={findInputRef}
+      aiReady={aiReady}
+      noAi={noAi}
+      configLoaded={agentConfig.data != null}
+      connectAiTo={connectAiTo}
+    />
+  );
 
   return (
     <Page>
@@ -388,14 +405,14 @@ export function HomePage() {
             }}
             emptyTable={emptyTable}
             draftCampaignId={firstDraftCampaign?.id ?? null}
-            noAi={noAi}
-            connectAiTo={connectAiTo}
             isAdmin={isAdmin}
             onFocusFind={focusFind}
             onCreateCampaign={() => setCreatingCampaign(true)}
             onDismiss={() => updateSetupDismissed(true)}
           />
         )}
+
+        {needsFirstList && findBox}
 
         {/* Critical mailbox alert */}
         {s && s.disconnected_senders > 0 && (
@@ -465,17 +482,8 @@ export function HomePage() {
           onCreateCampaign={() => setCreatingCampaign(true)}
         />
 
-        {/* Lower ancillary workflows: AI prospect finder + Workspace insights/imports */}
-        {!isViewer && (
-          <FindBox
-            inputRef={findInputRef}
-            aiReady={aiReady}
-            noAi={noAi}
-            configLoaded={agentConfig.data != null}
-            connectAiTo={connectAiTo}
-            hasTables={tableList.length > 0}
-          />
-        )}
+        {/* Lower ancillary workflows: prospect finder + Workspace insights/imports */}
+        {!needsFirstList && findBox}
 
         <WorkspaceInsightsCard
           days={days}

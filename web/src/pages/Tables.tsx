@@ -465,8 +465,23 @@ export function NewTablePage() {
         </Field>
       </div>
 
-      <h2 className="mb-3 text-[15px] font-semibold text-slate-900">Start from scratch or import</h2>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <h2 className="mb-3 text-[15px] font-semibold text-slate-900">Find, import or start from scratch</h2>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Link
+          to="/#find"
+          className="panel-card flex items-start gap-3.5 rounded-[23px] bg-white p-5 text-left transition-colors hover:bg-white/90"
+        >
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] bg-[#f2f3f5] text-slate-700">
+            <Search className="size-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold text-slate-900">Find prospects</div>
+            <p className="mt-1 text-[13px] text-slate-500">
+              Search startups, local businesses or open jobs in free sources. The results open as a table.
+            </p>
+          </div>
+        </Link>
+
         <button
           type="button"
           disabled={!!creating}
