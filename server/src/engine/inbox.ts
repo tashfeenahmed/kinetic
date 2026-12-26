@@ -9,7 +9,7 @@ import type { ImapFlow } from 'imapflow';
 import type { Ctx } from '../context.ts';
 import type { Row } from '../db/db.ts';
 import { emit } from '../events.ts';
-import { categorize, parseInbound, type InboundMessage } from '../mail/classify.ts';
+import { categorize, isUnsubscribeRequest, parseInbound, type InboundMessage } from '../mail/classify.ts';
 import { SPAM_FOLDER_NAMES } from '../mail/providers.ts';
 import { cancelScheduled, isAuthError, noteAuthFailure } from './sequencer.ts';
 import { afterReplyStored } from './replyAi.ts';
@@ -160,6 +160,8 @@ export async function processInbound(ctx: Ctx, sender: Row, msg: InboundMessage,
   }
 
   const original = findOriginal(ctx, sender, msg);
+  // Asked to stop, but we can't tell which email it is about (sent from another mailbox, say): the address is enough.
+  if (!original && isUnsubscribeRequest(msg.subject)) unsubscribeAddress(ctx, sender.workspace_id, msg.fromEmail, 'reply');
   if (!original && !ws.sync_all_emails) return 'skipped';
 
   const ignore = db.all<{ phrase: string }>('SELECT phrase FROM ignore_phrases WHERE workspace_id = ?', [sender.workspace_id]).map((r) => r.phrase);
@@ -226,10 +228,15 @@ export async function processInbound(ctx: Ctx, sender: Row, msg: InboundMessage,
           db.update('campaign_leads', cl.id, { status });
         }
       }
-      if (cls.category === 'unsubscribe') unsubscribeLead(ctx, lead, 'reply');
+      if (cls.category === 'unsubscribe') {
+        unsubscribeLead(ctx, lead, 'reply');
+        unsubscribeRecipient(ctx, original, 'reply');
+      }
     });
     emit(ctx, sender.workspace_id, 'LEAD_REPLIED', data, refs);
     if (interested) emit(ctx, sender.workspace_id, 'LEAD_INTERESTED', data, refs);
+  } else if (cls.category === 'unsubscribe') {
+    unsubscribeRecipient(ctx, original, 'reply'); // the lead was deleted: keep the address blocked
   }
   return 'reply';
 }
@@ -297,6 +304,20 @@ export function unsubscribeLead(ctx: Ctx, lead: Row, source: string) {
     cancelScheduled(ctx, { leadId: lead.id }, 'unsubscribed');
     emit(ctx, lead.workspace_id, 'LEAD_UNSUBSCRIBED', { lead_id: lead.id, lead_email: lead.email, source }, { lead_id: lead.id });
   });
+}
+
+/** Same as unsubscribeLead, for an address that may have no lead (any more): it stays blocked if it is imported again. */
+export function unsubscribeAddress(ctx: Ctx, workspaceId: number, email: string, source: string) {
+  const lead = ctx.db.get('SELECT * FROM leads WHERE workspace_id = ? AND email = ?', [workspaceId, String(email).trim().toLowerCase()]);
+  if (lead) unsubscribeLead(ctx, lead, source);
+  else suppress(ctx, workspaceId, email, 'unsubscribed', source);
+}
+
+/** The recipient of a sent email asked us to stop: blocks the address we wrote to and the lead behind it. */
+export function unsubscribeRecipient(ctx: Ctx, sent: Row, source: string) {
+  const lead = sent.lead_id ? ctx.db.get('SELECT * FROM leads WHERE id = ?', [sent.lead_id]) : null;
+  if (lead) unsubscribeLead(ctx, lead, source);
+  unsubscribeAddress(ctx, sent.workspace_id, sent.to_email, source);
 }
 
 function saveAttachments(ctx: Ctx, msg: InboundMessage) {

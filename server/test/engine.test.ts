@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeMail, makeEnv, openAllDay, type TestEnv } from './helpers.ts';
 import { dispatch, plan } from '../src/engine/sequencer.ts';
@@ -389,6 +390,79 @@ describe('replies, unsubscribes and webhooks', () => {
     expect(res.statusCode).toBe(200);
     expect(env.ctx.db.get('SELECT status FROM leads WHERE id = ?', [leadIds[0]]).status).toBe('unsubscribed');
     expect(env.ctx.db.get('SELECT status FROM campaign_leads').status).toBe('unsubscribed');
+  });
+
+  it('an unsubscribe mail from the mailto: header blocks the address', async () => {
+    const { campaign, senders, leadIds } = await setupCampaign({ leads: 3 });
+    await env.api('POST', `/api/campaigns/${campaign.id}/launch`);
+    plan(env.ctx);
+    env.clock.now = new Date('2026-10-12T20:00:00Z');
+    await dispatch(env.ctx);
+    expect(mail.sent[0]!.msg.headers!['List-Unsubscribe']).toContain(`<mailto:${senders[0].email}?subject=unsubscribe>`);
+    const sender = env.ctx.db.get('SELECT * FROM sender_emails WHERE id = ?', [senders[0].id]);
+    const ask = async (from: string, extra: string[], body = '') => {
+      const raw = [`Message-ID: <${from}-ask>`, `From: ${from}`, `To: ${sender.email}`, 'Subject: unsubscribe', ...extra, '', body].join('\r\n');
+      return processInbound(env.ctx, sender, await parseInbound(raw), { client: null, folder: 'INBOX', kind: 'inbox', uid: 9 });
+    };
+    // An empty mail, and one that the mail app marks as automatic.
+    expect(await ask('lead0@client0.test', [])).toBe('reply');
+    expect(await ask('lead1@client1.test', ['Auto-Submitted: auto-generated'], 'This mail was sent by your mail app to unsubscribe.')).toBe('reply');
+    // From an address that no email of ours went to.
+    expect(await ask('other@client9.test', [])).toBe('untracked');
+
+    expect(env.ctx.db.all('SELECT email, reason FROM blacklisted_emails ORDER BY email')).toEqual([
+      { email: 'lead0@client0.test', reason: 'unsubscribed' }, { email: 'lead1@client1.test', reason: 'unsubscribed' }, { email: 'other@client9.test', reason: 'unsubscribed' },
+    ]);
+    expect(env.ctx.db.all('SELECT status FROM leads ORDER BY id').map((l) => l.status)).toEqual(['unsubscribed', 'unsubscribed', 'unverified']);
+
+    // Another campaign with the same people only reaches the one who did not ask.
+    const next = (await env.api('POST', '/api/campaigns', { name: 'Second wave' })).body.data;
+    await env.api('POST', `/api/campaigns/${next.id}/attach-sender-emails`, { sender_email_ids: [sender.id] });
+    await env.api('PUT', `/api/campaigns/${next.id}/sequence`, { steps: [{ email_subject: 'Hi', email_body: 'Hello {FIRST_NAME}.' }] });
+    await env.api('POST', `/api/campaigns/${next.id}/leads/attach-leads`, { lead_ids: leadIds, allow_parallel_sending: true });
+    await env.api('POST', `/api/campaigns/${next.id}/launch`);
+    mail.sent.length = 0;
+    env.clock.now = new Date('2026-10-13T14:00:00Z');
+    plan(env.ctx);
+    env.clock.now = new Date('2026-10-13T20:00:00Z');
+    await dispatch(env.ctx);
+    expect(mail.sent.map((m) => m.msg.to)).toEqual([expect.stringContaining('lead2@client2.test')]);
+  });
+
+  it('the upgrade blocks people whose unsubscribe mail was stored as an automatic reply', async () => {
+    const { senders } = await setupCampaign({ leads: 1 });
+    const { db } = env.ctx;
+    const add = (id: string, subject: string, folder = 'inbox') => db.insert('replies', {
+      workspace_id: 1, sender_email_id: senders[0].id, message_id: id, from_email: `${id}@client.test`, subject, folder, category: 'auto_reply', automated: 1, received_at: '2026-10-01T00:00:00.000Z',
+    });
+    add('asked', 'Unsubscribe');
+    add('away', 'Out of office');
+    add('dsn', 'unsubscribe', 'bounced');
+    const sql = readFileSync(new URL('../src/db/migrations/026_unsubscribe_requests.sql', import.meta.url), 'utf8');
+    db.raw.exec(sql);
+    expect(db.all('SELECT email, reason, source FROM blacklisted_emails')).toEqual([{ email: 'asked@client.test', reason: 'unsubscribed', source: 'reply' }]);
+  });
+
+  it('an unsubscribe still counts when the lead was deleted, by link and by reply', async () => {
+    const { campaign, senders, leadIds } = await setupCampaign({ leads: 2 });
+    await env.api('POST', `/api/campaigns/${campaign.id}/launch`);
+    plan(env.ctx);
+    env.clock.now = new Date('2026-10-12T20:00:00Z');
+    await dispatch(env.ctx);
+    const token = env.ctx.db.get(`SELECT tracking_token FROM sent_emails WHERE to_email = 'lead0@client0.test'`).tracking_token;
+    const original = mail.sent.find((m) => m.msg.to.includes('lead1@'))!.msg;
+    for (const id of leadIds) await env.api('DELETE', `/api/leads/${id}`);
+
+    const page = await env.app.inject({ method: 'POST', url: `/u/${token}` });
+    expect(page.body).toContain('lead0@client0.test will not receive further emails.');
+    const sender = env.ctx.db.get('SELECT * FROM sender_emails WHERE id = ?', [senders[0].id]);
+    const raw = ['Message-ID: <late@client1.test>', `In-Reply-To: <${original.messageId}>`, 'From: lead1@client1.test', `To: ${sender.email}`, `Subject: Re: ${original.subject}`, '', 'Please unsubscribe me.'].join('\r\n');
+    await processInbound(env.ctx, sender, await parseInbound(raw), { client: null, folder: 'INBOX', kind: 'inbox', uid: 9 });
+
+    const again = (await env.api('POST', '/api/leads/bulk/csv', { csv: 'Email\nlead0@client0.test\nlead1@client1.test', mapping: { email: 'Email' } })).body.data;
+    for (const id of again.lead_ids) {
+      expect((await env.api('GET', `/api/leads/${id}`)).body.data).toMatchObject({ suppressed: { reason: 'unsubscribed' } });
+    }
   });
 
   it('counts opens after the scanner window and rejects tampered click links', async () => {
