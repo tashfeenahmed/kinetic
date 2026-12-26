@@ -23,6 +23,7 @@ import {
 } from '../mail/replyLabels.ts';
 import { cancelScheduled } from './sequencer.ts';
 import { unsubscribeLead } from './inbox.ts';
+import { isUnsubscribeRequest } from '../mail/classify.ts';
 import { dealFromReply, undoDealFromReply } from './deals.ts';
 
 // ---------------------------------------------------------------------------
@@ -134,6 +135,7 @@ export async function classifyReply(ctx: Ctx, reply: Row, opts: { model: string;
 /** Whether a stored reply is worth an AI call: human replies, plus auto-replies that read like out-of-office notes. */
 function wantsAi(reply: Row, label: ReplyLabel) {
   if (reply.folder === 'bounced' || label === 'bounce' || label === 'other') return false;
+  if (isUnsubscribeRequest(reply.subject ?? '')) return false; // nothing to sort, and the lead is already unsubscribed
   return !reply.automated || label === 'out_of_office';
 }
 

@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Ctx } from '../context.ts';
 import { emit } from '../events.ts';
 import { signUrl } from '../engine/compose.ts';
-import { unsubscribeLead } from '../engine/inbox.ts';
+import { unsubscribeRecipient } from '../engine/inbox.ts';
 import { escapeHtml } from '../lib/html.ts';
 import { withVisitorParam } from '../visitors/service.ts';
 
@@ -59,10 +59,7 @@ button{background:#2563eb;color:#fff;border:0;border-radius:8px;padding:10px 18p
   // One-click (RFC 8058) and form submissions both land here.
   app.post('/u/:token', { config: { public: true } }, (req, reply) => {
     const s = find((req.params as any).token);
-    if (s?.lead_id) {
-      const lead = db.get('SELECT * FROM leads WHERE id = ?', [s.lead_id]);
-      if (lead) unsubscribeLead(ctx, lead, 'link');
-    }
+    if (s) unsubscribeRecipient(ctx, s, 'link');
     reply.header('content-type', 'text/html; charset=utf-8');
     return page('Unsubscribed', `<h1>You're unsubscribed</h1><p>${escapeHtml(s?.to_email ?? 'This address')} will not receive further emails.</p>`);
   });
