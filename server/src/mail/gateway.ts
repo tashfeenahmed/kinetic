@@ -103,7 +103,10 @@ export class RealMailGateway implements MailGateway {
   }
 
   async send(sender: Row, msg: OutgoingMessage): Promise<SendResult> {
-    const transporter = await this.transport(sender);
+    const transporter = await this.transport(sender).catch((e) => {
+      e.stage = 'credentials'; // the token or proxy could not be set up: nothing reached the mail server
+      throw e;
+    });
     try {
       const info = await transporter.sendMail({
         from: { name: msg.from.name, address: msg.from.email },

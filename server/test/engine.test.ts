@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeMail, makeEnv, openAllDay, type TestEnv } from './helpers.ts';
-import { dispatch, plan } from '../src/engine/sequencer.ts';
+import { dispatch, isMailboxFault, MAX_SEND_TRIES, plan } from '../src/engine/sequencer.ts';
+import { RealMailGateway } from '../src/mail/gateway.ts';
 import { processInbound } from '../src/engine/inbox.ts';
 import { parseInbound } from '../src/mail/classify.ts';
 import { deliverWebhooks, RETRY_DELAYS_MS } from '../src/engine/webhooks.ts';
 import { hmacSha256 } from '../src/lib/crypto.ts';
+import { createServer, type AddressInfo } from 'node:net';
 
 // Monday 2026-10-12, 10:00 in New York (14:00Z)
 const MONDAY_10AM_NY = new Date('2026-10-12T14:00:00Z');
@@ -198,6 +200,73 @@ describe('campaign lifecycle', () => {
     }
     expect(env.ctx.db.get('SELECT COUNT(*) n FROM scheduled_emails WHERE status = \'failed\'').n).toBe(4);
     expect(env.ctx.db.get('SELECT status FROM campaign_leads').status).toBe('in_sequence');
+  });
+
+  describe('when the mail server is down', () => {
+    /** A mail server on this machine that refuses everybody in one way. */
+    async function brokenServer(mode: 'refused' | 'greeting' | 'temporary' | 'limit') {
+      const server = createServer((sock) => {
+        sock.on('error', () => { /* client went away */ });
+        if (mode === 'greeting') { sock.end('421 4.3.2 Service not available\r\n'); return; }
+        sock.write('220 mx.test ESMTP\r\n');
+        sock.on('data', (d) => {
+          const line = d.toString();
+          if (/^EHLO/i.test(line)) sock.write('250-mx.test\r\n250 AUTH PLAIN\r\n');
+          else if (/^AUTH/i.test(line)) sock.write('235 ok\r\n');
+          else if (/^MAIL/i.test(line) && mode === 'temporary') sock.write('451 4.3.0 Temporary server error\r\n');
+          else if (/^RCPT/i.test(line) && mode === 'limit') sock.write('550 5.4.5 Daily user sending limit exceeded\r\n');
+          else sock.write('250 ok\r\n');
+        });
+      });
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+      const { port } = server.address() as AddressInfo;
+      const close = () => new Promise<void>((r) => server.close(() => r()));
+      if (mode === 'refused') await close();
+      return { port, close: mode === 'refused' ? async () => { /* closed */ } : close };
+    }
+
+    it.each(['refused', 'greeting', 'temporary', 'limit'] as const)('keeps the leads and sends once it is back (%s)', async (mode) => {
+      const { campaign } = await setupCampaign({ leads: 2 });
+      await env.api('POST', `/api/campaigns/${campaign.id}/launch`);
+      const server = await brokenServer(mode);
+      const { db } = env.ctx;
+      const mailbox = db.get('SELECT smtp_server, smtp_port, smtp_secure FROM sender_emails');
+      db.run(`UPDATE sender_emails SET smtp_server = '127.0.0.1', smtp_port = ?, smtp_secure = 0`, [server.port]);
+      env.ctx.mail = new RealMailGateway(db);
+      try {
+        // Four hours without a working mail server, in the campaign's sending window.
+        for (let min = 0; min < 240; min += 5) {
+          env.clock.now = new Date(MONDAY_10AM_NY.getTime() + min * 60_000);
+          plan(env.ctx);
+          await dispatch(env.ctx);
+        }
+      } finally {
+        await server.close();
+      }
+      expect(db.get(`SELECT COUNT(*) n FROM scheduled_emails WHERE status = 'failed'`).n).toBeGreaterThan(2 * MAX_SEND_TRIES);
+      expect(db.all('SELECT status FROM campaign_leads').map((r) => r.status)).toEqual(['in_sequence', 'in_sequence']);
+      expect(db.get('SELECT status FROM campaigns').status).toBe('active');
+      const leads = await env.api('GET', `/api/campaigns/${campaign.id}/leads`);
+      expect(leads.body.data[0].failed_tries).toBe(0);
+
+      env.ctx.mail = mail;
+      db.run('UPDATE sender_emails SET smtp_server = ?, smtp_port = ?, smtp_secure = ?', [mailbox.smtp_server, mailbox.smtp_port, mailbox.smtp_secure]);
+      env.clock.now = new Date('2026-10-13T14:00:00Z');
+      plan(env.ctx);
+      env.clock.now = new Date('2026-10-13T20:00:00Z');
+      await dispatch(env.ctx);
+      expect(mail.sent).toHaveLength(2);
+    });
+
+    it('still counts failures that may be about the lead, or after which the message may have left', () => {
+      const e = (o: object) => Object.assign(new Error('x'), o);
+      expect(isMailboxFault(e({ code: 'ETIMEDOUT', timeoutType: 'SOCKET_TIMEOUT', command: 'CONN' }))).toBe(false);
+      expect(isMailboxFault(e({ code: 'ECONNECTION', command: 'CONN' }))).toBe(false);
+      expect(isMailboxFault(e({ code: 'EENVELOPE', command: 'RCPT TO', responseCode: 550, message: '550 5.1.1 No such user' }))).toBe(false);
+      expect(isMailboxFault(e({ code: 'EMESSAGE', command: 'DATA', responseCode: 554, message: '554 5.7.1 Message refused' }))).toBe(false);
+      expect(isMailboxFault(e({ code: 'ETIMEDOUT', timeoutType: 'CONNECT_TIMEOUT', command: 'CONN' }))).toBe(true);
+      expect(isMailboxFault(e({ code: 'EDNS', command: 'CONN' }))).toBe(true);
+    });
   });
 
   it('respects mailbox daily limits and new-lead caps', async () => {
