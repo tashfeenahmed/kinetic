@@ -553,7 +553,10 @@ export function gtmRoutes(app: FastifyInstance, ctx: Ctx) {
   });
 
   // ---------- settings ----------
-  r.get('/api/gtm/keys', 'Data, AI and integration keys (masked)', async () => settings.describe());
+  r.get('/api/gtm/keys', 'Data, AI and integration keys (masked)', async (req) => {
+    auth(req);
+    return settings.describe();
+  });
 
   r.put('/api/gtm/keys', 'Save data, AI and integration keys', async (req) => {
     requireAdmin(req);
@@ -566,6 +569,7 @@ export function gtmRoutes(app: FastifyInstance, ctx: Ctx) {
   });
 
   r.post('/api/gtm/keys/test/:what', 'Test a connection (openrouter, search, smtp, slack, hubspot)', async (req) => {
+    canWrite(req);
     const what = (req.params as any).what as string;
     try {
       if (what === 'search') { const r = await webSearch('kineticsand test', { settings, log: () => {} }, 3); return { ok: true, detail: `${r.engine}: ${r.results.length} results` }; }
