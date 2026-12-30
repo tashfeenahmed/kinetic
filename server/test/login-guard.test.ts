@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeEnv, type TestEnv } from './helpers.ts';
+import { jobs } from '../src/engine/worker.ts';
 import { createLoginGuard, networkOf } from '../src/lib/loginGuard.ts';
 
 describe('login guard', () => {
@@ -88,5 +89,21 @@ describe('POST /api/auth/login rate limit', () => {
     expect((await login('admin@bear.test', 'password123', '203.0.113.99', { k_browser: browser.value })).statusCode).toBe(200);
     // A made-up browser cookie does not help.
     expect((await login('admin@bear.test', 'password123', undefined, { k_browser: 'a'.repeat(43) })).statusCode).toBe(429);
+  });
+
+  it('forgets a place after 90 days, also when nobody signs in', async () => {
+    const places = () => env.ctx.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM login_known')!.n;
+    const start = env.clock.now.getTime();
+    const later = async (days: number) => {
+      env.clock.now = new Date(start + days * 86_400_000);
+      await jobs(env.ctx).find((j) => j.name === 'login-places')!.run(env.ctx);
+    };
+    await tryLogin('password123');
+    const before = places();
+    expect(before).toBeGreaterThan(0);
+    await later(89);
+    expect(places()).toBe(before);
+    await later(91);
+    expect(places()).toBe(0);
   });
 });

@@ -8,6 +8,7 @@ import { dispatchWarmup, planWarmup } from './warmup.ts';
 import { deliverWebhooks } from './webhooks.ts';
 import { checkPlacementTests } from './placement.ts';
 import { visitorsJob } from '../visitors/service.ts';
+import { forgetOldPlaces } from '../routes/auth.ts';
 import { sequenceJobs } from './sequenceJobs.ts';
 import { runDueSearches } from '../sourcing/savedSearches.ts';
 import { runAlertDigests } from '../gtm/alertDigest.ts';
@@ -74,6 +75,7 @@ export function jobs(ctx: Ctx): Job[] {
     { name: 'funding-uk-stream', everyMs: 10 * 60_000 * k, run: ukStreamJob },
     { name: 'mailbox-health', everyMs: 60 * 60_000 * k, run: refreshHealth },
     { name: 'reddit', everyMs: 60_000 * k, run: redditTick },
+    { name: 'login-places', everyMs: 60 * 60_000 * k, run: forgetOldPlaces },
   ];
 }
 

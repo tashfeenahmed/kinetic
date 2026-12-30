@@ -10,6 +10,11 @@ export const SESSION_COOKIE = 'k_session';
 const SESSION_DAYS = 30;
 const BROWSER_COOKIE = 'k_browser';
 const KNOWN_DAYS = 90;
+const knownSince = (ctx: Ctx) => new Date(ctx.now().getTime() - KNOWN_DAYS * 86_400_000).toISOString();
+/** Background job, so the places of somebody who never comes back go too. */
+export function forgetOldPlaces(ctx: Ctx) {
+  ctx.db.run('DELETE FROM login_known WHERE seen_at < ?', [knownSince(ctx)]);
+}
 /** So an email without an account takes as long as a wrong password. */
 const NO_PASSWORD = hashPassword(randomToken(16));
 
@@ -83,11 +88,10 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx) {
     for (const id of [placeIds(req, userId).network, sha256(`${userId}|browser|${token}`)]) {
       ctx.db.run('INSERT INTO login_known (id, seen_at) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET seen_at = excluded.seen_at', [id, now.toISOString()]);
     }
-    ctx.db.run('DELETE FROM login_known WHERE seen_at < ?', [new Date(now.getTime() - KNOWN_DAYS * 86_400_000).toISOString()]);
     reply.setCookie(BROWSER_COOKIE, token, { ...cookieOpts(req), maxAge: KNOWN_DAYS * 86_400 });
   };
   const isKnown = (id: string | null) => !!id && !!ctx.db.get('SELECT 1 FROM login_known WHERE id = ? AND seen_at > ?',
-    [id, new Date(ctx.now().getTime() - KNOWN_DAYS * 86_400_000).toISOString()]);
+    [id, knownSince(ctx)]);
 
   r.get('/api/auth/status', 'Whether the app needs first-run setup', (req, reply) => {
     if (req.auth?.via === 'session') remember(req, reply, req.auth.userId);
