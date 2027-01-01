@@ -3,8 +3,13 @@
  *
  * Without it, the login form is an unlimited password oracle: a self-hosted
  * Kinetic opened to the internet (or to a LAN) can be brute-forced one guess
- * per request, forever. This caps failed attempts per account — and per
- * source address, so one laptop behind a NAT cannot spray a whole workspace.
+ * per request, forever. This caps failed attempts per source address, so one
+ * laptop behind a NAT cannot spray a whole workspace, and per account.
+ *
+ * A script can use a new address for every guess, and the limit for an account
+ * must not become a way to lock its owner out. So only places the account does
+ * not know share that limit: a network or browser where the user signed in
+ * before (login_known) goes on.
  *
  * State is in-memory on purpose: a restart clearing the budget is fine (the
  * attacker restarts the app to log in, the admin does not), and it keeps the
@@ -41,6 +46,8 @@ export function createLoginGuard(opts: LoginGuardOptions = {}): LoginGuard {
     failure(key, nowMs) {
       const s = state.get(key);
       if (!s || nowMs - s.first > windowMs) {
+        // Made-up emails must not fill the memory.
+        if (state.size > 10_000) for (const [k, v] of state) if (nowMs - v.first > windowMs) state.delete(k);
         state.set(key, { fails: 1, first: nowMs });
         return 0;
       }
@@ -53,7 +60,11 @@ export function createLoginGuard(opts: LoginGuardOptions = {}): LoginGuard {
   };
 }
 
-/** Keys to guard an attempt under: the account and the source address. */
-export function loginKeys(email: string, ip: string): string[] {
-  return [`acct:${email.toLowerCase()}`, `ip:${ip}`];
+/** One home or server holds a whole IPv6 /64, so its addresses count as one. */
+export function networkOf(ip: string): string {
+  if (!ip.includes(':') || ip.toLowerCase().startsWith('::ffff:')) return ip.replace(/^::ffff:/i, '');
+  const [head, tail] = ip.split('%')[0]!.split('::');
+  const h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t];
+  return `${groups.slice(0, 4).join(':')}::/64`;
 }

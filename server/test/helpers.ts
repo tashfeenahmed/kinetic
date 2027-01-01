@@ -68,7 +68,7 @@ export async function makeEnv(opts: { mail?: MailGateway | ((db: Db) => MailGate
 
   // First-run setup creates the admin user + workspace; then mint an API token.
   const setup = await app.inject({ method: 'POST', url: '/api/auth/setup', payload: { name: 'Test Admin', email: 'admin@bear.test', password: 'password123' } });
-  const cookie = setup.headers['set-cookie'] as string;
+  const cookie = [setup.headers['set-cookie']].flat()[0]!; // the session cookie
   const tok = await app.inject({ method: 'POST', url: '/api/api-tokens', headers: { cookie: cookie.split(';')[0]! }, payload: { name: 'tests', type: 'super-admin' } });
   const token = tok.json().data.plain_text_token as string;
 
