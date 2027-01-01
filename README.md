@@ -61,7 +61,7 @@ Kinetic is all of it in **one process and one SQLite file** you own:
 
 ## 🚀 Quick start
 
-You need **Node.js 24+**. That's it — no Postgres, no Redis, no Docker.
+You need **Node.js 24+**. That's it — no Postgres, no Redis. Prefer containers? See [Docker](#docker) below.
 
 ```bash
 git clone https://github.com/tashfeenahmed/kinetic.git
@@ -73,7 +73,17 @@ npm start            # UI + API on http://localhost:4200
 
 Open **http://localhost:4200** and create your admin account. Everything lives in `./data` (SQLite database, attachments, encryption key) — back that folder up.
 
-**Team.** The first account you create is the admin. Add teammates under **Settings → Workspace & team** as admins, editors (run campaigns and the inbox) or viewers (read only): Kinetic gives you a temporary password to send them, and they choose their own at first sign-in. Admins can reset a teammate's password from the same list. Locked out as the only admin? On the server, run `npm run reset-password -- you@company.com` for a temporary password.
+<a id="docker"></a>**Docker.** The same app in one container, with nothing else to install:
+
+```bash
+git clone https://github.com/tashfeenahmed/kinetic.git
+cd kinetic
+docker compose up -d --build     # http://localhost:4200
+```
+
+Data lives in the `kinetic-data` volume, so rebuilding keeps it. To update: `git pull && docker compose up -d --build`. The port is open on your own computer only: create your admin account first, then put a reverse proxy or a tunnel in front and set `PUBLIC_URL` in `.env`.
+
+**Team.** The first account you create is the admin. Add teammates under **Settings → Workspace & team** as admins, editors (run campaigns and the inbox) or viewers (read only): Kinetic gives you a temporary password to send them, and they choose their own at first sign-in. Admins can reset a teammate's password from the same list. Locked out as the only admin? On the server, run `npm run reset-password -- you@company.com` for a temporary password (with Docker: `docker compose exec kinetic npm run reset-password -- you@company.com`).
 
 <details>
 <summary><b>Try it with demo data</b></summary>
@@ -226,8 +236,8 @@ One process runs the web server, the outreach worker and the tables engine. `WOR
 ## 🌍 Running it for real
 
 1. Set `PUBLIC_URL` to an address recipients can reach — tracking, unsubscribe links, OAuth callbacks and inbound webhooks use it. A free Cloudflare Tunnel works well.
-2. Put it behind HTTPS and run it under a process manager (`pm2`, systemd).
-3. Back up `DATA_DIR`.
+2. Put it behind HTTPS and run it under a process manager (`pm2`, systemd) or with Docker Compose.
+3. Back up `DATA_DIR` (with Docker: the `kinetic-data` volume).
 
 It is light enough for a **Raspberry Pi 5**: deploy with `npm ci && npm run build && npm start`.
 

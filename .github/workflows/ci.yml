@@ -25,3 +25,24 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
+
+  docker:
+    name: docker compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      # A copied .env must not move the data out of the volume or hide the port.
+      - run: cp .env.example .env
+      - run: docker compose up -d --build --wait
+      - name: Create the admin, rebuild the container, sign in again
+        run: |
+          url=http://localhost:4200
+          json='content-type: application/json'
+          curl -fsS $url/ | grep -q '<div id="root">'
+          curl -fsS -H "$json" $url/api/auth/setup -d '{"name":"CI","email":"ci@kinetic.test","password":"password123"}'
+          docker compose up -d --force-recreate --wait
+          curl -fsS -H "$json" $url/api/auth/login -d '{"email":"ci@kinetic.test","password":"password123"}'
+          docker compose exec -T kinetic npm run reset-password -- ci@kinetic.test
+      - if: failure()
+        run: docker compose logs
