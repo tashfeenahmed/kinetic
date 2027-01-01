@@ -123,9 +123,16 @@ const UNSUB = /\b(unsubscribe|remove me|take me off|stop (emailing|contacting|se
 const NOT_INTERESTED = /\b(not interested|no thanks|no thank you|not a fit|not a priority|we('| a)re (all )?set|pass on this|not looking|not right now|no need)\b/i;
 const INTERESTED = /\b(interested|sounds (good|great|interesting)|let'?s (talk|chat|connect|do it|set)|happy to (chat|talk|connect|learn)|tell me more|more info|send (me )?(over )?(more|details|info)|book (a )?(call|time|meeting)|calendar|calendly|schedule (a )?(call|time|meeting)|what (does it|do you) cost|pricing|free (next|this|on|tomorrow)|works for me|available (on|next|this|tomorrow)|yes[,! ]|sure[,! ]|let me know (a )?time|call (me|next)|demo)\b/i;
 
+/**
+ * The mail that mail apps send for the mailto: address in our List-Unsubscribe header: the subject is
+ * the whole request. The body is empty or a standard line, and some apps mark the mail as automatic.
+ */
+export const isUnsubscribeRequest = (subject: string) => /^\W*unsubscribe(\s+(me|request))?\W*$/i.test(subject);
+
 /** Rule-based categorization of a human reply. Order matters: unsubscribe beats interested. */
 export function categorize(msg: InboundMessage, ignorePhrases: string[] = []): { category: Category; interested: boolean; automated: boolean } {
   if (msg.bounce) return { category: 'bounce', interested: false, automated: true };
+  if (isUnsubscribeRequest(msg.subject)) return { category: 'unsubscribe', interested: false, automated: false };
   if (isAutoReply(msg)) return { category: 'auto_reply', interested: false, automated: true };
   const body = stripQuoted(msg.text || htmlToText(msg.html)).slice(0, 4000);
   const hay = `${msg.subject}\n${body}`.toLowerCase();
