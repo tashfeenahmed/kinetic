@@ -68,7 +68,7 @@ export function plan(ctx: Ctx): { planned: number } {
  */
 export const SENDER_OUT_WAIT_MS = 3 * 86_400_000;
 
-/** A step that fails this many times for a lead (not counting mailbox sign-in failures) stops the lead. */
+/** A step that fails this many times for a lead (not counting failures of the mailbox itself, see isMailboxFault) stops the lead. */
 export const MAX_SEND_TRIES = 3;
 
 function planCampaign(ctx: Ctx, c: Row, now: Date): number {
@@ -347,15 +347,16 @@ async function sendSlot(ctx: Ctx, slot: Row): Promise<'sent' | 'failed' | 'cance
   } catch (err: any) {
     const msg = String(err?.message ?? err);
     db.tx(() => {
-      db.update('scheduled_emails', slot.id, { status: 'failed', error: msg.slice(0, 500) });
-      if (isAuthError(err)) {
+      const mailboxFault = isMailboxFault(err);
+      db.update('scheduled_emails', slot.id, { status: 'failed', error: msg.slice(0, 500), mailbox_fault: mailboxFault ? 1 : 0 });
+      if (mailboxFault) {
         // The mailbox is the problem, not this lead: it does not count against the lead's tries.
         backOff();
-        noteAuthFailure(ctx, sender, err, msg);
+        if (isAuthError(err)) noteAuthFailure(ctx, sender, err, msg);
         return;
       }
       const tries = db.get<{ n: number }>(
-        `SELECT COUNT(*) n FROM scheduled_emails WHERE campaign_lead_id = ? AND step_order = ? AND status = 'failed'`,
+        `SELECT COUNT(*) n FROM scheduled_emails WHERE campaign_lead_id = ? AND step_order = ? AND status = 'failed' AND mailbox_fault = 0`,
         [cl.id, slot.step_order])?.n ?? 0;
       // A timeout can come after the server took the message, so each retry risks a duplicate: stop after a few.
       if (tries >= MAX_SEND_TRIES) db.update('campaign_leads', cl.id, { status: 'stopped', next_due_at: null });
@@ -432,6 +433,24 @@ export function isAuthError(err: any): boolean {
   // endpoint answers "OAuth token error (400): AADSTS…" when the sign-in needs the user again
   // (MFA required, consent revoked, password changed) — only a reconnect fixes those.
   return !!err?.authenticationFailed || DEFINITE_AUTH.test(s) || /Login failed/i.test(s);
+}
+
+/** SMTP commands that come before the first recipient: a refusal there is about the server or the account. */
+const BEFORE_RECIPIENT = /^(CONN|EHLO|HELO|LHLO|STARTTLS|AUTH|RSET|MAIL FROM)\b/;
+const ACCOUNT_LIMIT = /(sending|daily|hourly|message|messages|recipient|rate) (limit|quota)|too many (messages|emails|connections)|concurrent connections/i;
+
+/**
+ * True when a send failed because of the mailbox, its mail server or the network, and the message
+ * certainly did not leave: no connection, no greeting, or a refusal that is not about the recipient.
+ * It may be tried again at no risk of a duplicate, and it says nothing about the lead.
+ * A connection lost later on is not in here: the server may have taken the message.
+ */
+export function isMailboxFault(err: any): boolean {
+  if (isAuthError(err) || err?.stage === 'credentials') return true;
+  if (['EDNS', 'EPROXY', 'ETLS'].includes(err?.code) || err?.syscall === 'connect') return true;
+  if (err?.timeoutType && err.timeoutType !== 'SOCKET_TIMEOUT') return true;
+  if (!err?.responseCode) return false;
+  return BEFORE_RECIPIENT.test(err.command ?? '') || ACCOUNT_LIMIT.test(errText(err));
 }
 
 /**
