@@ -4,6 +4,7 @@ import type { Ctx } from '../context.ts';
 import { defineRoutes, HttpError, parse, auth, type Auth } from '../http.ts';
 import { hashPassword, randomToken, sha256, verifyPassword } from '../lib/crypto.ts';
 import { createLoginGuard, networkOf } from '../lib/loginGuard.ts';
+import { DEMO_LOGIN, isDemo } from '../demo/mode.ts';
 import { internalAuth } from '../agent/internalAuth.ts';
 
 export const SESSION_COOKIE = 'k_session';
@@ -95,7 +96,7 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx) {
 
   r.get('/api/auth/status', 'Whether the app needs first-run setup', (req, reply) => {
     if (req.auth?.via === 'session') remember(req, reply, req.auth.userId);
-    return { data: { needs_setup: !ctx.db.get('SELECT 1 FROM users LIMIT 1'), authenticated: !!req.auth } };
+    return { data: { needs_setup: !ctx.db.get('SELECT 1 FROM users LIMIT 1'), authenticated: !!req.auth, demo: isDemo(ctx.db) ? DEMO_LOGIN : null } };
   }, { public: true });
 
   const setupBody = z.object({ name: z.string().trim().min(1), email: emailField(), password: z.string().min(8), workspace_name: z.string().min(1).default('Main Workspace') });

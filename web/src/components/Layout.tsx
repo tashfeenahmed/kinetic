@@ -611,7 +611,7 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
 }
 
 export function AppLayout() {
-  const { me } = useAuth();
+  const { me, demo } = useAuth();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('k:sidebar') === 'collapsed');
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -640,6 +640,11 @@ export function AppLayout() {
             )}
           </div>
         </div>
+        {demo && (
+          <div role="status" className="bg-[#eef1ff] px-4 py-2 text-center text-[13px] text-slate-700">
+            <span className="font-semibold text-slate-900">Demo data.</span> No email leaves this computer. To use Kinetic for real, stop the demo and run <code className="font-semibold">npm start</code>.
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto scroll-thin">
           {/* Keeps the sidebar on screen while a page's code loads. */}
           {/* A new page starts with a clean error state; tabs inside a page (/reddit/p/1/posted) don't remount it, so the scroll stays put. */}

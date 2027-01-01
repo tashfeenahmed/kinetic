@@ -13,18 +13,23 @@ export interface Me {
   team: { id: number; name: string; role: string } | null;
 }
 
+export interface DemoLogin { email: string; password: string }
+interface AuthStatus { needs_setup: boolean; authenticated: boolean; demo?: DemoLogin | null }
+
 interface AuthState {
   me: Me | null;
   loading: boolean;
   needsSetup: boolean;
+  /** Set when this install runs on demo data (npm run demo): the login to use. */
+  demo: DemoLogin | null;
   refresh: () => Promise<void>;
 }
 
-const AuthContext = createContext<AuthState>({ me: null, loading: true, needsSetup: false, refresh: async () => {} });
+const AuthContext = createContext<AuthState>({ me: null, loading: true, needsSetup: false, demo: null, refresh: async () => {} });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
-  const status = useQuery({ queryKey: ['auth-status'], queryFn: () => api.get('/api/auth/status').then((r) => r.data as { needs_setup: boolean; authenticated: boolean }) });
+  const status = useQuery({ queryKey: ['auth-status'], queryFn: () => api.get('/api/auth/status').then((r) => r.data as AuthStatus) });
   const me = useQuery({
     queryKey: ['me'],
     queryFn: () => api.get('/api/users').then((r) => r.data as Me),
@@ -33,7 +38,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   useEffect(() => {
-    const h = () => { qc.setQueryData(['auth-status'], { needs_setup: false, authenticated: false }); qc.removeQueries({ queryKey: ['me'] }); };
+    const h = () => { qc.setQueryData<AuthStatus>(['auth-status'], (old) => ({ ...old, needs_setup: false, authenticated: false })); qc.removeQueries({ queryKey: ['me'] }); };
     window.addEventListener('kinetic:unauthorized', h);
     return () => window.removeEventListener('kinetic:unauthorized', h);
   }, [qc]);
@@ -48,6 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       me: status.data?.authenticated ? me.data ?? null : null,
       loading: status.isLoading || (!!status.data?.authenticated && me.isLoading),
       needsSetup: !!status.data?.needs_setup,
+      demo: status.data?.demo ?? null,
       refresh,
     }}>
       {children}
