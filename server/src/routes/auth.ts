@@ -1,13 +1,22 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Ctx } from '../context.ts';
 import { defineRoutes, HttpError, parse, auth, type Auth } from '../http.ts';
 import { hashPassword, randomToken, sha256, verifyPassword } from '../lib/crypto.ts';
-import { createLoginGuard, loginKeys } from '../lib/loginGuard.ts';
+import { createLoginGuard, networkOf } from '../lib/loginGuard.ts';
 import { internalAuth } from '../agent/internalAuth.ts';
 
 export const SESSION_COOKIE = 'k_session';
 const SESSION_DAYS = 30;
+const BROWSER_COOKIE = 'k_browser';
+const KNOWN_DAYS = 90;
+const knownSince = (ctx: Ctx) => new Date(ctx.now().getTime() - KNOWN_DAYS * 86_400_000).toISOString();
+/** Background job, so the places of somebody who never comes back go too. */
+export function forgetOldPlaces(ctx: Ctx) {
+  ctx.db.run('DELETE FROM login_known WHERE seen_at < ?', [knownSince(ctx)]);
+}
+/** So an email without an account takes as long as a wrong password. */
+const NO_PASSWORD = hashPassword(randomToken(16));
 
 /** Resolves the caller from a Bearer token or session cookie. */
 export function authenticate(ctx: Ctx, req: FastifyRequest): Auth | null {
@@ -64,9 +73,30 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx) {
   // Secure cookies only over https: the same install is often opened over plain http on the LAN.
   const cookieOpts = (req: FastifyRequest) => ({ path: '/', httpOnly: true, sameSite: 'lax' as const, secure: req.protocol === 'https', maxAge: SESSION_DAYS * 86_400 });
 
-  r.get('/api/auth/status', 'Whether the app needs first-run setup', (req) => ({
-    data: { needs_setup: !ctx.db.get('SELECT 1 FROM users LIMIT 1'), authenticated: !!req.auth },
-  }), { public: true });
+  const browserOf = (req: FastifyRequest) => {
+    const token = req.cookies?.[BROWSER_COOKIE];
+    return token && /^[\w-]{43}$/.test(token) ? token : null;
+  };
+  const placeIds = (req: FastifyRequest, userId: number) => {
+    const browser = browserOf(req);
+    return { network: sha256(`${userId}|net|${networkOf(req.ip)}`), browser: browser && sha256(`${userId}|browser|${browser}`) };
+  };
+  /** The user is signed in here: this network and browser are known from now on. Only hashes are stored. */
+  const remember = (req: FastifyRequest, reply: FastifyReply, userId: number) => {
+    const token = browserOf(req) ?? randomToken(32);
+    const now = ctx.now();
+    for (const id of [placeIds(req, userId).network, sha256(`${userId}|browser|${token}`)]) {
+      ctx.db.run('INSERT INTO login_known (id, seen_at) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET seen_at = excluded.seen_at', [id, now.toISOString()]);
+    }
+    reply.setCookie(BROWSER_COOKIE, token, { ...cookieOpts(req), maxAge: KNOWN_DAYS * 86_400 });
+  };
+  const isKnown = (id: string | null) => !!id && !!ctx.db.get('SELECT 1 FROM login_known WHERE id = ? AND seen_at > ?',
+    [id, knownSince(ctx)]);
+
+  r.get('/api/auth/status', 'Whether the app needs first-run setup', (req, reply) => {
+    if (req.auth?.via === 'session') remember(req, reply, req.auth.userId);
+    return { data: { needs_setup: !ctx.db.get('SELECT 1 FROM users LIMIT 1'), authenticated: !!req.auth } };
+  }, { public: true });
 
   const setupBody = z.object({ name: z.string().trim().min(1), email: emailField(), password: z.string().min(8), workspace_name: z.string().min(1).default('Main Workspace') });
   r.post('/api/auth/setup', 'Create the first admin account', (req, reply) => {
@@ -80,31 +110,41 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx) {
       return uid;
     });
     reply.setCookie(SESSION_COOKIE, createSession(ctx, userId), cookieOpts(req));
+    remember(req, reply, userId);
     return { data: userJson(ctx, userId) };
   }, { body: setupBody, public: true });
 
   const loginBody = z.object({ email: emailField(), password: z.string().min(1) });
-  // Five wrong passwords for an account (or from one address) in 15 minutes lock the door.
-  const loginGuard = createLoginGuard();
+  // One place: five wrong passwords in 15 minutes. One account: ten in an hour from all places it does not know.
+  const placeGuard = createLoginGuard();
+  const accountGuard = createLoginGuard({ maxFailures: 10, windowMs: 60 * 60_000 });
   r.post('/api/auth/login', 'Log in with email and password', (req, reply) => {
     const b = parse(loginBody, req.body);
-    const keys = loginKeys(b.email, req.ip);
-    const wait = Math.max(0, ...keys.map((k) => loginGuard.check(k, ctx.now().getTime())));
+    const now = ctx.now().getTime();
+    const user = ctx.db.get('SELECT * FROM users WHERE email = ?', [b.email]);
+    const ids = placeIds(req, user?.id ?? 0);
+    const knownBrowser = isKnown(ids.browser);
+    const knownNetwork = isKnown(ids.network);
+    // A known browser has its own count, so somebody else on the same network cannot use it up.
+    const place = knownBrowser ? `browser:${ids.browser}` : knownNetwork ? `net:${ids.network}` : `ip:${networkOf(req.ip)}`;
+    const account = knownBrowser || knownNetwork ? null : `acct:${b.email}`;
+    const wait = Math.max(placeGuard.check(place, now), account ? accountGuard.check(account, now) : 0);
     if (wait > 0) {
       reply.header('retry-after', String(wait));
       throw new HttpError(429, { error: 'too_many_attempts', message: `Too many failed sign-ins. Try again in ${Math.ceil(wait / 60)} minute(s).` });
     }
-    const user = ctx.db.get('SELECT * FROM users WHERE email = ?', [b.email]);
-    if (!user || !verifyPassword(b.password, user.password_hash)) {
-      for (const k of keys) loginGuard.failure(k, ctx.now().getTime());
+    if (!verifyPassword(b.password, user?.password_hash ?? NO_PASSWORD) || !user) {
+      placeGuard.failure(place, now);
+      if (account) accountGuard.failure(account, now);
       throw new HttpError(422, { error: 'validation_error', message: 'These credentials do not match our records.', fields: { email: ['These credentials do not match our records.'] } });
     }
-    for (const k of keys) loginGuard.clear(k);
+    placeGuard.clear(place);
     // Removed from every workspace: a session would only lead to an empty, broken app.
     if (!ctx.db.get('SELECT 1 FROM workspace_members WHERE user_id = ?', [user.id])) {
       throw new HttpError(403, { error: 'no_workspace', message: 'Your account is no longer part of any workspace. Ask an admin to add you again.' });
     }
     reply.setCookie(SESSION_COOKIE, createSession(ctx, user.id), cookieOpts(req));
+    remember(req, reply, user.id);
     return { data: userJson(ctx, user.id) };
   }, { body: loginBody, public: true });
 

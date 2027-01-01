@@ -75,8 +75,10 @@ export async function buildApp(ctx: Ctx, opts: { logger?: boolean } = {}): Promi
     if (!req.url.startsWith('/api/reference')) reply.header('content-security-policy', CSP);
   });
 
+  // Every /api/ route needs a signed-in caller unless it is marked public. Ask the route that will run,
+  // not the address as it was typed: the router also matches other spellings of the same address.
   app.addHook('onRequest', async (req) => {
-    if (!req.url.startsWith('/api/')) return;
+    if (!(req.routeOptions.url ?? req.url).startsWith('/api/')) return;
     req.auth = authenticate(ctx, req);
     const isPublic = (req.routeOptions.config as any)?.public;
     if (!isPublic && !req.auth) throw new HttpError(401, { error: 'invalid_token', message: 'Unauthenticated.' });

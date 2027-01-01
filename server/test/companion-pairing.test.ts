@@ -50,7 +50,7 @@ describe('companion pairing and extension auth', () => {
     expect(none.statusCode).toBe(401);
 
     const login = await env.app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'admin@bear.test', password: 'password123' } });
-    const cookie = (login.headers['set-cookie'] as string).split(';')[0]!;
+    const cookie = String(login.headers['set-cookie']).split(';')[0]!;
     const viaCookie = await env.app.inject({ method: 'POST', url: '/api/companion/poll', headers: { cookie }, payload: {} });
     expect(viaCookie.statusCode).toBe(403);
 
