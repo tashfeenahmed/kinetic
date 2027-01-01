@@ -438,7 +438,7 @@ describe('replies, unsubscribes and webhooks', () => {
     add('asked', 'Unsubscribe');
     add('away', 'Out of office');
     add('dsn', 'unsubscribe', 'bounced');
-    const sql = readFileSync(new URL('../src/db/migrations/026_unsubscribe_requests.sql', import.meta.url), 'utf8');
+    const sql = readFileSync(new URL('../src/db/migrations/027_unsubscribe_requests.sql', import.meta.url), 'utf8');
     db.raw.exec(sql);
     expect(db.all('SELECT email, reason, source FROM blacklisted_emails')).toEqual([{ email: 'asked@client.test', reason: 'unsubscribed', source: 'reply' }]);
   });
