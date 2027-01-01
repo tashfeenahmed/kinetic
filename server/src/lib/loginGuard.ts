@@ -11,11 +11,8 @@
  * not know share that limit: a network or browser where the user signed in
  * before (login_known) goes on.
  *
- * State is in-memory on purpose: a restart clearing the budget is fine (the
- * attacker restarts the app to log in, the admin does not), and it keeps the
- * hot path free of writes. Same rule as the per-IP backstops in the other
- * products; a distributed loginGuard is the phase-2 note if this ever needs
- * to survive restarts.
+ * The counts are in memory on purpose: nobody outside can restart the app to
+ * clear them, and a failed sign-in writes nothing to the database.
  */
 export interface LoginGuard {
   /** Seconds until `key` may try again, or 0 when the attempt may run. */

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
+import { parseTrustProxy, type ProxyTrust } from './lib/proxy.ts';
 
 /** Project root (the folder containing server/ and web/). .env and data/ live here by default. */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -12,6 +13,8 @@ export interface Config {
   dataDir: string;
   dbPath: string;
   publicUrl: string;
+  /** Whether a connection from this address may say who the visitor is (TRUST_PROXY). */
+  trustProxy: ProxyTrust;
   appKey: Buffer;
   workers: boolean;
   logLevel: string;
@@ -34,6 +37,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     dataDir,
     dbPath: join(dataDir, 'kinetic.db'),
     publicUrl: (env.PUBLIC_URL ?? `http://localhost:${port}`).replace(/\/$/, ''),
+    trustProxy: parseTrustProxy(env.TRUST_PROXY || 'private'),
     appKey: loadAppKey(dataDir, env.APP_KEY),
     workers: env.WORKERS !== 'off',
     logLevel: env.LOG_LEVEL ?? 'info',

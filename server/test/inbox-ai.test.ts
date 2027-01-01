@@ -336,7 +336,7 @@ describe('Knowledge Hub context', () => {
     const dir = mkdtempSync(join(tmpdir(), 'kinetic-test-'));
     const key = randomBytes(32);
     setEncryptionKey(key);
-    const config: Config = { port: 0, host: '127.0.0.1', dataDir: dir, dbPath: join(dir, 'test.db'), publicUrl: 'http://bear.test', appKey: key, workers: false, logLevel: 'silent', tickScale: 1 };
+    const config: Config = { port: 0, host: '127.0.0.1', dataDir: dir, dbPath: join(dir, 'test.db'), publicUrl: 'http://bear.test', appKey: key, workers: false, logLevel: 'silent', tickScale: 1, trustProxy: () => true };
     const db = new Db(config.dbPath);
     const calls: any[] = [];
     const ctx: Ctx = {

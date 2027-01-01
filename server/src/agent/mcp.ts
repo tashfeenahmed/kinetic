@@ -18,7 +18,7 @@ const MODERN = ['2026-07-28'];
 const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const SUPPORTED = [...MODERN, ...LEGACY];
 const VERSION_KEY = 'io.modelcontextprotocol/protocolVersion';
-const SERVER_INFO = { name: 'kinetic', title: 'Kinetic', version: '0.1.0' };
+const SERVER_INFO = { name: 'kinetic', title: 'Kinetic', version: '0.2.0' };
 
 export const MCP_INSTRUCTIONS = `Kinetic is a self-hosted go-to-market platform: Clay-style tables with enrichment, AI research and signals, plus cold email outreach.
 - Before a task, call list_skills and load_skill for the matching playbook and follow it. If no skill fits, use find_endpoints.

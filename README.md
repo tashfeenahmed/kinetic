@@ -234,6 +234,18 @@ One process runs the web server, the outreach worker and the tables engine. `WOR
 1. Set `PUBLIC_URL` to an address recipients can reach — tracking, unsubscribe links, OAuth callbacks and inbound webhooks use it. A free Cloudflare Tunnel works well.
 2. Put it behind HTTPS and run it under a process manager (`pm2`, systemd) or with Docker Compose.
 3. Back up `DATA_DIR` (with Docker: the `kinetic-data` volume).
+4. Check `TRUST_PROXY` if your proxy has a public address (see below).
+
+**Sign-in protection** is always on:
+
+- After 5 wrong passwords in 15 minutes, the network they came from must wait.
+- After 10 wrong passwords in an hour for one account, all networks and browsers that are new to this account must wait. A network or browser where the user signed in during the last 90 days can continue, so a script cannot lock the owner out. Kinetic keeps only hashes of these, and uses a `k_browser` cookie to know the browser again.
+- All API routes need a sign-in, except the few that are public on purpose, such as tracking and unsubscribe links.
+
+**Behind a proxy or tunnel**, Kinetic must know which proxy can tell it the address of a visitor. By default it trusts proxies on the same computer, in Docker and on the local network (`TRUST_PROXY=private`). That is correct for Caddy, nginx or a Cloudflare Tunnel on the same server.
+
+- If the proxy has a public address, add that address or range: `TRUST_PROXY=loopback, 203.0.113.0/24`. If you do not, all visitors seem to come from the proxy and share one limit. For Cloudflare without a tunnel, use [its ranges](https://www.cloudflare.com/ips/).
+- If people on your local network open Kinetic directly, use `TRUST_PROXY=loopback`. Then they cannot send a false address.
 
 It is light enough for a **Raspberry Pi 5**: deploy with `npm ci && npm run build && npm start`.
 
