@@ -199,7 +199,11 @@ export class RateLimiter {
   reset() { this.hits.clear(); }
 }
 export const limiter = new RateLimiter();
-export const RATE_LIMITS = { perIpPerMinute: 120, perSitePerMinute: 6000 };
+/**
+ * The site key is public, so anyone can send events. The limits for a day keep made-up visits from
+ * filling the disk, and new visits also cost a look-up of the address at an outside service.
+ */
+export const RATE_LIMITS = { perIpPerMinute: 120, perSitePerMinute: 6000, perSitePerDay: 200_000, newVisitsPerSitePerDay: 20_000 };
 
 // ---------- client IP behind proxies ----------
 /** CF-Connecting-IP (Cloudflare Tunnel) first, then the leftmost X-Forwarded-For (Fastify trustProxy), then the socket. */
@@ -270,7 +274,8 @@ export function collect(ctx: Ctx, body: CollectBody, meta: CollectMeta): Collect
   if (settings.respect_dnt && meta.dnt) return { status: 'ignored', reason: 'dnt' };
   const nowMs = ctx.now().getTime();
   if (!limiter.allow(`ip|${meta.ip}|${site.id}`, RATE_LIMITS.perIpPerMinute, 60_000, nowMs)
-    || !limiter.allow(`site|${site.id}`, RATE_LIMITS.perSitePerMinute, 60_000, nowMs)) return { status: 'rejected', code: 429, reason: 'Too many events' };
+    || !limiter.allow(`site|${site.id}`, RATE_LIMITS.perSitePerMinute, 60_000, nowMs)
+    || !limiter.allow(`day|${site.id}`, RATE_LIMITS.perSitePerDay, DAY, nowMs)) return { status: 'rejected', code: 429, reason: 'Too many events' };
 
   const now = ctx.now().toISOString();
   const ws = site.workspace_id as number;
@@ -281,6 +286,7 @@ export function collect(ctx: Ctx, body: CollectBody, meta: CollectMeta): Collect
     let isNew = false;
     if (!session) {
       if (body.t === 'leave') return { status: 'ignored', reason: 'no_session' } as const;
+      if (!limiter.allow(`new|${site.id}`, RATE_LIMITS.newVisitsPerSitePerDay, DAY, nowMs)) return { status: 'rejected', code: 429, reason: 'Too many new visits' } as const;
       const utm: Record<string, string | null> = {};
       try { const q = new URL(body.u ?? '').searchParams; for (const k of ['source', 'medium', 'campaign', 'term', 'content']) utm[`utm_${k}`] = q.get(`utm_${k}`)?.slice(0, 200) ?? null; } catch { /* no url */ }
       const id = db.insert('visitor_sessions', {
