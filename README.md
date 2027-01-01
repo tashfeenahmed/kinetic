@@ -48,7 +48,7 @@ Kinetic is all of it in **one process and one SQLite file** you own:
 
 |  |  |
 |---|---|
-| 🔎 **Find** | Free sources first: Google Maps / OpenStreetMap, YC directory, GitHub orgs, Hacker News (launches, hiring threads, people asking for tools), job boards, SEC Form D and UK Companies House (recently funded companies), lookalikes, CSV, webhooks — or just ask the agent. |
+| 🔎 **Find** | Free sources first: Google Maps / OpenStreetMap, YC directory, GitHub orgs, Hacker News (launches, hiring threads, people asking for tools), job boards, SEC Form D and UK Companies House (recently funded companies), lookalikes, CSV, webhooks — or just ask the agent. Startups, local businesses, open jobs and developers are one search away on Home, with no API key and no AI model. |
 | 🧪 **Enrich** | Waterfalls that try **free steps first** (company website + web search read with AI, email patterns checked over SMTP) and only spend paid credits (Apollo, Hunter, Prospeo, People Data Labs…) when they have to — with monthly budgets per vendor. |
 | 🧠 **Research** | AI columns that browse and return typed fields with sources. Any OpenRouter model, or a local model through Ollama / LM Studio. |
 | 📡 **Watch** | Signals for hiring, funding, news, SEC filings, tech-stack and page changes, new subdomains and job changes — with Slack and webhook alerts. |

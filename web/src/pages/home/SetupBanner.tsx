@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import {
-  AtSign, CheckCircle2, ChevronDown, Circle, Flame, Globe, Mail, Plus, Send, Sparkles, Table2, Upload, X,
+  AtSign, CheckCircle2, ChevronDown, Circle, Flame, Globe, Mail, Plus, Search, Send, Table2, Upload, X,
 } from 'lucide-react';
 import { fmtNumber } from '../../lib/format.ts';
 import { Badge, Button, cx } from '../../components/ui.tsx';
@@ -22,8 +22,6 @@ interface SetupBannerProps {
   counts: SetupCounts;
   emptyTable: HomeTable | null;
   draftCampaignId: number | null;
-  noAi: boolean;
-  connectAiTo: string;
   isAdmin: boolean;
   onFocusFind: () => void;
   onCreateCampaign: () => void;
@@ -34,8 +32,6 @@ export function SetupBanner({
   counts,
   emptyTable,
   draftCampaignId,
-  noAi,
-  connectAiTo,
   isAdmin,
   onFocusFind,
   onCreateCampaign,
@@ -69,10 +65,10 @@ export function SetupBanner({
       nextCtaIcon = Table2;
       nextAction = () => navigate(`/tables/${emptyTable.id}`);
     } else {
-      nextSummary = 'Import leads, start a table, or find prospects with AI.';
-      nextCtaLabel = 'Import leads';
-      nextCtaIcon = Upload;
-      nextAction = () => navigate('/leads?import=1');
+      nextSummary = 'Find prospects, import leads, or start a table.';
+      nextCtaLabel = 'Find prospects';
+      nextCtaIcon = Search;
+      nextAction = onFocusFind;
     }
   } else if (!hasConnectedSender) {
     nextSummary = 'Connect a sending mailbox to launch campaigns.';
@@ -120,7 +116,7 @@ export function SetupBanner({
           <span className="absolute text-[11px] font-bold text-slate-800 tabular-nums">{doneCount}/4</span>
         </div>
 
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[12rem] flex-1">
           <div className="text-[14.5px] font-semibold text-slate-900">Finish setup</div>
           <p className="mt-0.5 text-[13px] text-slate-500">
             {doneCount} of 4 complete · {nextSummary}
@@ -174,7 +170,7 @@ export function SetupBanner({
                   ? `${counts.nonEmptyTables > 0 ? `${counts.nonEmptyTables} ${counts.nonEmptyTables === 1 ? 'table' : 'tables'} with rows` : ''}${counts.nonEmptyTables > 0 && counts.leads > 0 ? ' · ' : ''}${counts.leads > 0 ? `${fmtNumber(counts.leads)} leads` : ''}`
                   : emptyTable
                     ? `“${emptyTable.name}” is empty. Add a contact or company to complete this step.`
-                    : 'Import a CSV, build a research table, or find prospects with AI.'}
+                    : 'Find prospects in free sources, import a CSV, or build a research table.'}
               </p>
               <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {!hasUsableList && emptyTable && (
@@ -188,15 +184,9 @@ export function SetupBanner({
                 <Link to="/tables/new" className={cx(chipCls, 'bg-[#f2f3f5]')}>
                   <Table2 className="size-3.5" /> New table
                 </Link>
-                {noAi ? (
-                  <Link to={connectAiTo} className={cx(chipCls, 'bg-[#f2f3f5]')}>
-                    <Sparkles className="size-3.5" /> Connect AI
-                  </Link>
-                ) : (
-                  <button type="button" onClick={onFocusFind} className={cx(chipCls, 'bg-[#f2f3f5]')}>
-                    <Sparkles className="size-3.5" /> Find with AI
-                  </button>
-                )}
+                <button type="button" onClick={onFocusFind} className={cx(chipCls, 'bg-[#f2f3f5]')}>
+                  <Search className="size-3.5" /> Find prospects
+                </button>
               </div>
             </div>
 
