@@ -8,6 +8,7 @@ import { setEncryptionKey } from '../src/lib/crypto.ts';
 import { buildApp } from '../src/app.ts';
 import { silentLogger, type Ctx } from '../src/context.ts';
 import type { Config } from '../src/config.ts';
+import { parseTrustProxy } from '../src/lib/proxy.ts';
 import type { MailGateway, OutgoingMessage, SendResult } from '../src/mail/gateway.ts';
 import type { Row } from '../src/db/db.ts';
 import { setRecipientResolver, type RecipientResolver } from '../src/engine/recipientDomain.ts';
@@ -48,14 +49,14 @@ export interface TestEnv {
   close: () => Promise<void>;
 }
 
-export async function makeEnv(opts: { mail?: MailGateway | ((db: Db) => MailGateway); now?: Date; fetch?: typeof fetch } = {}): Promise<TestEnv> {
+export async function makeEnv(opts: { mail?: MailGateway | ((db: Db) => MailGateway); now?: Date; fetch?: typeof fetch; trustProxy?: string } = {}): Promise<TestEnv> {
   setRecipientResolver(acceptAllDomains);
   const dir = mkdtempSync(join(tmpdir(), 'kinetic-test-'));
   const key = randomBytes(32);
   setEncryptionKey(key);
   const config: Config = {
     port: 0, host: '127.0.0.1', dataDir: dir, dbPath: join(dir, 'test.db'), publicUrl: 'http://bear.test',
-    appKey: key, workers: false, logLevel: 'silent', tickScale: 1,
+    appKey: key, workers: false, logLevel: 'silent', tickScale: 1, trustProxy: parseTrustProxy(opts.trustProxy ?? 'private'),
   };
   const db = new Db(config.dbPath);
   const clock = { now: opts.now ?? new Date() };

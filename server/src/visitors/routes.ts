@@ -160,7 +160,8 @@ export function visitorRoutes(app: FastifyInstance, ctx: Ctx) {
     const body = collectBody.safeParse(raw);
     if (!body.success) return reply.code(400).send({ error: 'bad_request', message: 'Invalid event' });
     const h = req.headers;
-    const ip = clientIp(h, req.ip);
+    // Anyone can send these headers, so they count only when a trusted proxy is in front.
+    const ip = ctx.config.trustProxy(req.socket.remoteAddress ?? '') ? clientIp(h, req.ip) : req.ip;
     const res = collect(ctx, body.data, {
       ip: isIP(ip) ? ip : req.ip,
       ua: h['user-agent'],

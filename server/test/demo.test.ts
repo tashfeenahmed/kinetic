@@ -20,7 +20,7 @@ let dir: string;
 let config: Config;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'kinetic-demo-'));
-  config = { port: 0, host: '127.0.0.1', dataDir: dir, dbPath: join(dir, 'kinetic.db'), publicUrl: 'http://localhost', appKey: randomBytes(32), workers: false, logLevel: 'silent', tickScale: 1 };
+  config = { port: 0, host: '127.0.0.1', dataDir: dir, dbPath: join(dir, 'kinetic.db'), publicUrl: 'http://localhost', appKey: randomBytes(32), workers: false, logLevel: 'silent', tickScale: 1, trustProxy: () => true };
 });
 afterEach(() => { vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }); });
 

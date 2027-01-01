@@ -343,7 +343,7 @@ export function opsRoutes(app: FastifyInstance, ctx: Ctx) {
   }, { body: domainBody });
   se.get('/api/system', 'System information', (req) => {
     auth(req);
-    return { data: { version: '0.1.0', public_url: ctx.config.publicUrl, workers: ctx.config.workers, data_dir: ctx.config.dataDir } };
+    return { data: { version: '0.2.0', public_url: ctx.config.publicUrl, workers: ctx.config.workers, data_dir: ctx.config.dataDir } };
   });
 }
 

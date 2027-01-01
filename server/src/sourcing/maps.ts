@@ -61,7 +61,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Nominatim asks for a contact; some Overpass mirrors refuse agents that carry one, so Overpass gets the project URL only. */
 function userAgent(settings: Settings, contact = true) {
   const who = contact ? settings.get('SEC_USER_AGENT') : undefined;
-  return `Kinetic/0.1 (+https://github.com/tashfeenahmed/kinetic${who ? `; ${who}` : ''})`;
+  return `Kinetic/0.2 (+https://github.com/tashfeenahmed/kinetic${who ? `; ${who}` : ''})`;
 }
 
 // ---------- geocoding ----------

@@ -157,8 +157,9 @@ describe('website visitors', () => {
     expect(detail.sessions[0].duration_s).toBe(42);
     const feed = (await env.api('GET', '/api/visitors/feed')).body.data;
     expect(feed[0]).toMatchObject({ path: '/demo', company: { domain: 'acme.com' } });
-    // X-Forwarded-For is used when there is no CF header.
-    expect(clientIp({ 'x-forwarded-for': '198.51.100.9, 10.0.0.2' }, '127.0.0.1')).toBe('198.51.100.9');
+    // Without a CF header it is the address Fastify read from X-Forwarded-For; X-Real-IP only when that is missing.
+    expect(clientIp({ 'x-forwarded-for': '1.1.1.1, 198.51.100.9', 'x-real-ip': '1.1.1.1' }, '198.51.100.9')).toBe('198.51.100.9');
+    expect(clientIp({ 'x-real-ip': '198.51.100.9' }, '127.0.0.1')).toBe('198.51.100.9');
     expect(clientIp({ 'cf-connecting-ip': '203.0.113.7', 'x-forwarded-for': '1.1.1.1' }, '127.0.0.1')).toBe('203.0.113.7');
   });
 

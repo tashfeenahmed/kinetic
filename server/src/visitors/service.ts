@@ -206,10 +206,13 @@ export const limiter = new RateLimiter();
 export const RATE_LIMITS = { perIpPerMinute: 120, perSitePerMinute: 6000, perSitePerDay: 200_000, newVisitsPerSitePerDay: 20_000 };
 
 // ---------- client IP behind proxies ----------
-/** CF-Connecting-IP (Cloudflare Tunnel) first, then the leftmost X-Forwarded-For (Fastify trustProxy), then the socket. */
-export function clientIp(headers: Record<string, string | string[] | undefined>, fallback: string): string {
+/**
+ * For a request that came through a trusted proxy: CF-Connecting-IP (Cloudflare) first, then the address
+ * Fastify read from X-Forwarded-For (`ip`). X-Real-IP is for a proxy that sends nothing else.
+ */
+export function clientIp(headers: Record<string, string | string[] | undefined>, ip: string): string {
   const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)?.split(',')[0]?.trim();
-  return first(headers['cf-connecting-ip']) || first(headers['true-client-ip']) || first(headers['x-real-ip']) || first(headers['x-forwarded-for']) || fallback;
+  return first(headers['cf-connecting-ip']) || first(headers['true-client-ip']) || (!headers['x-forwarded-for'] && first(headers['x-real-ip'])) || ip;
 }
 
 // ---------- ingest ----------

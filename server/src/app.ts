@@ -57,7 +57,8 @@ export async function buildApp(ctx: Ctx, opts: { logger?: boolean } = {}): Promi
   const app = Fastify({
     logger: opts.logger ? { level: ctx.config.logLevel } : false,
     bodyLimit: 30 * 1024 * 1024,
-    trustProxy: true,
+    // req.ip is the address a trusted proxy saw, or the connection itself when no such proxy is in front.
+    trustProxy: (address: string) => ctx.config.trustProxy(address),
   });
 
   await app.register(cookie);
