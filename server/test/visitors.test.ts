@@ -199,6 +199,24 @@ describe('website visitors', () => {
     expect((await collect({ t: 'pv', u: 'https://mysite.com/' }, { 'cf-connecting-ip': '203.0.113.8' })).statusCode).toBe(204);
   });
 
+  it('stops made-up visits from new addresses at the limits for a day', async () => {
+    const before = { ...RATE_LIMITS };
+    const visit = (n: number, t = 'pv') => collect({ t, sid: `visit-${n}`, vid: `v${n}`, x: 'b', u: 'https://mysite.com/' }, { 'cf-connecting-ip': `198.51.100.${n}` });
+    try {
+      RATE_LIMITS.newVisitsPerSitePerDay = 2;
+      const codes = [];
+      for (const n of [1, 2, 3, 4]) codes.push((await visit(n)).statusCode);
+      expect(codes).toEqual([204, 204, 429, 429]);
+      expect(env.ctx.db.get('SELECT COUNT(*) n FROM visitor_sessions').n).toBe(2);
+      // A visit that is already open goes on.
+      expect((await visit(1, 'click')).statusCode).toBe(204);
+      RATE_LIMITS.perSitePerDay = 5;
+      expect((await visit(1, 'click')).statusCode).toBe(429);
+    } finally {
+      Object.assign(RATE_LIMITS, before);
+    }
+  });
+
   it('carries a signed lead token through the click redirect and identifies the lead', async () => {
     const leadId = env.ctx.db.insert('leads', { workspace_id: ws, email: 'jane@acme.com', first_name: 'Jane', last_name: 'Doe', company: 'Acme' });
     env.ctx.db.insert('sent_emails', { workspace_id: ws, lead_id: leadId, message_id: 'm1@x', to_email: 'jane@acme.com', subject: 'Hi', tracking_token: 'tok1', sent_at: '2020-01-01T00:00:00.000Z' });
